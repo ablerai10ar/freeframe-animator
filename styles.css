@@ -1048,3 +1048,47 @@ body.simple .ss-pop:not([hidden]) { display: flex; flex-direction: column; posit
   .st-side { border-right: 0; border-bottom: 1px solid var(--line); }
   .st-work { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- Simple mode: home screen, quick panels, soft motion ---------- */
+body.simple .ss-top, body.simple .ss-rail, body.simple .ss-strip, .ss-pop, .ss-sheet, .ss-home { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+body.simple button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+body.simple { overscroll-behavior: none; }
+@keyframes ssIn { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes ssFade { from { opacity: 0; } to { opacity: 1; } }
+body.simple .ss-pop:not([hidden]), body.simple .ss-sheet:not([hidden]) { animation: ssIn .16s ease-out; }
+.ss-ico, .ss-tool, .ss-frame, .ss-chip, .ss-tile, .ss-sw, .ss-size-opt, .ss-play, .ss-add { transition: transform .08s ease-out, background-color .12s, border-color .12s; }
+.ss-ico:active, .ss-tool:active, .ss-frame:active, .ss-chip:active, .ss-sw:active, .ss-size-opt:active, .ss-play:active, .ss-add:active { transform: scale(.92); }
+.ss-tile:active { transform: scale(.97); }
+.ss-chip { border: 1px solid var(--line); background: var(--panel2); color: var(--text); border-radius: 999px; padding: 6px 12px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.ss-chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+#ssFps { flex: none; }
+.ss-pop.ss-wide { width: min(320px, calc(100vw - 16px)); gap: 8px; padding: 10px; }
+.ss-pop-title { font-size: 15px; padding: 2px 4px 4px; }
+.ss-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ss-chips > span { color: var(--muted); font-size: 12px; margin-right: 4px; }
+.ss-slider { display: grid; grid-template-columns: 74px 1fr 30px; align-items: center; gap: 8px; font-size: 13px; }
+.ss-slider b { font-weight: 500; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.ss-slider input { width: 100%; }
+.ss-preview { width: 100%; height: 64px; background: #fff; border-radius: 8px; }
+.ss-more-btn, .ss-create { border-radius: 10px; padding: 10px; font-size: 14px; }
+.ss-create { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.ss-sizes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ss-size-opt { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px; border-radius: 12px; border: 2px solid var(--line); background: var(--panel2); cursor: pointer; text-align: center; }
+.ss-size-opt.on { border-color: var(--accent); }
+.ss-size-opt small { color: var(--muted); font-size: 11px; line-height: 1.3; }
+.ss-size-box { display: block; height: 34px; max-width: 60px; border: 2px solid currentColor; border-radius: 4px; opacity: .7; }
+/* the home screen */
+.ss-home:not([hidden]) { display: flex; flex-direction: column; position: fixed; inset: 0; z-index: 45; background: var(--bg); animation: ssFade .15s ease-out; }
+.ss-home-head { display: flex; align-items: center; gap: 4px; padding: 12px 12px 8px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.ss-home-head b { font-size: 18px; }
+.ss-home-grid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; padding: 16px; align-content: start; }
+.ss-tile { position: relative; display: flex; flex-direction: column; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; cursor: pointer; }
+.ss-tile-pic { display: flex; align-items: center; justify-content: center; background: #fff; aspect-ratio: 16/9; max-height: 220px; overflow: hidden; }
+.ss-tile-pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ss-tile-info { display: flex; flex-direction: column; gap: 2px; padding: 8px 40px 10px 10px; min-width: 0; }
+.ss-tile-info b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-tile-info small { color: var(--muted); font-size: 11px; }
+.ss-tile-more { position: absolute; right: 2px; bottom: 4px; }
+.ss-tile-new .ss-tile-pic { background: var(--panel2); color: var(--accent); }
+.ss-tile-new .ss-tile-pic svg { width: 48px; height: 48px; }
+.ss-tile-new .ss-tile-info { padding-right: 10px; }

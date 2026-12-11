@@ -1087,6 +1087,7 @@
 
   // ---------- Project ----------
   function newProject(w, h, bg, fps) {
+    if (galReady && !galOpening) setGalleryCurrent(null, '');
     projectToken = Math.random();
     state.w = w; state.h = h; state.bg = bg; state.fps = fps;
     state.frameCount = 1; state.frame = 0; state.layer = 0;
@@ -10750,6 +10751,7 @@
   // Drawings may be PNG data URLs (.ffa) or Blobs (autosave); sounds base64 (.ffa) or bytes (autosave).
   let projectToken = Math.random(); // which project is open (changes with every new or opened one)
   async function loadProjectData(data, opt = {}) {
+    if (galReady && !galOpening) setGalleryCurrent(null, ''); // opened from somewhere else: not one of My animations (yet)
     if (!data || data.app !== APP_ID || !Array.isArray(data.layers) || !data.layers.length) {
       throw new Error('Not a FreeFrame project file');
     }
@@ -11066,6 +11068,45 @@
   const writeAutosave = rec => dbRun('readwrite', st => st.put(rec, AUTOSAVE_KEY));
   const clearAutosave = () => dbRun('readwrite', st => st.delete(AUTOSAVE_KEY));
 
+  // ---------- My animations: every project kept on the device (Simple mode's home screen) ----------
+  // Stored in the same database as the autosave: 'meta:<id>' (name, time, picture) and 'proj:<id>' (the project).
+  var galleryId = null, galleryName = '', galOpening = false, galReady = false;
+  function setGalleryCurrent(id, name) {
+    galleryId = id; galleryName = name || '';
+    try { localStorage.setItem('freeframe-gallery-current', JSON.stringify(id ? { id, name: galleryName } : null)); } catch (err) { /* private browsing */ }
+  }
+  try { const g = JSON.parse(localStorage.getItem('freeframe-gallery-current') || 'null'); if (g && g.id) { galleryId = g.id; galleryName = g.name || ''; } } catch (err) { /* none */ }
+  const galList = () => dbRun('readonly', st => st.getAll(IDBKeyRange.bound('meta:', 'meta:\uffff')));
+  const galRead = id => dbRun('readonly', st => st.get('proj:' + id));
+  const galMeta = id => dbRun('readonly', st => st.get('meta:' + id));
+  const galDelete = id => dbRun('readwrite', st => { st.delete('proj:' + id); return st.delete('meta:' + id); });
+  function projectThumb() {
+    const W = 320, H = Math.max(1, Math.round(W * state.h / state.w)), c = makeCanvas(W, H), g = c.getContext('2d');
+    g.fillStyle = state.bg; g.fillRect(0, 0, W, H); g.setTransform(W / state.w, 0, 0, H / state.h, 0, 0);
+    try { drawFrameLayers(g, 0, {}); } catch (err) { /* a picture still loading */ }
+    return c.toDataURL('image/jpeg', 0.82);
+  }
+  async function galWrite(id, name, data) {
+    const meta = { id, name, savedAt: Date.now(), thumb: projectThumb(), frames: state.frameCount, w: state.w, h: state.h, fps: state.fps };
+    await dbRun('readwrite', st => { st.put({ data }, 'proj:' + id); return st.put(meta, 'meta:' + id); });
+  }
+  const hasWork = () => state.frameCount > 1 || state.sounds.length || state.layers.some(l => l.inst || (l.cels || []).some(c => c && (c.vec ? c.vec.length || (c.texts || []).length : contentBox(c))));
+  const newGalleryId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  async function galNextName() { const all = await galList().catch(() => []); for (let n = all.length + 1; ; n++) { const nm = `Animation ${n}`; if (!all.some(m => m.name === nm)) return nm; } }
+  // keep what's on screen in My animations (a new entry if it isn't one yet and has something in it)
+  async function galKeepCurrent() {
+    if (!galleryId) { if (!hasWork()) return; setGalleryCurrent(newGalleryId(), await galNextName()); }
+    await galWrite(galleryId, galleryName, await autosaveData());
+  }
+  // A simple layout is wanted: chosen before, or a phone, or the Android and iOS apps (not in the self-test)
+  function simpleWanted() {
+    let saved = null; try { saved = localStorage.getItem('freeframe-simple'); } catch (err) { /* private browsing */ }
+    if (saved != null) return saved === '1';
+    if (/[?&]selftest\b/.test(location.search)) return false;
+    const phone = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+    return phone || !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  }
+
   // PNG of a drawing, encoded once and reused until the drawing changes (applyCel clears it).
   function celBlob(c) {
     if (!c._blob) {
@@ -11095,7 +11136,9 @@
     const seq = changeSeq;
     showAutosave('saving');
     try {
-      await writeAutosave({ savedAt: Date.now(), data: await autosaveData() });
+      const data = await autosaveData();
+      await writeAutosave({ savedAt: Date.now(), data });
+      if (galleryId) await galWrite(galleryId, galleryName, data); // and in My animations
       savedSeq = seq;
       pendingSince = changeSeq === seq ? 0 : Date.now();
       showAutosave(changeSeq === seq ? 'saved' : 'pending');
@@ -11170,7 +11213,10 @@
     const d = rec && rec.data;
     const hasWork = d && Array.isArray(d.layers) &&
       (d.frameCount > 1 || (d.sounds && d.sounds.length) || d.layers.some(l => (l.cels || []).some(Boolean)));
-    if (hasWork) {
+    if (hasWork && simpleWanted()) { // the simple layout: bring the work back quietly; it is (or becomes) one of My animations
+      try { galOpening = true; await loadProjectData(d); } catch (err) { /* left in storage */ } finally { galOpening = false; }
+      dirty = false; updateTitle();
+    } else if (hasWork) {
       const n = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
       const info = `Autosaved ${timeAgo(rec.savedAt)}: ${n(d.frameCount, 'frame')}, ${n(d.layers.length, 'layer')}` +
         (d.sounds && d.sounds.length ? `, ${n(d.sounds.length, 'sound')}` : '') + '.';
@@ -11191,7 +11237,9 @@
     }
     savedSeq = changeSeq; // what's stored now matches the screen (or there's nothing worth storing)
     autosaveOn = true;
+    galReady = true;
     showAutosave('idle');
+    if (simpleWanted()) setTimeout(() => { if (simpleOn) showHome(); }, 50);
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -13694,7 +13742,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   setTimeout(() => {
     let seen = true;
     try { seen = !!localStorage.getItem(TOUR_KEY); } catch (e) { /* private mode */ }
-    if (!seen && !/[?&]selftest\b/.test(location.search) && !document.querySelector('dialog[open]')) startTour();
+    if (!seen && !simpleWanted() && !/[?&]selftest\b/.test(location.search) && !document.querySelector('dialog[open]')) startTour();
   }, 900);
 
   // ---------- Preferences ----------
@@ -14197,11 +14245,11 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   $('startDialog').addEventListener('close', () => {
     let seen = true;
     try { seen = !!localStorage.getItem(TOUR_KEY); } catch (e) { /* private mode */ }
-    if (!seen && !/[?&]selftest\b/.test(location.search)) setTimeout(() => { if (!document.querySelector('dialog[open]')) startTour(); }, 300);
+    if (!seen && !simpleWanted() && !/[?&]selftest\b/.test(location.search)) setTimeout(() => { if (!document.querySelector('dialog[open]')) startTour(); }, 300);
   });
   // When the app starts (not over the question about restoring unsaved work)
   setTimeout(() => {
-    if (prefs.startScreen !== false && !/[?&]selftest\b/.test(location.search) && !document.querySelector('dialog[open]')) openStart();
+    if (prefs.startScreen !== false && !simpleWanted() && !/[?&]selftest\b/.test(location.search) && !document.querySelector('dialog[open]')) openStart(); // Simple mode opens My animations instead
   }, 500);
   // Installed as a web app (Add to Home Screen on iPhone and iPad): keep working offline. Not in the
   // desktop or mobile apps (they have their files already), and not on this computer's test server
@@ -14234,6 +14282,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     add: '<path d="M12 5v14M5 12h14"/>', dup: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>', del: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
     eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', eyeOff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7a9.6 9.6 0 0 0 4.4-1.1"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
+    home: '<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/>', speed: '<circle cx="12" cy="13" r="8"/><path d="M12 13l4-3M12 5V3"/>',
     up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
   };
   const SS_TOOLS = [['brush', 'Brush'], ['pencil', 'Pencil'], ['eraser', 'Eraser'], ['fill', 'Fill'], ['select', 'Lasso'], ['move', 'Move'], ['text', 'Text'], ['shapes', 'Shapes'], ['picker', 'Pick colour']];
@@ -14256,7 +14305,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     document.querySelector('.main').appendChild(rail);
     const strip = el('div', { id: 'ssStrip', class: 'ss-strip' }, ico('ssPlay', 'play', 'Play or pause', 'ss-ico ss-play') +
       '<div class="ss-frames" id="ssFrames" role="listbox" aria-label="Frames"></div>' +
-      ico('ssAdd', 'add', 'New frame after this one', 'ss-ico ss-add') + ico('ssDup', 'dup', 'Copy this frame') + ico('ssDel', 'del', 'Delete this frame'));
+      ico('ssAdd', 'add', 'New frame after this one', 'ss-ico ss-add') + ico('ssDup', 'dup', 'Copy this frame') + ico('ssDel', 'del', 'Delete this frame') +
+      '<button type="button" id="ssFps" class="ss-chip" title="Speed: frames per second" aria-label="Speed"></button>');
     document.body.insertBefore(strip, $('status'));
     const sheet = el('div', { id: 'ssLayers', class: 'ss-sheet', hidden: '' }, '<div class="ss-sheet-head"><b>Layers</b><span class="ss-gap"></span>' +
       ico('ssLayerAdd', 'add', 'New layer') + ico('ssLayerUp', 'up', 'Move layer up') + ico('ssLayerDown', 'down', 'Move layer down') + ico('ssLayerDel', 'del', 'Delete layer') + ico('ssLayersClose', 'close', 'Close') +
@@ -14264,11 +14314,15 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     document.body.appendChild(sheet);
     const pop = el('div', { id: 'ssPop', class: 'ss-pop', hidden: '' });
     document.body.appendChild(pop);
+    const home = el('div', { id: 'ssHome', class: 'ss-home', hidden: '', role: 'dialog', 'aria-label': 'My animations' },
+      '<div class="ss-home-head"><b>My animations</b><span class="ss-gap"></span>' + ico('ssHomeMenu', 'more', 'More') + '</div><div class="ss-home-grid" id="ssHomeGrid"></div>');
+    document.body.appendChild(home);
     // tools
     SS_TOOLS.forEach(([t]) => {
       $('ssTool-' + t).onclick = () => {
         if (t === 'shapes') { showPop($('ssTool-shapes'), SS_SHAPES.map(([k, n]) => [n, () => setTool(k)])); return; }
-        if (state.tool === t && ['brush', 'pencil', 'eraser', 'fill', 'text'].includes(t)) { openSimpleSettings(); return; } // a second tap: its settings
+        if (state.tool === t && ['brush', 'pencil', 'eraser'].includes(t)) { showBrushPanel(t); return; } // a second tap: its quick settings
+        if (state.tool === t && ['fill', 'text'].includes(t)) { openSimpleSettings(); return; }
         setTool(t);
       };
     });
@@ -14276,7 +14330,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssSize').addEventListener('input', () => { $('size').value = $('ssSize').value; $('size').dispatchEvent(new Event('input')); $('ssSizeVal').textContent = $('ssSize').value; });
     // top bar
     $('ssMenuBtn').onclick = () => showPop($('ssMenuBtn'), [
-      ['New', () => $('btnNew').click()], ['Open…', () => $('btnOpen').click()], ['Save', () => $('btnSave').click()], ['Import…', () => $('btnImport').click()],
+      ['My animations', () => showHome()], ['New animation…', () => showNewSheet()], ['Open…', () => $('btnOpen').click()], ['Save', () => $('btnSave').click()], ['Import…', () => $('btnImport').click()],
       ['Export…', () => $('btnExport').click()], ['Document (size, speed, background)…', () => $('btnDoc').click()], ['All settings (Properties)', () => openSimpleSettings()],
       ['Help and samples', () => $('btnHelp').click()], ['Full interface', () => setSimple(false)],
     ]);
@@ -14291,13 +14345,25 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssAdd').onclick = () => simpleNewFrame(false);
     $('ssDup').onclick = () => simpleNewFrame(true);
     $('ssDel').onclick = () => simpleDeleteFrame();
-    $('ssFrames').addEventListener('click', e => { const c = e.target.closest('.ss-frame'); if (c) goFrame(+c.dataset.f); });
+    $('ssFrames').addEventListener('click', e => { if (longFired) { longFired = false; return; } const c = e.target.closest('.ss-frame'); if (c) goFrame(+c.dataset.f); });
+    longPress($('ssFrames'), '.ss-frame', card => frameMenu(+card.dataset.f, card));
+    longPress($('ssLayerList'), '.ss-layer', row => layerMenu(+row.dataset.l, row));
+    $('ssFps').onclick = () => showPop($('ssFps'), [6, 8, 10, 12, 15, 24, 30].map(v => [`${v} frames a second${v === state.fps ? '  ✓' : ''}`, () => { $('fps').value = v; $('fps').dispatchEvent(new Event('change')); queueSimple(); }]));
+    $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Full interface', () => { hideHome(); setSimple(false); }]]);
+    $('ssHomeGrid').addEventListener('click', e => {
+      if (longFired) { longFired = false; return; }
+      const more = e.target.closest('.ss-tile-more'); if (more) { tileMenu(more.closest('.ss-tile').dataset.id, more); return; }
+      const t = e.target.closest('.ss-tile'); if (!t) return;
+      if (t.dataset.id === 'new') showNewSheet(); else openGallery(t.dataset.id);
+    });
+    longPress($('ssHomeGrid'), '.ss-tile[data-id]:not([data-id="new"])', t => tileMenu(t.dataset.id, t));
     // layers
     $('ssLayerAdd').onclick = () => addLayer();
     $('ssLayerDel').onclick = () => deleteLayer();
     $('ssLayerUp').onclick = () => $('btnLayerUp').click();
     $('ssLayerDown').onclick = () => $('btnLayerDown').click();
     $('ssLayerList').addEventListener('click', e => {
+      if (longFired) { longFired = false; return; }
       const row = e.target.closest('.ss-layer');
       if (!row) return;
       const l = state.layers[+row.dataset.l];
@@ -14311,10 +14377,155 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     // thumbnails are drawn when their frame scrolls into view
     ssObserver = new IntersectionObserver(list => list.forEach(x => { if (x.isIntersecting) drawFrameThumb(x.target); }), { root: $('ssFrames'), rootMargin: '0px 200px' });
   }
-  let ssObserver = null;
+  let ssObserver = null, longFired = false;
+  // Press and hold (a finger or a stylus; a right-click with a mouse) on a frame, a layer or an animation
+  function longPress(box, sel, fn) {
+    let timer = 0, at = null;
+    box.addEventListener('pointerdown', e => {
+      const t = e.target.closest(sel); if (!t || e.pointerType === 'mouse') return;
+      at = { x: e.clientX, y: e.clientY };
+      clearTimeout(timer); timer = setTimeout(() => { longFired = true; fn(t); }, 450);
+    });
+    box.addEventListener('pointermove', e => { if (at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 10) { clearTimeout(timer); at = null; } });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => box.addEventListener(n, () => { clearTimeout(timer); at = null; if (longFired) setTimeout(() => { longFired = false; }, 60); })); // only the tap that ends a long press is ignored
+    box.addEventListener('contextmenu', e => { const t = e.target.closest(sel); if (!t) return; e.preventDefault(); if (!longFired) fn(t); else longFired = false; });
+  }
+  function frameMenu(f, card) {
+    goFrame(f);
+    showPop(card, [
+      ['Empty frame before', () => simpleInsertBlank(f)], ['Empty frame after', () => simpleNewFrame(false)], ['Copy frame', () => simpleNewFrame(true)],
+      ['Move left', () => simpleMoveFrame(f, -1)], ['Move right', () => simpleMoveFrame(f, 1)], ['Delete frame', () => simpleDeleteFrame()],
+    ]);
+  }
+  function layerMenu(i, row) {
+    state.layer = i; refresh();
+    const l = state.layers[i];
+    showPop(row, [
+      ['Rename…', async () => { const n = await askText('Rename the layer', l.name); if (n && n.trim()) { l.name = n.trim(); markDirty(); refresh(); } }],
+      ['Duplicate', () => duplicateLayer()], [l.visible ? 'Hide' : 'Show', () => { l.visible = !l.visible; markDirty(); refresh(); }],
+      [l.locked ? 'Unlock' : 'Lock', () => { l.locked = !l.locked; markDirty(); refresh(); }], ['Delete', () => deleteLayer()],
+    ]);
+  }
+  // an empty frame at f (frame f and the ones after move right); other layers hold their drawing
+  function simpleInsertBlank(f) {
+    stopPlay();
+    const l = curLayer();
+    groupUndo('Empty frame', () => {
+      tlSel = { a: { row: 0, f }, b: { row: tlOrder.length - 1, f } };
+      insertFramesSel();
+      tlSel = null; state.frame = f;
+      if (l && !l.inst && !l.skin && l.type !== 'folder' && !isLocked(l) && l.cels[f]) { applyCel(l, f, null); }
+    });
+    state.frame = f; refresh();
+  }
+  // swap frame f with its neighbour, on every drawing layer
+  function simpleMoveFrame(f, dir) {
+    stopPlay();
+    const g = f + dir;
+    if (g < 0 || g >= state.frameCount) { setStatus(dir < 0 ? 'This is the first frame' : 'This is the last frame'); return; }
+    frameEdit(dir < 0 ? 'Move frame left' : 'Move frame right', () => {
+      state.layers.forEach(l => {
+        if (!frameLayer(l) || l.tweens.some(t => (f >= t.start && f <= t.end + 1) || (g >= t.start && g <= t.end + 1))) return;
+        grow(l, state.frameCount);
+        const a = l.cels[f], b = l.cels[g];
+        l.cels[f] = b; l.cels[g] = a;
+      });
+      state.frame = g;
+      return 1;
+    });
+    state.frame = g; refresh();
+  }
+  // Brush, pencil and eraser: a small panel with ready-made brushes, size, opacity, smoothing and a preview
+  function showBrushPanel(tool) {
+    const p = $('ssPop');
+    const slider = (id, label, min, max) => `<label class="ss-slider"><span>${label}</span><input type="range" min="${min}" max="${max}" data-for="${id}" value="${$(id).value}"><b>${$(id).value}</b></label>`;
+    const brushes = tool === 'eraser' ? '' : `<div class="ss-chips">${BRUSHES.map((b, i) => `<button type="button" class="ss-chip" data-b="${i}">${escHtml(b.name)}</button>`).join('')}</div>`;
+    p.innerHTML = `<canvas class="ss-preview" width="260" height="64"></canvas>${brushes}` + slider('size', 'Size', 1, 80) + (tool === 'eraser' ? '' : slider('alpha', 'Opacity', 5, 100) + slider('smoothing', 'Smoothing', 0, 90)) +
+      '<button type="button" class="ss-more-btn">More settings…</button>';
+    p.classList.add('ss-wide');
+    const preview = () => {
+      const cv = p.querySelector('.ss-preview'), g = cv.getContext('2d');
+      g.clearRect(0, 0, cv.width, cv.height);
+      g.globalAlpha = tool === 'eraser' ? 1 : (+$('alpha').value || 100) / 100;
+      g.strokeStyle = tool === 'eraser' ? '#9ca3af' : state.color; g.lineWidth = Math.min(40, +$('size').value || 6); g.lineCap = g.lineJoin = 'round';
+      g.beginPath(); for (let x = 20; x <= 240; x += 4) g.lineTo(x, 32 + 14 * Math.sin(x / 26)); g.stroke();
+    };
+    p.querySelectorAll('input[type=range]').forEach(r => r.addEventListener('input', () => { const t = $(r.dataset.for); t.value = r.value; t.dispatchEvent(new Event('input')); r.nextElementSibling.textContent = r.value; preview(); queueSimple(); }));
+    p.querySelectorAll('.ss-chip[data-b]').forEach(b => { b.onclick = () => { useBrush(BRUSHES[+b.dataset.b]); if (tool !== 'brush') setTool(tool); showBrushPanel(tool); }; });
+    p.querySelector('.ss-more-btn').onclick = () => { p.hidden = true; openSimpleSettings(); };
+    placePop($('ssTool-' + tool));
+    preview();
+  }
+  // ---- the home screen: My animations ----
+  async function showHome() {
+    if (!simpleOn) setSimple(true);
+    stopPlay();
+    try { await autosaveNow(); await galKeepCurrent(); } catch (err) { setStatus('Could not keep this animation: ' + (err && err.message || err)); }
+    let list = [];
+    try { list = (await galList()).sort((a, b) => b.savedAt - a.savedAt); } catch (err) { /* storage unavailable */ }
+    const tile = m => `<div class="ss-tile" role="button" tabindex="0" data-id="${m.id}" aria-label="${escHtml(m.name)}"><div class="ss-tile-pic" style="aspect-ratio:${m.w || 16}/${m.h || 9}">${m.thumb ? `<img src="${m.thumb}" alt="">` : ''}</div>` +
+      `<div class="ss-tile-info"><b>${escHtml(m.name)}</b><small>${m.frames || 1} frame${m.frames === 1 ? '' : 's'} · ${timeAgo(m.savedAt)}</small></div>` +
+      `<button type="button" class="ss-tile-more ss-ico" aria-label="More for ${escHtml(m.name)}">${SVG(SS_ICONS.more)}</button></div>`;
+    $('ssHomeGrid').innerHTML = `<div class="ss-tile ss-tile-new" role="button" tabindex="0" data-id="new" aria-label="New animation"><div class="ss-tile-pic">${SVG(SS_ICONS.add)}</div><div class="ss-tile-info"><b>New animation</b></div></div>` + list.map(tile).join('');
+    $('ssHome').hidden = false;
+    document.body.classList.add('ss-at-home');
+  }
+  function hideHome() {
+    $('ssHome').hidden = true; document.body.classList.remove('ss-at-home'); requestAnimationFrame(() => zoomFit());
+    let seen = true; try { seen = !!localStorage.getItem(TOUR_KEY); } catch (err) { /* private mode */ }
+    if (!seen && !/[?&]selftest\b/.test(location.search)) setTimeout(() => { if (!document.querySelector('dialog[open]')) startTour(); }, 400); // the first time: the short tour
+  }
+  async function openGallery(id) {
+    try {
+      const [rec, meta] = await Promise.all([galRead(id), galMeta(id)]);
+      if (!rec || !rec.data) { alert('This animation could not be found.'); return; }
+      galOpening = true;
+      try { await loadProjectData(rec.data); } finally { galOpening = false; }
+      setGalleryCurrent(id, meta ? meta.name : 'Animation');
+      projectFile = null; dirty = false; updateTitle();
+      noteChange(); // the autosave follows the animation now open
+      hideHome();
+      setStatus(`"${galleryName}"`);
+    } catch (err) { alert('Could not open this animation: ' + (err && err.message || err)); }
+  }
+  const NEW_SIZES = [['Wide', 'for videos and screens', 1280, 720], ['Tall', 'for phone stories', 720, 1280], ['Square', 'for posts', 1080, 1080], ['Small', 'quick sketches', 640, 360]];
+  function showNewSheet() {
+    const p = $('ssPop');
+    let size = 0, fps = 12;
+    const draw = () => {
+      p.innerHTML = '<b class="ss-pop-title">New animation</b><div class="ss-sizes">' + NEW_SIZES.map(([n, why, w, h], i) => `<button type="button" class="ss-size-opt${i === size ? ' on' : ''}" data-i="${i}"><span class="ss-size-box" style="aspect-ratio:${w}/${h}"></span><b>${n}</b><small>${w} × ${h}<br>${why}</small></button>`).join('') + '</div>' +
+        '<div class="ss-chips"><span>Speed</span>' + [8, 12, 24].map(v => `<button type="button" class="ss-chip${v === fps ? ' on' : ''}" data-fps="${v}">${v} fps</button>`).join('') + '</div><button type="button" class="ss-create">Create</button>';
+      p.querySelectorAll('.ss-size-opt').forEach(b => { b.onclick = () => { size = +b.dataset.i; draw(); }; });
+      p.querySelectorAll('[data-fps]').forEach(b => { b.onclick = () => { fps = +b.dataset.fps; draw(); }; });
+      p.querySelector('.ss-create').onclick = async () => {
+        p.hidden = true;
+        try { await autosaveNow(); await galKeepCurrent(); } catch (err) { /* keep going */ }
+        const [, , w, h] = NEW_SIZES[size];
+        galOpening = true; try { newProject(w, h, '#ffffff', fps); } finally { galOpening = false; }
+        projectFile = null;
+        setGalleryCurrent(newGalleryId(), await galNextName());
+        try { await galWrite(galleryId, galleryName, await autosaveData()); } catch (err) { /* the autosave tries again */ }
+        hideHome(); setTool('brush'); refresh();
+        setStatus(`"${galleryName}": draw your first frame, then + for the next`);
+      };
+    };
+    p.classList.add('ss-wide');
+    draw();
+    p.hidden = false;
+    p.style.left = Math.max(8, (innerWidth - p.offsetWidth) / 2) + 'px'; p.style.top = Math.max(8, (innerHeight - p.offsetHeight) / 2) + 'px';
+  }
+  function tileMenu(id, anchor) {
+    showPop(anchor, [
+      ['Open', () => openGallery(id)],
+      ['Rename…', async () => { const m = await galMeta(id); const n = await askText('Rename the animation', m ? m.name : ''); if (!n || !n.trim() || !m) return; m.name = n.trim(); await dbRun('readwrite', st => st.put(m, 'meta:' + id)); if (id === galleryId) setGalleryCurrent(id, m.name); showHome(); }],
+      ['Duplicate', async () => { const [rec, m] = await Promise.all([galRead(id), galMeta(id)]); if (!rec || !m) return; const nid = newGalleryId(); await dbRun('readwrite', st => { st.put(rec, 'proj:' + nid); return st.put({ ...m, id: nid, name: m.name + ' copy', savedAt: Date.now() }, 'meta:' + nid); }); showHome(); }],
+      ['Delete', async () => { const m = await galMeta(id); if (!confirm(`Delete "${m ? m.name : 'this animation'}"? This can't be undone.`)) return; await galDelete(id); if (id === galleryId) { galOpening = true; try { newProject(state.w, state.h, state.bg, state.fps); } finally { galOpening = false; } setGalleryCurrent(null, ''); } showHome(); }], // the one that was open: its canvas is cleared too, so it isn't kept again
+    ]);
+  }
   function showPop(anchor, items) {
     const p = $('ssPop');
     p.innerHTML = '';
+    p.classList.remove('ss-wide');
     items.forEach(([label, fn]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = () => { p.hidden = true; fn(); }; p.appendChild(b); });
     placePop(anchor);
   }
@@ -14329,6 +14540,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   function showColors() {
     const p = $('ssPop');
+    p.classList.remove('ss-wide');
     const sw = c => `<button type="button" class="ss-sw${c.toLowerCase() === state.color.toLowerCase() ? ' on' : ''}" data-c="${c}" style="background:${c}" title="${c}" aria-label="Colour ${c}"></button>`;
     p.innerHTML = `<div class="ss-swatches">${SS_COLORS.map(sw).join('')}</div>` + (ssRecent.length ? `<small>Recent</small><div class="ss-swatches">${ssRecent.map(sw).join('')}</div>` : '') +
       `<label class="ss-pick">More colours <input type="color" id="ssColorIn" value="${state.color}"></label>`;
@@ -14387,6 +14599,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssOnion').classList.toggle('on', $('onion').checked);
     $('ssPlay').innerHTML = SVG(SS_ICONS[state.playing ? 'pause' : 'play']);
     $('ssTitle').textContent = `${state.frame + 1} / ${state.frameCount}`;
+    $('ssFps').textContent = `${state.fps} fps`;
     $('ssUndo').disabled = !undoStack.length; $('ssRedo').disabled = !redoStack.length;
     // frame strip: one card per frame, the pictures drawn as they come into view
     const box = $('ssFrames');
@@ -14424,6 +14637,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     document.body.classList.remove('ss-more');
     if ($('ssPop')) $('ssPop').hidden = true;
     if ($('ssLayers') && !simpleOn) $('ssLayers').hidden = true;
+    if ($('ssHome') && !simpleOn) hideHome();
     $('btnSimple').classList.toggle('on', simpleOn);
     simpleCount = -1;
     afterLayout();
@@ -14455,8 +14669,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (state.playing) { stopPlay(); return true; }
     if (textEdit) { commitText(); return true; }
     if (editing) { exitSymbol(); return true; }
+    if (simpleOn && $('ssHome') && $('ssHome').hidden) { showHome(); return true; } // from an animation, Back goes to My animations
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, captureDownloads: null };
+  window.FreeFrame = { state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, captureDownloads: null };
 })();
