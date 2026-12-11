@@ -1034,3 +1034,17 @@ body.simple .ss-pop:not([hidden]) { display: flex; flex-direction: column; posit
   .ss-tool { width: 40px; height: 40px; }
   .ss-swatches { grid-template-columns: repeat(6, 30px); }
 }
+
+/* ---------- Dialogs on a phone: one column, nothing wider than the screen ---------- */
+@media (max-width: 600px) {
+  dialog form, #exportDialog form, #keysDialog form { min-width: 0 !important; }
+  dialog select, dialog input:not([type=checkbox]):not([type=radio]):not([type=color]) { max-width: 100%; min-width: 0; }
+  dialog fieldset { min-width: 0; }
+  .imp-choices { min-width: 0; }
+  dialog label { flex-wrap: wrap; }
+  /* the start screen: one column that scrolls */
+  .start-dialog { height: 92vh; overflow-y: auto; }
+  .start-dialog form { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .st-side { border-right: 0; border-bottom: 1px solid var(--line); }
+  .st-work { grid-template-columns: minmax(0, 1fr); }
+}

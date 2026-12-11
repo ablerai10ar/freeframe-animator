@@ -112,7 +112,9 @@
   // CEL_BUDGET, the ones not used for a while are packed: cropped to what is drawn and run-length coded,
   // and their canvas shrunk to 1×1. Anything that reads or draws a packed canvas unpacks it first (the
   // canvas methods below check), so the rest of the app never sees the difference.
-  const CEL_BUDGET = 400e6;
+  const ON_DEVICE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  // phones and tablets have much less memory than a computer: pack sooner there (less still on small-memory devices)
+  const CEL_BUDGET = !ON_DEVICE ? 400e6 : (navigator.deviceMemory && navigator.deviceMemory <= 3 ? 80e6 : 150e6);
   const CANVAS_W = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width');
   const CANVAS_H = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'height');
   function rleEncode(px) { // Uint32 pixels → [count, value, count, value, ...]
@@ -155,9 +157,31 @@
     c._used = performance.now();
   }
   const CTX_PUT = CanvasRenderingContext2D.prototype.putImageData;
+  const viewCache = new Map(), VIEW_CACHE_MAX = 12; // packed drawing → a decoded copy for showing (most recent last)
+  function packedView(c) {
+    const P = c._packed;
+    let v = viewCache.get(c);
+    if (v && v._for === P) { viewCache.delete(c); viewCache.set(c, v); return v; }
+    if (v) viewCache.delete(c);
+    else if (viewCache.size >= VIEW_CACHE_MAX) { const [k, old] = viewCache.entries().next().value; viewCache.delete(k); v = old; } // reuse the oldest
+    if (!v) v = document.createElement('canvas');
+    if (CANVAS_W.get.call(v) !== P.W || CANVAS_H.get.call(v) !== P.H) { CANVAS_W.set.call(v, P.W); CANVAS_H.set.call(v, P.H); }
+    const g = v.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, P.W, P.H);
+    if (P.box) {
+      const img = new ImageData(P.box.w, P.box.h);
+      if (P.rle) rleDecode(P.rle, new Uint32Array(img.data.buffer)); else img.data.set(P.raw);
+      CTX_PUT.call(g, img, P.box.x, P.box.y);
+    }
+    v._for = P;
+    viewCache.set(c, v);
+    return v;
+  }
   (() => { // every canvas method that reads or draws: unpack the canvases involved first
     const C2 = CanvasRenderingContext2D.prototype;
-    const wrapSrc = name => { const f = C2[name]; C2[name] = function (src, ...rest) { if (src && src._packed) unpackCel(src); if (src && src._cel) src._used = performance.now(); if (this.canvas && this.canvas._packed) unpackCel(this.canvas); return f.call(this, src, ...rest); }; };
+    // Showing a packed drawing (playback, thumbnails, onion skin) only decodes it into a small set of
+    // reused canvases; the drawing stays packed. It is unpacked for real only when it is changed or read.
+    const wrapSrc = name => { const f = C2[name]; C2[name] = function (src, ...rest) { if (src && src._cel) src._used = performance.now(); if (src && src._packed) src = packedView(src); if (this.canvas && this.canvas._packed) unpackCel(this.canvas); return f.call(this, src, ...rest); }; };
     ['drawImage', 'createPattern'].forEach(wrapSrc);
     ['getImageData', 'putImageData', 'fillRect', 'clearRect', 'strokeRect', 'fill', 'stroke', 'fillText', 'strokeText', 'isPointInPath'].forEach(name => {
       const f = C2[name]; C2[name] = function (...a) { if (this.canvas && this.canvas._packed) unpackCel(this.canvas); return f.apply(this, a); };
@@ -5889,21 +5913,34 @@
     area.scrollTop += q.y - (A.top + A.height / 2);
     refresh();
   }
+  // Finger drawing (Preferences): 'auto' draws with a finger until a stylus is used, then a finger moves
+  // the view (so a resting hand doesn't draw); 'on' always draws; 'off' never does.
+  var stylusSeen = false;
+  const fingerMovesView = () => (prefs.finger === 'off' || (prefs.finger !== 'on' && stylusSeen));
   // Touch: two fingers on the canvas pinch to zoom and drag to move the view. If the first finger had
   // already started drawing, that bit is taken back.
   (() => {
     const area = $('stageArea'), touches = new Map();
-    let gesture = null, undoMark = 0, cancelling = false, tap = null; // tap: a quick touch with 2 or 3 fingers (undo / redo)
+    let gesture = null, undoMark = 0, cancelling = false, tap = null, panning = null;
+    area.addEventListener('pointerdown', e => { if (e.pointerType === 'pen') stylusSeen = true; }, true); // tap: a quick touch with 2 or 3 fingers (undo / redo)
     const pts = () => [...touches.values()];
     const dist = () => { const [a, b] = pts(); return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)); };
     const mid = () => { const [a, b] = pts(); return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
     area.addEventListener('pointerdown', e => {
       if (e.pointerType !== 'touch') return;
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size === 1 && fingerMovesView() && !(e.target.closest && e.target.closest('#ssRail, .ss-pop'))) { // palm rejection: a finger moves the view, the stylus draws
+        e.stopPropagation(); e.preventDefault();
+        panning = { x: e.clientX, y: e.clientY, sl: area.scrollLeft, st: area.scrollTop };
+        tap = { t: performance.now(), n: 1, start: new Map([[e.pointerId, { x: e.clientX, y: e.clientY }]]), moved: false };
+        undoMark = undoStack.length;
+        return;
+      }
       if (touches.size === 1) { undoMark = undoStack.length; tap = { t: performance.now(), n: 1, start: new Map([[e.pointerId, { x: e.clientX, y: e.clientY }]]), moved: false }; return; }
       if (tap) { tap.n = Math.max(tap.n, touches.size); tap.start.set(e.pointerId, { x: e.clientX, y: e.clientY }); }
       e.stopPropagation(); e.preventDefault();
       if (gesture || touches.size !== 2) return;
+      if (panning) { panning = null; gesture = { d0: dist(), z0: state.zoom, m: mid() }; return; } // no line was started
       const first = [...touches.keys()][0], keepRedo = redoStack.slice(); // the bit of line taken back must not clear what Redo can bring back
       cancelling = true; // ends the first finger's stroke; this finger is still down
       try { stage.dispatchEvent(new PointerEvent('pointercancel', { pointerId: first, pointerType: 'touch', bubbles: true })); } finally { cancelling = false; }
@@ -5917,6 +5954,7 @@
       if (e.pointerType !== 'touch' || !touches.has(e.pointerId)) return;
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (tap && !tap.moved) { const s0 = tap.start.get(e.pointerId); if (s0 && Math.hypot(e.clientX - s0.x, e.clientY - s0.y) > 12) tap.moved = true; }
+      if (panning && !gesture && touches.size === 1) { e.stopPropagation(); e.preventDefault(); area.scrollLeft = panning.sl - (e.clientX - panning.x); area.scrollTop = panning.st - (e.clientY - panning.y); return; }
       if (!gesture) return;
       e.stopPropagation(); e.preventDefault();
       if (touches.size < 2) return;
@@ -5928,7 +5966,7 @@
     const up = e => {
       if (e.pointerType !== 'touch' || cancelling) return;
       touches.delete(e.pointerId);
-      if (gesture) { e.stopPropagation(); if (!touches.size) gesture = null; }
+      if (gesture || panning) { e.stopPropagation(); if (!touches.size) { gesture = null; panning = null; } }
       if (!touches.size && tap) { // all fingers up: a quick tap with two fingers undoes, with three redoes
         const t = tap; tap = null;
         if (!t.moved && t.n >= 2 && performance.now() - t.t < 350) { if (t.n === 2) undo(); else redo(); }
@@ -13661,13 +13699,19 @@ canvas{max-width:100vw;max-height:100vh;display:block}
 
   // ---------- Preferences ----------
   const PREFS_KEY = 'freeframe-prefs';
-  const PREFS_DEFAULT = { theme: 'dark', ui: 1, bigText: false, undo: 40, autosave: 2, newW: 960, newH: 540, newFps: 12, newBg: '#ffffff' };
+  const PREFS_DEFAULT = { theme: 'dark', ui: 1, bigText: false, undo: 40, autosave: 2, newW: 960, newH: 540, newFps: 12, newBg: '#ffffff', finger: 'auto', awake: true, orient: 'any' };
   let prefs = { ...PREFS_DEFAULT };
   try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')); } catch (e) { /* defaults */ }
   var uiScale = 1;
   const clampN = (v, lo, hi, def) => { const n = Math.round(+v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def; };
+  if (window.matchMedia) { try { window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (prefs.theme === 'auto') applyPrefs(); }); } catch (err) { /* old browser */ } }
   function applyPrefs() {
-    document.body.classList.toggle('light', prefs.theme === 'light');
+    const deviceLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+    document.body.classList.toggle('light', prefs.theme === 'light' || (prefs.theme === 'auto' && deviceLight));
+    if (nativeApp) { // the Android and iOS apps: screen on, which way it may turn
+      const N = nativePlugin('FreeFrameNative');
+      if (N) { try { N.keepScreenOn({ on: prefs.awake !== false }).catch(() => {}); N.setOrientation({ orientation: prefs.orient || 'any' }).catch(() => {}); } catch (err) { /* older app */ } }
+    }
     document.body.classList.toggle('big-text', !!prefs.bigText);
     uiScale = [0.9, 1, 1.15, 1.3].includes(+prefs.ui) ? +prefs.ui : 1;
     document.documentElement.style.setProperty('--ui-zoom', uiScale);
@@ -13760,6 +13804,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   function showPrefs(p) {
     $('pfTheme').value = p.theme; $('pfUi').value = String(p.ui); $('pfBigText').checked = !!p.bigText;
+    $('pfFinger').value = p.finger || 'auto'; $('pfAwake').checked = p.awake !== false; $('pfOrient').value = p.orient || 'any';
+    document.querySelectorAll('#prefsDialog .pf-native').forEach(e => { e.hidden = !nativeApp; });
     $('pfUndo').value = p.undo; $('pfAutosave').value = String(p.autosave);
     $('pfW').value = p.newW; $('pfH').value = p.newH; $('pfFps').value = p.newFps; $('pfBg').value = p.newBg;
   }
@@ -13774,7 +13820,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   $('pfKeys').onclick = () => { $('prefsDialog').close(); openKeys(); };
   onDialogOk('prefsDialog', () => {
     prefs = {
-      theme: $('pfTheme').value === 'light' ? 'light' : 'dark', ui: +$('pfUi').value || 1, bigText: $('pfBigText').checked,
+      theme: ['light', 'auto'].includes($('pfTheme').value) ? $('pfTheme').value : 'dark', ui: +$('pfUi').value || 1, bigText: $('pfBigText').checked,
+      finger: ['auto', 'on', 'off'].includes($('pfFinger').value) ? $('pfFinger').value : 'auto', awake: $('pfAwake').checked, orient: ['any', 'portrait', 'landscape'].includes($('pfOrient').value) ? $('pfOrient').value : 'any',
       undo: clampN($('pfUndo').value, 10, 500, 40), autosave: clampN($('pfAutosave').value, 1, 60, 2),
       newW: clampN($('pfW').value, 16, 4096, 960), newH: clampN($('pfH').value, 16, 4096, 540),
       newFps: clampN($('pfFps').value, 1, 60, 12), newBg: $('pfBg').value || '#ffffff',
@@ -14392,7 +14439,24 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     b.onclick = () => setSimple(!simpleOn);
     let saved = null; try { saved = localStorage.getItem(SIMPLE_KEY); } catch (err) { /* private browsing */ }
     const phone = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
-    if (saved === '1' || (saved == null && phone && !new URLSearchParams(location.search).has('selftest'))) setTimeout(() => setSimple(true), 0);
+    // the Android and iOS apps start in Simple mode on every device; elsewhere only on phones
+    if (saved === '1' || (saved == null && (phone || nativeApp) && !new URLSearchParams(location.search).has('selftest'))) setTimeout(() => setSimple(true), 0);
   }
+  // The Android Back button: closes the open menu, sheet, panel or dialog, stops playback; true if it did
+  window.FreeFrameBack = () => {
+    const d = [...document.querySelectorAll('dialog[open]')].pop();
+    if (d) { d.close(); return true; }
+    if (tour) { endTour(); return true; }
+    if ($('frameMenu')) { closeFrameMenu(); return true; }
+    const pop = document.querySelector('#ssPop:not([hidden]), .help-pop, .ctx-menu'); // floating menus only
+    if (pop) { if (pop.id === 'ssPop') pop.hidden = true; else pop.remove(); return true; }
+    if (simpleOn && document.body.classList.contains('ss-more')) { document.body.classList.remove('ss-more'); return true; }
+    if (simpleOn && $('ssLayers') && !$('ssLayers').hidden) { $('ssLayers').hidden = true; return true; }
+    if (state.playing) { stopPlay(); return true; }
+    if (textEdit) { commitText(); return true; }
+    if (editing) { exitSymbol(); return true; }
+    autosaveNow(); // going to the background: keep the work
+    return false;
+  };
   window.FreeFrame = { state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, captureDownloads: null };
 })();

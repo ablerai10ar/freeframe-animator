@@ -957,7 +957,7 @@
     <form method="dialog">
       <h3>Preferences</h3>
       <label>Theme
-        <select id="pfTheme"><option value="dark">Dark</option><option value="light">Light</option></select>
+        <select id="pfTheme"><option value="dark">Dark</option><option value="light">Light</option><option value="auto">Same as the device</option></select>
       </label>
       <label>Interface size
         <select id="pfUi">
@@ -968,6 +968,13 @@
         </select>
       </label>
       <label class="check"><input type="checkbox" id="pfBigText"> Larger text</label>
+      <label title="With a stylus, a resting hand could draw: Automatic lets a finger draw until a stylus is used, then a finger moves the view">Finger on the canvas
+        <select id="pfFinger"><option value="auto">Draws, until a stylus is used</option><option value="on">Always draws</option><option value="off">Moves the view (only the stylus draws)</option></select>
+      </label>
+      <label class="check pf-native" hidden><input type="checkbox" id="pfAwake"> Keep the screen on while FreeFrame is open</label>
+      <label class="pf-native" hidden>Screen turns
+        <select id="pfOrient"><option value="any">Both ways</option><option value="landscape">Landscape only</option><option value="portrait">Portrait only</option></select>
+      </label>
       <label>Undo steps <input type="number" id="pfUndo" min="10" max="500" step="10"></label>
       <label>Autosave after you stop for
         <select id="pfAutosave">
