@@ -11252,6 +11252,11 @@
   let autosaveDelay = 2000; // Preferences
   let changeSeq = 0, savedSeq = 0, autosaveOn = false, autosaveTimer = 0, pendingSince = 0, autosaving = false;
   let dbPromise = null, autosaveErrorShown = false;
+  // Set just before the app reloads itself into a new version (see "Updates while the app is open"):
+  // the autosaved work then comes back quietly, at the same frame and layer.
+  const UPDATED_KEY = 'freeframe-updated';
+  let updatedReload = null;
+  try { updatedReload = JSON.parse(sessionStorage.getItem(UPDATED_KEY) || 'null'); sessionStorage.removeItem(UPDATED_KEY); } catch (e) { /* no storage */ }
 
   function markDirty() { dirty = true; noteChange(); }
 
@@ -11439,9 +11444,16 @@
     const d = rec && rec.data;
     const hasWork = d && Array.isArray(d.layers) &&
       (d.frameCount > 1 || (d.sounds && d.sounds.length) || d.layers.some(l => (l.cels || []).some(Boolean)));
-    if (hasWork && simpleWanted()) { // the simple layout: bring the work back quietly; it is (or becomes) one of My animations
+    if (hasWork && (simpleWanted() || updatedReload)) { // the simple layout, or back from an update: bring the work back quietly; it is (or becomes) one of My animations
       try { galOpening = true; await loadProjectData(d); } catch (err) { /* left in storage */ } finally { galOpening = false; }
-      dirty = false; updateTitle();
+      dirty = !!(updatedReload && updatedReload.dirty);
+      if (updatedReload) {
+        const fr = updatedReload.frame | 0, ly = updatedReload.layer | 0;
+        if (fr >= 0 && fr < state.frameCount) state.frame = fr;
+        if (ly >= 0 && ly < state.layers.length) state.layer = ly;
+        refresh();
+      }
+      updateTitle();
     } else if (hasWork) {
       const n = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
       const info = `Autosaved ${timeAgo(rec.savedAt)}: ${n(d.frameCount, 'frame')}, ${n(d.layers.length, 'layer')}` +
@@ -11465,7 +11477,8 @@
     autosaveOn = true;
     galReady = true;
     showAutosave('idle');
-    if (simpleWanted()) setTimeout(() => { if (simpleOn) showHome(); }, 50);
+    if (simpleWanted() && !updatedReload) setTimeout(() => { if (simpleOn) showHome(); }, 50);
+    if (updatedReload) toast('FreeFrame was updated to the newest version');
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -14476,14 +14489,70 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   });
   // When the app starts (not over the question about restoring unsaved work)
   setTimeout(() => {
-    if (prefs.startScreen !== false && !simpleWanted() && !/[?&]selftest\b/.test(location.search) && !document.querySelector('dialog[open]')) openStart(); // Simple mode opens My animations instead
+    if (prefs.startScreen !== false && !simpleWanted() && !updatedReload && !/[?&]selftest\b/.test(location.search) && !document.querySelector('dialog[open]')) openStart(); // Simple mode opens My animations instead
   }, 500);
   // Installed as a web app (Add to Home Screen on iPhone and iPad): keep working offline. Not in the
   // desktop or mobile apps (they have their files already), and not on this computer's test server
   // unless asked (?pwa=1), so changes there show at once.
   if ('serviceWorker' in navigator && !desk && !nativeApp && location.protocol !== 'file:') {
     const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
-    if (!local || /[?&]pwa=1/.test(location.search)) navigator.serviceWorker.register('sw.js').catch(() => {});
+    if (!local || /[?&]pwa=1/.test(location.search)) {
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+      startUpdater();
+    }
+  }
+  // ---------- Updates while the app is open ----------
+  // The web version asks the server every 5 minutes (and when you come back to it, or get back
+  // online) whether its files changed. When they did, it reloads into the new version as soon as
+  // your work is autosaved and you have stopped for 20 s, or the app is in the background. Nothing
+  // happens mid-stroke, during playback or with a dialog open; the work comes back by itself.
+  const updater = { sig: '', ready: false, lastInput: Date.now(), timer: 0, told: false };
+  async function versionSig() {
+    const parts = await Promise.all(['index.html', 'app.js', 'styles.css'].map(async f => {
+      const r = await fetch(f, { method: 'HEAD', cache: 'no-store' });
+      if (!r.ok) throw new Error(f + ': ' + r.status);
+      return r.headers.get('etag') || r.headers.get('last-modified') || r.headers.get('content-length') || '';
+    }));
+    return parts.join('|');
+  }
+  async function checkForUpdate() {
+    if (updater.ready || navigator.onLine === false) return;
+    let sig;
+    try { sig = await versionSig(); } catch (e) { return; } // offline or the server is busy: next time
+    if (!sig.replace(/\|/g, '')) return; // nothing to compare
+    if (!updater.sig) { updater.sig = sig; return; }
+    if (sig !== updater.sig) { updater.ready = true; tryApplyUpdate(); }
+  }
+  function updateSafe() {
+    if (busy() || state.playing || autosaving || document.querySelector('dialog[open]')) return false;
+    return autosaveOn ? changeSeq === savedSeq : !dirty;
+  }
+  function tryApplyUpdate() {
+    clearTimeout(updater.timer);
+    if (!updater.ready) return;
+    if ((document.hidden || Date.now() - updater.lastInput > 20000) && updateSafe()) {
+      try { sessionStorage.setItem(UPDATED_KEY, JSON.stringify({ dirty, frame: state.frame, layer: state.layer })); } catch (e) { /* comes back with the usual question */ }
+      location.reload();
+      return;
+    }
+    if (autosaveOn && changeSeq !== savedSeq) autosaveNow(); // get the work stored first
+    else if (!autosaveOn && dirty && !updater.told) { // nowhere to keep the work: leave it to you
+      updater.told = true;
+      toast('A new version of FreeFrame is ready: save your work, then refresh the page');
+    }
+    updater.timer = setTimeout(tryApplyUpdate, 5000);
+  }
+  function startUpdater() {
+    const touched = () => { updater.lastInput = Date.now(); };
+    ['pointerdown', 'keydown', 'wheel'].forEach(t => window.addEventListener(t, touched, { capture: true, passive: true }));
+    setTimeout(checkForUpdate, 3000);
+    setInterval(checkForUpdate, 5 * 60 * 1000);
+    window.addEventListener('online', checkForUpdate);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { tryApplyUpdate(); return; }
+      checkForUpdate();
+      navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+    });
   }
   // ---------- Simple mode: a clean screen for drawing and animating ----------
   // A slim tool rail, the canvas, a strip of frames with pictures and a layers sheet. Everything else is
@@ -14970,5 +15039,5 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, captureDownloads: null };
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, captureDownloads: null };
 })();

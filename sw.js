@@ -1,7 +1,8 @@
 // Keeps FreeFrame on the device so the installed web app (iPhone, iPad, Android, computers) opens
-// without a connection. Files come from the device at once; a fresh copy is fetched in the
-// background and used from the next start.
-const CACHE = 'freeframe-v3';
+// without a connection. When online, each file is fetched fresh first, so a new version shows as
+// soon as the app opens; the saved copy is used when offline or when the connection is too slow
+// (4 s), and every fresh copy replaces it.
+const CACHE = 'freeframe-v4';
 const FILES = [
   './', 'index.html', 'app.js', 'styles.css', 'gif.js', 'video.js', 'README.md', 'manifest.webmanifest',
   'desktop/icon.png', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
@@ -9,7 +10,9 @@ const FILES = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE)
+    .then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'no-cache' }))))
+    .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
@@ -18,9 +21,17 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(caches.open(CACHE).then(async c => {
+    // 'no-cache' asks the server whether the file changed (cheap when it didn't) instead of using
+    // the browser's own copy, which GitHub Pages lets go stale for 10 minutes.
+    const fresh = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(res => {
+      if (res.ok) c.put(req, res.clone());
+      return res;
+    }).catch(() => null);
     const hit = await c.match(req, { ignoreSearch: true });
-    const fresh = fetch(req).then(res => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => null);
-    if (hit) { e.waitUntil(fresh); return hit; }
-    return (await fresh) || new Response('Offline, and this file was not saved on the device yet.', { status: 503 });
+    if (!hit) return (await fresh) || new Response('Offline, and this file was not saved on the device yet.', { status: 503 });
+    const res = await Promise.race([fresh, new Promise(r => setTimeout(() => r(null), 4000))]);
+    if (res && res.ok) return res;
+    e.waitUntil(fresh); // keep it when it arrives
+    return hit;
   }));
 });
