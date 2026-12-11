@@ -1286,7 +1286,7 @@
   function drawFrameLayers(ctx, f, opts = {}, layers = state.layers) {
     const b = bufs(opts.depth || 0);
     if (opts.layers !== layers) opts = { ...opts, layers }; // symbol copies look up their parents here
-    layers.forEach((layer, i) => {
+    const one = (layer, i) => {
       if (opts.only && layers === state.layers && layer !== opts.only) return; // exporting one layer
       if ((!shown(layer) && layer !== opts.only) || layer.type === 'folder') return;
       if (layer.type === 'mask') { // an unlocked mask is drawn like any layer, so you can see and change it
@@ -1313,8 +1313,13 @@
       b.layerX.drawImage(b.maskC, 0, 0);
       b.layerX.globalCompositeOperation = 'source-over';
       ctx.drawImage(b.layerC, 0, 0, state.w, state.h);
+    };
+    layers.forEach((layer, i) => {
+      // a see-through layer is faded while you work (never in exports), so you can draw against it
+      const see = opts.live && layers === state.layers && layer.see;
+      if (!see) { one(layer, i); return; }
+      ctx.save(); ctx.globalAlpha *= see / 100; one(layer, i); ctx.restore();
     });
-
   }
 
   // The frame an onion skin shows k frames away (looping round when Loop is on), or -1.
@@ -4755,11 +4760,12 @@
       octx.lineWidth = 1 / z;
       octx.strokeStyle = 'rgba(0,0,0,.6)';
       octx.beginPath();
-      octx.arc(p.x, p.y, Math.max(1, state.size / 2), 0, Math.PI * 2);
+      const rr = Math.max(1, state.size / 2, 3 / z); // never smaller than 3 screen pixels, since it is the only cursor
+      octx.arc(p.x, p.y, rr, 0, Math.PI * 2);
       octx.stroke();
       octx.strokeStyle = 'rgba(255,255,255,.8)';
       octx.beginPath();
-      octx.arc(p.x, p.y, Math.max(1, state.size / 2) + 1 / z, 0, Math.PI * 2);
+      octx.arc(p.x, p.y, rr + 1 / z, 0, Math.PI * 2);
       octx.stroke();
     }
     if (state.tool === 'free') drawFreeOverlay();
@@ -4943,11 +4949,13 @@
           : `<button class="ltype" title="${kind.title} Click to change the layer type.">${kind.icon}</button>`) +
         `<span class="name" title="Double-click to rename. Right-click for more."></span>` +
         (isFolder ? '<span class="lcol"></span>' : `<button class="lcol lcolor${l.outline ? ' on' : ''}" style="--lc:${layerColor(l)}" title="${l.outline ? 'Outline view is on: click to show the drawing again' : 'Layer colour: click to show this layer as outlines in it'}. Right-click the layer to change the colour." aria-label="Outlines in the layer colour"></button>`) +
-        `<button class="lcol eye${l.visible ? '' : ' off'}" title="${l.visible ? 'Shown' : 'Hidden'}: click to ${l.visible ? 'hide' : 'show'}${isFolder ? ' everything in this folder' : ''}" aria-label="${l.visible ? 'Hide' : 'Show'} ${escHtml(l.name)}">${l.visible ? '•' : '✕'}</button>` +
+        `<button class="lcol eye${l.visible ? '' : ' off'}${l.see && l.visible ? ' see' : ''}" title="${l.visible ? (l.see ? `See-through (${l.see}%)` : 'Shown') : 'Hidden'}: click to ${l.visible ? 'hide' : 'show'}${isFolder ? ' everything in this folder' : '. Press and hold to make it see-through while you draw'}" aria-label="${l.visible ? 'Hide' : 'Show'} ${escHtml(l.name)}">${!l.visible ? '✕' : l.see ? '◐' : '•'}</button>` +
         `<button class="lcol lock${l.locked ? ' on' : ''}" title="${l.locked ? 'Locked' : 'Unlocked'}: click to ${l.locked ? 'unlock' : 'lock'}${isFolder ? ' everything in this folder' : ''}" aria-label="${l.locked ? 'Unlock' : 'Lock'} ${escHtml(l.name)}">${l.locked ? '🔒' : '•'}</button>`;
       const parent = l.inst && parentOf(l, state.layers);
       row.querySelector('.name').textContent = (isFolder ? '📁 ' : l.inst ? '◆ ' : l.ref ? '🎞 ' : l.vector ? '✒ ' : '') + l.name + (parent ? `  ⤴ ${parent.name}` : '');
-      row.querySelector('.eye').onclick = e => { e.stopPropagation(); l.visible = !l.visible; markDirty(); refresh(); };
+      const eye = row.querySelector('.eye');
+      eye.onclick = e => { e.stopPropagation(); if (eye._held) { eye._held = false; return; } l.visible = !l.visible; markDirty(); refresh(); };
+      if (!isFolder) holdButton(eye, () => toggleSee(l));
       row.querySelector('.lock').onclick = e => { e.stopPropagation(); l.locked = !l.locked; markDirty(); refresh(); };
       if (isFolder) {
         row.querySelector('.ftoggle').onclick = e => {
@@ -4964,6 +4972,7 @@
       row.oncontextmenu = e => { e.preventDefault(); stopPlay(); state.layer = i; refresh(); showLayerMenu(e.clientX, e.clientY, l); };
       row.onclick = () => { state.layer = i; refresh(); };
       row.ondblclick = () => renameLayer(l);
+      if (l.rowH > 1) row.style.setProperty('--row-h', `calc(${l.rowH} * ${tlView2.preview ? 44 : tlView2.short ? 16 : 24}px)`);
       tlLayers.appendChild(row);
     });
     state.sounds.forEach(s => {
@@ -5021,7 +5030,7 @@
     order.forEach(i => {
       const l = state.layers[i];
       const lEnd = l.type === 'folder' ? state.frameCount : layerEnd(l);
-      g += `<div role="row" aria-label="${escHtml(l.name)}" class="tl-row${l.type === 'guide' ? ' guide-row' : ''}${l.type === 'folder' ? ' folder-row' : ''}${i === state.layer ? ' active-row' : ''}">` + pad(0, b0);
+      g += `<div role="row" aria-label="${escHtml(l.name)}"${l.rowH > 1 ? ` style="--row-h:calc(${l.rowH} * ${tlView2.preview ? 44 : tlView2.short ? 16 : 24}px)"` : ''} class="tl-row${l.type === 'guide' ? ' guide-row' : ''}${l.type === 'folder' ? ' folder-row' : ''}${i === state.layer ? ' active-row' : ''}">` + pad(0, b0);
       for (let f = b0; f < b1; f++) {
         let cls = 'cell' + five(f) + (inSel(i, f) ? ' sel' : '');
         if (f >= state.frameCount) { g += `<div class="${cls} ghost" data-f="${f}" data-l="${i}"></div>`; continue; }
@@ -5037,6 +5046,7 @@
             if (a && b && !a.hold && f < b.f) cls += ' inst-tw'; // a classic tween to the next key
           }
           if (instKeyAt(l.inst, f)) cls += ' inst-key';
+          if (!instKeyAt(l.inst, f) && f >= l.inst.start && (f === l.inst.end || instKeyAt(l.inst, f + 1))) cls += ' inst-end'; // ▯ the last frame of each run
         } else if (c && !tw) {
           if (isHeld(l, f)) cls += ' hold';
           else cls += ' filled';
@@ -5122,6 +5132,13 @@
     else if (e.key === 'ArrowDown') move(1, 0);
     else if (e.key === 'Home') move(0, -state.frame);
     else if (e.key === 'End') move(0, state.frameCount - 1 - state.frame);
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      // Delete: a keyframe or blank keyframe is removed (the drawing before it goes on); a plain frame is removed
+      e.preventDefault(); e.stopPropagation(); stopPlay();
+      const l = curLayer(), f = state.frame, one = !tlSel || (selInfo().f0 === selInfo().f1 && selInfo().rows.length === 1);
+      if (one && f > 0 && f < state.frameCount && (isKey(l, f) || isBlankKey(l, f))) clearKeyframe();
+      else if (f < state.frameCount) removeFramesSel();
+    }
     else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       e.preventDefault(); e.stopPropagation();
       const c = $('tlCurCell'), r = (c || tlGrid).getBoundingClientRect();
@@ -5172,7 +5189,11 @@
     stopPlay();
     const p = cellPos(c);
     if (p.row < 0) return;
-    if (inTlSel(p) && !e.shiftKey && (selInfo().f1 > selInfo().f0 || selInfo().rows.length > 1 || isKey(state.layers[tlOrder[p.row]], p.f))) {
+    const pl = state.layers[tlOrder[p.row]], multi = inTlSel(p) && (selInfo().f1 > selInfo().f0 || selInfo().rows.length > 1);
+    if (!e.shiftKey && !e.altKey && !multi && keyDragRange(pl, p.f)) { // Alt+drag still copies the frame
+      tlSel = { a: p, b: { ...p } };
+      tlDrag = { mode: 'key', from: p, to: p.f, l: pl };
+    } else if (inTlSel(p) && !e.shiftKey && (multi || isKey(pl, p.f))) {
       tlDrag = { mode: 'move', from: p, df: 0 };
     } else {
       if (e.shiftKey && tlSel) tlSel.b = p;
@@ -5191,6 +5212,17 @@
     if (!c) return;
     const p = cellPos(c);
     if (p.row < 0) return;
+    if (tlDrag.mode === 'key') {
+      const r = keyDragRange(tlDrag.l, tlDrag.from.f), t = Math.max(r.min, Math.min(r.max, p.f));
+      if (t !== tlDrag.to) {
+        tlDrag.to = t;
+        tlGrid.querySelectorAll('.cell.drop').forEach(el => el.classList.remove('drop'));
+        const el = tlGrid.querySelector(`.cell[data-l="${tlOrder[tlDrag.from.row]}"][data-f="${t}"]`);
+        if (el && t !== tlDrag.from.f) el.classList.add('drop');
+        setStatus(t !== tlDrag.from.f ? `Let go to move the ${tlDrag.l.cels[tlDrag.from.f] ? 'keyframe' : 'blank keyframe'} to frame ${t + 1}` : '');
+      }
+      return;
+    }
     if (tlDrag.mode === 'select') {
       if (tlSel && (tlSel.b.f !== p.f || tlSel.b.row !== p.row)) { tlSel.b = p; state.frame = p.f; state.layer = tlOrder[p.row]; refresh(); }
     } else {
@@ -5209,6 +5241,7 @@
     const d = tlDrag;
     tlDrag = null;
     if (d.mode === 'move' && d.df) moveFramesSel(d.df, e.altKey);
+    else if (d.mode === 'key' && d.to !== d.from.f) moveKeyframe(d.l, d.from.f, d.to, d.from.row);
     else refresh();
   };
   tlGrid.addEventListener('pointerup', endTlDrag);
@@ -5222,6 +5255,69 @@
     if (!inTlSel(p)) { tlSel = { a: p, b: { ...p } }; state.frame = p.f; state.layer = tlOrder[p.row]; refresh(); }
     showFrameMenu(e.clientX, e.clientY);
   });
+  // Double-tap (or double-click) a frame: a short menu to add frames, keyframes and blank
+  // keyframes there, or to remove the keyframe or frame that was tapped. Works with a finger,
+  // a pen or a mouse, so it doesn't rely on the browser's dblclick (phones don't always send it).
+  let tlTap = null;
+  tlGrid.addEventListener('pointerup', e => {
+    if (e.button) return;
+    const c = e.target.closest('.cell[data-l]');
+    if (!c) { tlTap = null; return; }
+    const now = performance.now(), same = tlTap && tlTap.c === c.dataset.l + ':' + c.dataset.f && now - tlTap.t < 400 && Math.hypot(e.clientX - tlTap.x, e.clientY - tlTap.y) < 24;
+    if (!same) { tlTap = { c: c.dataset.l + ':' + c.dataset.f, t: now, x: e.clientX, y: e.clientY }; return; }
+    tlTap = null;
+    const x = e.clientX, y = e.clientY, p = cellPos(c);
+    setTimeout(() => { // after the timeline has finished handling this tap
+      stopPlay();
+      tlSel = { a: p, b: { ...p } }; state.frame = p.f; state.layer = tlOrder[p.row]; refresh();
+      showFrameQuickMenu(x, y);
+    }, 0);
+  });
+  function showFrameQuickMenu(x, y) {
+    const l = curLayer(), f = state.frame, inside = f < state.frameCount && f <= layerEnd(l) && l.type !== 'folder';
+    const key = inside && isKey(l, f), blank = inside && (isBlankKey(l, f) || (f === 0 && !l.cels[0] && !l.inst));
+    const items = [
+      ['Insert frame', 'F5', insertFramesSel, l.type !== 'folder'],
+      ['Insert keyframe', 'F6', () => keyframesSel(false), l.type !== 'folder'],
+      ['Insert blank keyframe', 'F7', () => keyframesSel(true), l.type !== 'folder'],
+    ];
+    if (inside) {
+      items.push('-');
+      if (key || blank) items.push([key ? 'Remove keyframe (keep the frames)' : 'Remove blank keyframe (keep the frames)', 'Shift+F6', clearKeyframe, isKey(l, f) || isBlankKey(l, f)]);
+      items.push(['Remove frame', 'Shift+F5', removeFramesSel, true]);
+    }
+    items.push('-', ['More…', 'right-click', () => showFrameMenu(x, y), true]);
+    showMenu(x, y, items);
+  }
+
+  // Dragging a keyframe or blank keyframe moves where it starts: the frames before it stretch or
+  // shrink to meet it. It can't pass the keyframe before it or swallow the next one.
+  function keyDragRange(l, k) {
+    if (!l || l.type === 'folder' || l.inst || l.skin || isLocked(l) || k >= state.frameCount) return null;
+    const lEnd = layerEnd(l);
+    if (k > lEnd || !(isKey(l, k) || isBlankKey(l, k))) return null; // (frame 1 counts only when it has a drawing)
+    let p = k - 1; // start of the run before
+    while (p > 0 && l.cels[p - 1] === l.cels[k - 1]) p--;
+    let e = k; // end of this run
+    while (e + 1 <= lEnd && l.cels[e + 1] === l.cels[k]) e++;
+    let n = e + 1; // end of the next run
+    while (n + 1 <= lEnd && l.cels[n + 1] === l.cels[e + 1]) n++;
+    for (let f = Math.max(0, p); f <= Math.min(lEnd, n); f++) if (tweenAt(l, f)) return null; // tweens move with their own handles
+    const min = k === 0 ? 0 : p + 1;
+    const max = e > k ? e : e + 1 <= lEnd ? n - 1 : k;
+    return { min: Math.min(min, k), max: Math.max(max, k) };
+  }
+  function moveKeyframe(l, k, t, row) {
+    const C = l.cels[k], P = k > 0 ? l.cels[k - 1] : null;
+    const ok = frameEdit(C ? 'Move keyframe' : 'Move blank keyframe', () => {
+      grow(l, t + 1);
+      if (t < k) for (let f = t; f < k; f++) l.cels[f] = C;
+      else { for (let f = k; f < t; f++) l.cels[f] = P; l.cels[t] = C; }
+      return 1;
+    });
+    if (ok) { state.frame = t; tlSel = { a: { row, f: t }, b: { row, f: t } }; setStatus(`${C ? 'Keyframe' : 'Blank keyframe'} moved to frame ${t + 1}`); }
+    refresh();
+  }
 
   // The frame menu (right-click on frames).
   function showFrameMenu(x, y) {
@@ -5289,6 +5385,7 @@
   function showLayerMenu(x, y, l) {
     const others = state.layers.filter(o => o !== l && o.type !== 'folder');
     showMenu(x, y, [
+      ['Properties…', '', () => showLayerProps(l), true],
       ['Rename…', 'double-click', () => renameLayer(l), true],
       [l.type === 'folder' ? 'Duplicate folder' : 'Duplicate layer', '', duplicateLayer, true],
       [l.type === 'folder' ? 'Delete folder' : 'Delete layer', '', () => $('btnDelLayer').click(), state.layers.length > 1],
@@ -5305,6 +5402,7 @@
       })(),
       ['Layer colour…', '', () => pickLayerColor(l), l.type !== 'folder'],
       [(l.outline ? '✓ ' : '') + 'Show as outlines', '', () => { l.outline = !l.outline; markDirty(); refresh(); }, l.type !== 'folder'],
+      [(l.see ? '✓ ' : '') + 'See-through while drawing', 'hold the eye', () => toggleSee(l), l.type !== 'folder'],
       ['Show every layer as outlines', '', () => { state.layers.forEach(o => { if (o.type !== 'folder') o.outline = true; }); markDirty(); refresh(); }, true],
       ['Show every layer normally', '', () => { state.layers.forEach(o => { delete o.outline; }); markDirty(); refresh(); }, state.layers.some(o => o.outline)],
       '-',
@@ -5528,6 +5626,106 @@
     const before = l.refAlpha, after = Math.max(0.05, Math.min(1, +n / 100));
     commit({ label: 'Reference opacity', do() { l.refAlpha = after; }, undo() { l.refAlpha = before; } });
   }
+  // Press and hold a button (mouse, finger or pen): fn runs after a moment and the click that ends it is ignored.
+  function holdButton(btn, fn) {
+    let timer = 0;
+    const stop = () => clearTimeout(timer);
+    btn.addEventListener('pointerdown', e => { if (e.button) return; stop(); btn._held = false; timer = setTimeout(() => { btn._held = true; fn(); }, 450); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(n => btn.addEventListener(n, stop));
+  }
+  // See-through: the layer is faded while you work, so you can draw over or under it. Exports are not changed.
+  function toggleSee(l, pct) {
+    const before = l.see || 0, after = pct != null ? pct : before ? 0 : (l.seeLast || 50), wasShown = l.visible;
+    if (before) l.seeLast = before;
+    commit({ label: after ? 'See-through layer' : 'Solid layer', do() { if (after) { l.see = after; l.visible = true; } else delete l.see; }, undo() { if (before) l.see = before; else delete l.see; l.visible = wasShown; } });
+    if (typeof toast === 'function') toast(after ? `${l.name}: see-through (${after}%)` : `${l.name}: solid again`);
+  }
+  // Layer properties: everything about one layer in one place.
+  function showLayerProps(l) {
+    let d = $('layerPropsDialog');
+    if (!d) {
+      d = document.createElement('dialog');
+      d.id = 'layerPropsDialog';
+      d.className = 'lp-dialog';
+      d.innerHTML = `<form method="dialog">
+        <h3>Layer properties</h3>
+        <label>Name <input type="text" id="lpName" maxlength="120" autocomplete="off"></label>
+        <label class="check"><input type="checkbox" id="lpLock"> Locked (can't be changed)</label>
+        <fieldset id="lpVisSet"><legend>Visibility</legend>
+          <label class="check"><input type="radio" name="lpVis" value="show"> Visible</label>
+          <label class="check lp-see"><input type="radio" name="lpVis" value="see"> See-through while drawing <input type="number" id="lpSee" min="5" max="95" step="5" aria-label="How much shows, in percent">%</label>
+          <label class="check"><input type="radio" name="lpVis" value="hide"> Hidden</label>
+        </fieldset>
+        <fieldset id="lpTypeSet"><legend>Type</legend>
+          <label class="check"><input type="radio" name="lpType" value="normal"> Normal</label>
+          <label class="check"><input type="radio" name="lpType" value="mask"> Mask (the layer below shows only where this one has paint)</label>
+          <label class="check"><input type="radio" name="lpType" value="guide"> Guide (shown while you work, never exported)</label>
+        </fieldset>
+        <div id="lpLook">
+          <label>Outline colour <input type="color" id="lpColor"></label>
+          <label class="check"><input type="checkbox" id="lpOutline"> Show this layer as outlines</label>
+          <label>Row height in the timeline
+            <select id="lpRowH"><option value="1">100%</option><option value="2">200%</option><option value="3">300%</option></select>
+          </label>
+        </div>
+        <p class="hint">See-through and outlines only change what you see while you work. Exports always show the layer normally.</p>
+        <menu>
+          <button value="cancel">Cancel</button>
+          <button value="ok" class="primary">OK</button>
+        </menu>
+      </form>`;
+      document.body.appendChild(d);
+      $('lpSee').addEventListener('input', () => { d.querySelector('[name=lpVis][value=see]').checked = true; });
+    }
+    const folder = l.type === 'folder';
+    $('lpName').value = l.name;
+    $('lpLock').checked = !!l.locked;
+    d.querySelector(`[name=lpVis][value=${!l.visible ? 'hide' : l.see ? 'see' : 'show'}]`).checked = true;
+    $('lpSee').value = l.see || l.seeLast || 50;
+    d.querySelector('.lp-see').hidden = folder;
+    $('lpTypeSet').hidden = folder || !!l.inst || !!l.ref;
+    if (!$('lpTypeSet').hidden) d.querySelector(`[name=lpType][value=${l.type || 'normal'}]`).checked = true;
+    $('lpLook').hidden = folder;
+    $('lpColor').value = layerColor(l);
+    $('lpOutline').checked = !!l.outline;
+    $('lpRowH').value = String(l.rowH || 1);
+    d.onclose = () => {
+      if (d.returnValue !== 'ok') return;
+      const vis = d.querySelector('[name=lpVis]:checked').value;
+      const norm = v => ({
+        name: v.name, locked: !!v.locked, visible: v.visible !== false, see: v.see || 0, type: v.type || 'normal',
+        color: v.color || null, outline: !!v.outline, rowH: v.rowH > 1 ? v.rowH : 1,
+      });
+      const before = norm(l);
+      const after = norm({
+        name: $('lpName').value.trim() || l.name,
+        locked: $('lpLock').checked,
+        visible: vis !== 'hide',
+        see: vis === 'see' && !folder ? Math.max(5, Math.min(95, Math.round(+$('lpSee').value || 50))) : 0,
+        type: $('lpTypeSet').hidden ? l.type : d.querySelector('[name=lpType]:checked').value,
+        color: folder || ($('lpColor').value === layerColor(l) && !l.color) ? l.color : $('lpColor').value,
+        outline: !folder && $('lpOutline').checked,
+        rowH: +$('lpRowH').value || 1,
+      });
+      if (Object.keys(after).every(k => after[k] === before[k])) return;
+      const set = v => {
+        l.name = v.name; l.locked = v.locked; l.visible = v.visible; l.type = v.type;
+        if (v.see) l.see = v.see; else delete l.see;
+        if (v.color) l.color = v.color; else delete l.color;
+        if (v.outline) l.outline = true; else delete l.outline;
+        if (v.rowH > 1) l.rowH = v.rowH; else delete l.rowH;
+      };
+      const i = state.layers.indexOf(l), below = i > 0 ? state.layers[i - 1] : null, belowLock = below && below.locked;
+      commit({
+        label: 'Layer properties',
+        do() { set(after); if (after.type === 'mask' && before.type !== 'mask') { l.locked = true; if (below) below.locked = true; } },
+        undo() { set(before); if (below) below.locked = belowLock; },
+      });
+    };
+    d.returnValue = '';
+    d.showModal();
+    $('lpName').focus();
+  }
   async function renameLayer(l) {
     const n = await askText(l.type === 'folder' ? 'Folder name' : 'Layer name', l.name);
     if (n == null || !n.trim() || n.trim() === l.name) return;
@@ -5634,6 +5832,8 @@
     if (l.tail != null) n.tail = l.tail;
     if (l.color) n.color = l.color;
     if (l.outline) n.outline = true;
+    if (l.see) n.see = l.see;
+    if (l.rowH) n.rowH = l.rowH;
     if (l.ref) { n.ref = true; n.refAlpha = l.refAlpha; }
     const map = new Map();
     n.cels = l.cels.map(c => { if (!c) return null; if (!map.has(c)) map.set(c, copyCanvas(c)); return map.get(c); });
@@ -5918,6 +6118,15 @@
   // the view (so a resting hand doesn't draw); 'on' always draws; 'off' never does.
   var stylusSeen = false;
   const fingerMovesView = () => (prefs.finger === 'off' || (prefs.finger !== 'on' && stylusSeen));
+  // A short message over the canvas (what a finger tap undid or redid), gone after a moment
+  let toastTimer = 0;
+  function toast(text) {
+    let t = $('ffToast');
+    if (!t) { t = document.createElement('div'); t.id = 'ffToast'; t.className = 'ff-toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.appendChild(t); }
+    t.textContent = text;
+    t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1300);
+  }
   // Touch: two fingers on the canvas pinch to zoom and drag to move the view. If the first finger had
   // already started drawing, that bit is taken back.
   (() => {
@@ -5941,7 +6150,10 @@
       if (tap) { tap.n = Math.max(tap.n, touches.size); tap.start.set(e.pointerId, { x: e.clientX, y: e.clientY }); }
       e.stopPropagation(); e.preventDefault();
       if (gesture || touches.size !== 2) return;
-      if (panning) { panning = null; gesture = { d0: dist(), z0: state.zoom, m: mid() }; return; } // no line was started
+      if (panning) { // no line was started; the view goes back to where it was before the first finger moved it, if this turns out to be a tap
+        if (tap) tap.view = { z: state.zoom, sl: panning.sl, st: panning.st };
+        panning = null; gesture = { d0: dist(), z0: state.zoom, m: mid() }; return;
+      }
       const first = [...touches.keys()][0], keepRedo = redoStack.slice(); // the bit of line taken back must not clear what Redo can bring back
       cancelling = true; // ends the first finger's stroke; this finger is still down
       try { stage.dispatchEvent(new PointerEvent('pointercancel', { pointerId: first, pointerType: 'touch', bubbles: true })); } finally { cancelling = false; }
@@ -5950,11 +6162,12 @@
       redoStack = keepRedo;
       if (took) refresh();
       gesture = { d0: dist(), z0: state.zoom, m: mid() };
+      if (tap) tap.view = { z: state.zoom, sl: area.scrollLeft, st: area.scrollTop };
     }, true);
     area.addEventListener('pointermove', e => {
       if (e.pointerType !== 'touch' || !touches.has(e.pointerId)) return;
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (tap && !tap.moved) { const s0 = tap.start.get(e.pointerId); if (s0 && Math.hypot(e.clientX - s0.x, e.clientY - s0.y) > 12) tap.moved = true; }
+      if (tap && !tap.moved) { const s0 = tap.start.get(e.pointerId); if (s0 && Math.hypot(e.clientX - s0.x, e.clientY - s0.y) > 24) tap.moved = true; } // fingers wobble a little in a tap
       if (panning && !gesture && touches.size === 1) { e.stopPropagation(); e.preventDefault(); area.scrollLeft = panning.sl - (e.clientX - panning.x); area.scrollTop = panning.st - (e.clientY - panning.y); return; }
       if (!gesture) return;
       e.stopPropagation(); e.preventDefault();
@@ -5970,7 +6183,11 @@
       if (gesture || panning) { e.stopPropagation(); if (!touches.size) { gesture = null; panning = null; } }
       if (!touches.size && tap) { // all fingers up: a quick tap with two fingers undoes, with three redoes
         const t = tap; tap = null;
-        if (!t.moved && t.n >= 2 && performance.now() - t.t < 350) { if (t.n === 2) undo(); else redo(); }
+        if (!t.moved && t.n >= 2 && performance.now() - t.t < 450) {
+          if (t.view) { if (Math.abs(state.zoom - t.view.z) > 1e-6) setZoom(t.view.z); area.scrollLeft = t.view.sl; area.scrollTop = t.view.st; } // a tap doesn't zoom or move the view
+          if (t.n === 2) { const a = undoStack[undoStack.length - 1]; undo(); toast(a ? `↶  Undo: ${a.label}` : 'Nothing to undo'); }
+          else { const a = redoStack[redoStack.length - 1]; redo(); toast(a ? `↷  Redo: ${a.label}` : 'Nothing to redo'); }
+        }
       }
     };
     area.addEventListener('pointerup', up, true);
@@ -6022,6 +6239,13 @@
     return $(P.el).getBoundingClientRect().width / uiScale;
   }
   function togglePanel(name, show) {
+    if (simpleOn && name === 'dock') { // Simple mode: the full Properties panel slides over the canvas; ⟩ and F4 close it again
+      const open = show === undefined ? !document.body.classList.contains('ss-more') : !!show;
+      document.body.classList.toggle('ss-more', open);
+      if (open) { $('dock').hidden = false; if ($('ssProps')) $('ssProps').hidden = true; }
+      afterLayout();
+      return;
+    }
     const P = PANELS[name], el = $(P.el);
     const hide = show === undefined ? !el.hidden : !show;
     el.hidden = hide;
@@ -9316,7 +9540,7 @@
     if (why) { setStatus(why); return; }
     let end = f;
     if (l.cels[f]) end = spanEnd(l, f);
-    else while (end + 1 < state.frameCount && !l.cels[end + 1] && !tweenAt(l, end + 1)) end++;
+    else { const last = Math.min(state.frameCount - 1, Math.max(f, layerEnd(l))); while (end + 1 <= last && !l.cels[end + 1] && !tweenAt(l, end + 1)) end++; }
     const prev = l.cels[f - 1];
     changeLayerCels('Clear keyframe', l, f, cels => { for (let g = f; g <= end; g++) cels[g] = prev; });
     setStatus(prev ? `Frames ${f + 1}–${end + 1} now hold the drawing before them` : 'Keyframe cleared');
@@ -10669,7 +10893,7 @@
   const layerMeta = l => ({
     name: l.name, visible: l.visible, locked: l.locked, type: l.type || 'normal', vector: l.vector || undefined,
     tail: l.tail != null ? l.tail : undefined,
-    color: l.color || undefined, outline: l.outline || undefined, masked: l.masked || undefined, textLayer: l.textLayer || undefined,
+    color: l.color || undefined, outline: l.outline || undefined, see: l.see || undefined, rowH: l.rowH > 1 ? l.rowH : undefined, masked: l.masked || undefined, textLayer: l.textLayer || undefined,
     ref: l.ref || undefined, refAlpha: l.ref && l.refAlpha != null ? l.refAlpha : undefined,
     tweens: l.tweens.map(t => ({
       shape: t.shape || undefined, hints: t.hints && t.hints.length ? cloneHints(t.hints) : undefined, start: t.start, end: t.end, ease: t.ease, curve: t.curve, from: { ...t.from }, to: { ...t.to },
@@ -10818,6 +11042,8 @@
         ...(Number.isInteger(ld.tail) && ld.tail >= 0 ? { tail: Math.min(ld.tail, frameCount - 1) } : {}),
         ...(/^#[0-9a-f]{6}$/i.test(ld.color) ? { color: ld.color } : {}),
         ...(ld.outline ? { outline: true } : {}),
+        ...(+ld.see >= 5 && +ld.see <= 95 ? { see: Math.round(+ld.see) } : {}),
+        ...([2, 3].includes(ld.rowH) ? { rowH: ld.rowH } : {}),
         ...(ld.masked ? { masked: true } : {}),
         ...(ld.textLayer ? { textLayer: true } : {}),
         ...(ld.ref && ld.type === 'guide' ? { ref: true, refAlpha: Math.max(0.05, Math.min(1, Number.isFinite(+ld.refAlpha) ? +ld.refAlpha : 0.5)) } : {}),
@@ -12591,7 +12817,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     scheduleRender();
     renderTimeline(); // shows or hides the camera row
     document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
-    stage.style.cursor = t === 'picker' ? 'copy' : t === 'fill' ? 'cell' : t === 'move' || t === 'camera' ? 'move' : t === 'text' ? 'text' : t === 'points' || t === 'bone' ? 'default' : t === 'hand' ? 'grab' : t === 'zoom' ? 'zoom-in' : 'crosshair';
+    stage.style.cursor = t === 'picker' ? 'copy' : t === 'fill' ? 'cell' : t === 'move' || t === 'camera' ? 'move' : t === 'text' ? 'text' : t === 'points' || t === 'bone' ? 'default' : t === 'hand' ? 'grab' : t === 'zoom' ? 'zoom-in' : (t === 'brush' || t === 'eraser') ? '' : 'crosshair';
+    stage.classList.toggle('ring-cursor', t === 'brush' || t === 'eraser'); // the size circle is the cursor, so no + on top of it
     if (t === 'hand') setStatus('Hand: drag to move the view (Shift+drag turns it). You can also hold Space, or drag with the middle mouse button, with any tool.');
     if (t === 'zoom') setStatus('Zoom: click to zoom in, Alt+click to zoom out, or drag a box to zoom to it');
     if (t === 'pen') setStatus('Pen: click for corners, drag for curves. Click the first point to close the shape; Enter or double-click ends an open line.');
@@ -14282,7 +14509,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     add: '<path d="M12 5v14M5 12h14"/>', dup: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>', del: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
     eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', eyeOff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7a9.6 9.6 0 0 0 4.4-1.1"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
-    home: '<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/>', speed: '<circle cx="12" cy="13" r="8"/><path d="M12 13l4-3M12 5V3"/>',
+    home: '<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/>', sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>', speed: '<circle cx="12" cy="13" r="8"/><path d="M12 13l4-3M12 5V3"/>',
     up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
   };
   const SS_TOOLS = [['brush', 'Brush'], ['pencil', 'Pencil'], ['eraser', 'Eraser'], ['fill', 'Fill'], ['select', 'Lasso'], ['move', 'Move'], ['text', 'Text'], ['shapes', 'Shapes'], ['picker', 'Pick colour']];
@@ -14296,7 +14523,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const ico = (id, name, label, cls = 'ss-ico') => `<button type="button" id="${id}" class="${cls}" title="${label}" aria-label="${label}">${SVG(SS_ICONS[name])}</button>`;
     const top = el('div', { id: 'ssTop', class: 'ss-top' }, ico('ssMenuBtn', 'menu', 'Menu') + '<span class="ss-title" id="ssTitle"></span>' +
       ico('ssUndo', 'undo', 'Undo (or tap with two fingers)') + ico('ssRedo', 'redo', 'Redo (or tap with three fingers)') + '<span class="ss-gap"></span>' +
-      ico('ssOnion', 'onion', 'Onion skin: see the frames before and after') + ico('ssLayersBtn', 'layers', 'Layers') + ico('ssShare', 'share', 'Export and share'));
+      ico('ssOnion', 'onion', 'Onion skin: see the frames before and after') + ico('ssLayersBtn', 'layers', 'Layers') + ico('ssPropsBtn', 'sliders', 'Settings') + ico('ssShare', 'share', 'Export and share'));
     document.body.insertBefore(top, document.body.firstChild);
     const rail = el('div', { id: 'ssRail', class: 'ss-rail', role: 'toolbar', 'aria-label': 'Tools' },
       SS_TOOLS.map(([t, n]) => ico('ssTool-' + t, t, n, 'ss-tool')).join('') +
@@ -14314,6 +14541,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     document.body.appendChild(sheet);
     const pop = el('div', { id: 'ssPop', class: 'ss-pop', hidden: '' });
     document.body.appendChild(pop);
+    const props = el('div', { id: 'ssProps', class: 'ss-sheet ss-props', hidden: '', role: 'dialog', 'aria-label': 'Settings' },
+      '<div class="ss-sheet-head"><b>Settings</b><span class="ss-gap"></span>' + ico('ssPropsClose', 'close', 'Close') + '</div><div class="ss-props-body" id="ssPropsBody"></div>');
+    document.body.appendChild(props);
     const home = el('div', { id: 'ssHome', class: 'ss-home', hidden: '', role: 'dialog', 'aria-label': 'My animations' },
       '<div class="ss-home-head"><b>My animations</b><span class="ss-gap"></span>' + ico('ssHomeMenu', 'more', 'More') + '</div><div class="ss-home-grid" id="ssHomeGrid"></div>');
     document.body.appendChild(home);
@@ -14331,13 +14561,15 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     // top bar
     $('ssMenuBtn').onclick = () => showPop($('ssMenuBtn'), [
       ['My animations', () => showHome()], ['New animation…', () => showNewSheet()], ['Open…', () => $('btnOpen').click()], ['Save', () => $('btnSave').click()], ['Import…', () => $('btnImport').click()],
-      ['Export…', () => $('btnExport').click()], ['Document (size, speed, background)…', () => $('btnDoc').click()], ['All settings (Properties)', () => openSimpleSettings()],
+      ['Export…', () => $('btnExport').click()], ['Settings', () => showSimpleProps()], ['All settings (Properties)', () => openSimpleSettings()],
       ['Help and samples', () => $('btnHelp').click()], ['Full interface', () => setSimple(false)],
     ]);
     $('ssUndo').onclick = () => undo();
     $('ssRedo').onclick = () => redo();
     $('ssOnion').onclick = () => $('onion').click();
-    $('ssLayersBtn').onclick = () => { $('ssLayers').hidden = !$('ssLayers').hidden; queueSimple(); };
+    $('ssLayersBtn').onclick = () => { $('ssLayers').hidden = !$('ssLayers').hidden; $('ssProps').hidden = true; queueSimple(); };
+    $('ssPropsBtn').onclick = () => { if ($('ssProps').hidden) showSimpleProps(); else $('ssProps').hidden = true; };
+    $('ssPropsClose').onclick = () => { $('ssProps').hidden = true; };
     $('ssLayersClose').onclick = () => { $('ssLayers').hidden = true; };
     $('ssShare').onclick = () => $('btnExport').click();
     // frames
@@ -14347,7 +14579,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssDel').onclick = () => simpleDeleteFrame();
     $('ssFrames').addEventListener('click', e => { if (longFired) { longFired = false; return; } const c = e.target.closest('.ss-frame'); if (c) goFrame(+c.dataset.f); });
     longPress($('ssFrames'), '.ss-frame', card => frameMenu(+card.dataset.f, card));
-    longPress($('ssLayerList'), '.ss-layer', row => layerMenu(+row.dataset.l, row));
+    longPress($('ssLayerList'), '.ss-layer', (row, tg) => { const l = state.layers[+row.dataset.l]; if (l && tg && tg.closest && tg.closest('.ss-eye')) { toggleSee(l); refresh(); } else layerMenu(+row.dataset.l, row); });
     $('ssFps').onclick = () => showPop($('ssFps'), [6, 8, 10, 12, 15, 24, 30].map(v => [`${v} frames a second${v === state.fps ? '  ✓' : ''}`, () => { $('fps').value = v; $('fps').dispatchEvent(new Event('change')); queueSimple(); }]));
     $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Full interface', () => { hideHome(); setSimple(false); }]]);
     $('ssHomeGrid').addEventListener('click', e => {
@@ -14384,11 +14616,11 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     box.addEventListener('pointerdown', e => {
       const t = e.target.closest(sel); if (!t || e.pointerType === 'mouse') return;
       at = { x: e.clientX, y: e.clientY };
-      clearTimeout(timer); timer = setTimeout(() => { longFired = true; fn(t); }, 450);
+      const tg = e.target; clearTimeout(timer); timer = setTimeout(() => { longFired = true; fn(t, tg); }, 450);
     });
     box.addEventListener('pointermove', e => { if (at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 10) { clearTimeout(timer); at = null; } });
     ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => box.addEventListener(n, () => { clearTimeout(timer); at = null; if (longFired) setTimeout(() => { longFired = false; }, 60); })); // only the tap that ends a long press is ignored
-    box.addEventListener('contextmenu', e => { const t = e.target.closest(sel); if (!t) return; e.preventDefault(); if (!longFired) fn(t); else longFired = false; });
+    box.addEventListener('contextmenu', e => { const t = e.target.closest(sel); if (!t) return; e.preventDefault(); if (!longFired) fn(t, e.target); else longFired = false; });
   }
   function frameMenu(f, card) {
     goFrame(f);
@@ -14403,7 +14635,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     showPop(row, [
       ['Rename…', async () => { const n = await askText('Rename the layer', l.name); if (n && n.trim()) { l.name = n.trim(); markDirty(); refresh(); } }],
       ['Duplicate', () => duplicateLayer()], [l.visible ? 'Hide' : 'Show', () => { l.visible = !l.visible; markDirty(); refresh(); }],
-      [l.locked ? 'Unlock' : 'Lock', () => { l.locked = !l.locked; markDirty(); refresh(); }], ['Delete', () => deleteLayer()],
+      [l.locked ? 'Unlock' : 'Lock', () => { l.locked = !l.locked; markDirty(); refresh(); }], [l.see ? 'Make solid' : 'See-through', () => { toggleSee(l); refresh(); }],
+      ['Properties…', () => showLayerProps(l)], ['Delete', () => deleteLayer()],
     ]);
   }
   // an empty frame at f (frame f and the ones after move right); other layers hold their drawing
@@ -14553,7 +14786,54 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     ssRecent = [c, ...ssRecent.filter(x => x.toLowerCase() !== c.toLowerCase())].slice(0, 8);
     queueSimple();
   }
-  function openSimpleSettings() { document.body.classList.toggle('ss-more'); if (document.body.classList.contains('ss-more')) togglePanel('dock', true); }
+  function openSimpleSettings() { togglePanel('dock', true); }
+  // The everyday settings in plain words; everything else is one tap away (All settings, or the Full interface)
+  function showSimpleProps() {
+    $('ssLayers').hidden = true; $('ssPop').hidden = true; document.body.classList.remove('ss-more');
+    const row = (label, ctrl, hint) => `<label class="ss-prop"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span>${ctrl}</label>`;
+    const range = (key, min, max, val) => `<span class="ss-prop-range"><input type="range" min="${min}" max="${max}" value="${val}" data-k="${key}"><b>${val}</b></span>`;
+    const sw = (key, on) => `<input type="checkbox" class="ss-switch" data-k="${key}"${on ? ' checked' : ''}>`;
+    const fpsOpts = [6, 8, 10, 12, 15, 24, 30].concat(state.fps).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b);
+    $('ssPropsBody').innerHTML = modeSwitch() +
+      '<h4>This animation</h4>' +
+      (galleryId ? row('Name', `<input type="text" data-k="name" value="${escHtml(galleryName)}" maxlength="60">`) : '') +
+      row('Speed', `<select data-k="fps">${fpsOpts.map(v => `<option value="${v}"${v === state.fps ? ' selected' : ''}>${v} frames a second</option>`).join('')}</select>`, `${state.frameCount} frame${state.frameCount === 1 ? '' : 's'} = ${(state.frameCount / state.fps).toFixed(1)} s`) +
+      row('Size', `<span class="ss-prop-val">${state.w} × ${state.h}</span>`) +
+      row('Background', `<input type="color" data-k="bg" value="${state.bg}">`) +
+      row('Play again from the start', sw('loop', $('loop').checked)) +
+      '<h4>Drawing</h4>' +
+      row('Brush size', range('size', 1, 80, $('size').value)) +
+      row('See-through', range('alpha', 5, 100, $('alpha').value), 'lower = lighter') +
+      row('Steady lines', range('smoothing', 0, 90, $('smoothing').value), 'higher = smoother') +
+      '<h4>Onion skin</h4>' +
+      row('Show the frames around this one', sw('onion', $('onion').checked)) +
+      row('Frames before', range('onBefore', 0, 10, onionSet.before)) +
+      row('Frames after', range('onAfter', 0, 10, onionSet.after)) +
+      '<button type="button" class="ss-more-btn" data-k="all">All settings…</button>';
+    const body = $('ssPropsBody');
+    body.querySelectorAll('[data-k]').forEach(c => {
+      const k = c.dataset.k;
+      const go = () => {
+        if (k === 'name') { const n = c.value.trim(); if (n && galleryId) { setGalleryCurrent(galleryId, n); galMeta(galleryId).then(m => { if (m) { m.name = n; return dbRun('readwrite', st => st.put(m, 'meta:' + galleryId)); } }).catch(() => {}); } }
+        else if (k === 'fps') { $('fps').value = c.value; $('fps').dispatchEvent(new Event('change')); }
+        else if (k === 'bg') { if (c.value !== state.bg) docChange({ bg: c.value }); }
+        else if (k === 'loop' || k === 'onion') { if ($(k).checked !== c.checked) $(k).click(); }
+        else if (k === 'onBefore' || k === 'onAfter') { onionUI[k === 'onBefore' ? 'before' : 'after'].value = c.value; readOnionUI(); }
+        else if (k === 'all') { $('ssProps').hidden = true; openSimpleSettings(); return; }
+        else { $(k).value = c.value; $(k).dispatchEvent(new Event('input')); }
+        if (c.type === 'range') c.nextElementSibling.textContent = c.value;
+        queueSimple();
+      };
+      if (c.tagName === 'BUTTON') c.onclick = go;
+      else c.addEventListener(c.type === 'range' || c.type === 'color' ? 'input' : 'change', go);
+    });
+    wireModeSwitch(body);
+    $('ssProps').hidden = false;
+  }
+  // The Simple | Full switch: shows which layout is on, and changes it with one tap
+  const modeSwitch = () => `<div class="ff-mode" role="radiogroup" aria-label="Interface"><button type="button" role="radio" data-mode="simple" aria-checked="${simpleOn}" class="${simpleOn ? 'on' : ''}">Simple</button><button type="button" role="radio" data-mode="full" aria-checked="${!simpleOn}" class="${simpleOn ? '' : 'on'}">Full</button></div>`;
+  function wireModeSwitch(box) { box.querySelectorAll('.ff-mode [data-mode]').forEach(b => { b.onclick = () => { const want = b.dataset.mode === 'simple'; if ($('ssProps')) $('ssProps').hidden = true; if (want !== simpleOn) setSimple(want); syncModeSwitches(); }; }); }
+  function syncModeSwitches() { document.querySelectorAll('.ff-mode [data-mode]').forEach(b => { const on = (b.dataset.mode === 'simple') === simpleOn; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }); }
   // A new frame after this one on every layer: empty on this layer (or a copy of its drawing)
   function simpleNewFrame(copy) {
     stopPlay();
@@ -14615,12 +14895,27 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     box.querySelectorAll('.ss-frame.on').forEach(c => { c.classList.remove('on'); c.setAttribute('aria-selected', 'false'); });
     const cur = box.querySelector(`.ss-frame[data-f="${state.frame}"]`);
     if (cur) { cur.classList.add('on'); cur.setAttribute('aria-selected', 'true'); if (!state.playing) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    // onion skin: the frames it shows get its colour (before / after), fainter further away
+    box.querySelectorAll('.ss-frame.ss-onion').forEach(c => { c.classList.remove('ss-onion'); c.style.removeProperty('--oc'); c.style.removeProperty('--oo'); c.removeAttribute('data-onion'); });
+    if (state.onion && !state.playing) {
+      const mark = (k, n, col, sign) => {
+        const g = onionFrame(state.frame + sign * k);
+        if (g < 0 || g === state.frame) return;
+        const c = box.querySelector(`.ss-frame[data-f="${g}"]`);
+        if (!c || c.classList.contains('ss-onion')) return;
+        c.classList.add('ss-onion'); c.style.setProperty('--oc', col);
+        c.style.setProperty('--oo', onionSet.fade ? String(1 - (k - 1) / (n + 1)) : '1');
+        c.dataset.onion = (sign < 0 ? '−' : '+') + k;
+      };
+      for (let k = 1; k <= onionSet.before; k++) mark(k, onionSet.before, onionSet.colBefore, -1);
+      for (let k = 1; k <= onionSet.after; k++) mark(k, onionSet.after, onionSet.colAfter, 1);
+    }
     // layers sheet
     if (!$('ssLayers').hidden) {
       $('ssLayerList').innerHTML = tlOrder.map(i => {
         const l = state.layers[i];
         return `<div class="ss-layer${i === state.layer ? ' on' : ''}" role="option" aria-selected="${i === state.layer}" data-l="${i}"><canvas width="64" height="36" data-l="${i}"></canvas><span class="ss-lname">${escHtml(l.name)}</span>` +
-          `<button type="button" class="ss-eye ss-ico" title="${l.visible ? 'Hide' : 'Show'}" aria-label="${l.visible ? 'Hide' : 'Show'} ${escHtml(l.name)}">${SVG(SS_ICONS[l.visible ? 'eye' : 'eyeOff'])}</button>` +
+          `<button type="button" class="ss-eye ss-ico" title="${l.visible ? 'Hide' : 'Show'}" aria-label="${l.visible ? 'Hide' : 'Show'} ${escHtml(l.name)}">${SVG(SS_ICONS[l.visible ? 'eye' : 'eyeOff'])}${l.see && l.visible ? '<i class="ss-see">◐</i>' : ''}</button>` +
           `<button type="button" class="ss-lock ss-ico" title="${l.locked ? 'Unlock' : 'Lock'}" aria-label="${l.locked ? 'Unlock' : 'Lock'} ${escHtml(l.name)}">${SVG(SS_ICONS[l.locked ? 'lock' : 'unlock'])}</button></div>`;
       }).join('');
       $('ssLayerList').querySelectorAll('canvas').forEach(cv => {
@@ -14638,7 +14933,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if ($('ssPop')) $('ssPop').hidden = true;
     if ($('ssLayers') && !simpleOn) $('ssLayers').hidden = true;
     if ($('ssHome') && !simpleOn) hideHome();
-    $('btnSimple').classList.toggle('on', simpleOn);
+    syncModeSwitches();
+    if ($('ssProps') && !simpleOn) $('ssProps').hidden = true;
     simpleCount = -1;
     afterLayout();
     requestAnimationFrame(() => requestAnimationFrame(() => zoomFit())); // the canvas fits the new space
@@ -14646,11 +14942,11 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     else setStatus('Full interface. "Simple" at the top switches to the clean layout.');
   }
   {
-    const b = document.createElement('button');
-    b.id = 'btnSimple'; b.type = 'button'; b.textContent = 'Simple';
-    b.title = 'Simple mode: a clean screen with just the tools, the canvas, the frames and the layers';
+    const b = document.createElement('div');
+    b.id = 'btnSimple'; b.title = 'Simple: a clean screen with just the tools, the canvas, the frames and the layers. Full: every tool and panel.';
+    b.innerHTML = modeSwitch();
     $('btnHelp').parentNode.insertBefore(b, $('btnHelp'));
-    b.onclick = () => setSimple(!simpleOn);
+    wireModeSwitch(b);
     let saved = null; try { saved = localStorage.getItem(SIMPLE_KEY); } catch (err) { /* private browsing */ }
     const phone = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
     // the Android and iOS apps start in Simple mode on every device; elsewhere only on phones
@@ -14666,6 +14962,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (pop) { if (pop.id === 'ssPop') pop.hidden = true; else pop.remove(); return true; }
     if (simpleOn && document.body.classList.contains('ss-more')) { document.body.classList.remove('ss-more'); return true; }
     if (simpleOn && $('ssLayers') && !$('ssLayers').hidden) { $('ssLayers').hidden = true; return true; }
+    if (simpleOn && $('ssProps') && !$('ssProps').hidden) { $('ssProps').hidden = true; return true; }
     if (state.playing) { stopPlay(); return true; }
     if (textEdit) { commitText(); return true; }
     if (editing) { exitSymbol(); return true; }
