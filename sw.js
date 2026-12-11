@@ -1,11 +1,11 @@
 // Keeps FreeFrame on the device so the installed web app (iPhone, iPad, Android, computers) opens
 // without a connection. Files come from the device at once; a fresh copy is fetched in the
 // background and used from the next start.
-const CACHE = 'freeframe-v1';
+const CACHE = 'freeframe-v2';
 const FILES = [
   './', 'index.html', 'app.js', 'styles.css', 'gif.js', 'video.js', 'README.md', 'manifest.webmanifest',
   'desktop/icon.png', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
-  'docs/manual/overview.png', 'docs/manual/timeline.png', 'docs/manual/properties.png', 'docs/manual/library.png', 'docs/manual/lipsync.png', 'docs/manual/export.png',
+  'docs/manual/overview.png', 'docs/manual/timeline.png', 'docs/manual/properties.png', 'docs/manual/library.png', 'docs/manual/lipsync.png', 'docs/manual/export.png', 'docs/manual/simple.png',
 ];
 
 self.addEventListener('install', e => {

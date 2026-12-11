@@ -5788,7 +5788,8 @@
 
   // ---------- UI refresh ----------
   function refresh() {
-    schedulePack(); // big projects: pack drawings not used for a while, once things are quiet
+    schedulePack();
+    if (simpleOn) queueSimple(); // Simple mode: its frame strip and layers follow // big projects: pack drawings not used for a while, once things are quiet
     // A floating selection belongs to one layer and frame: leaving them puts it down.
     if (sel && !state.layers.includes(sel.layer)) { sel = null; selDrag = null; } // its project is gone
     if (sel && (sel.frame !== state.frame || sel.layer !== state.layers[state.layer])) {
@@ -5892,27 +5893,30 @@
   // already started drawing, that bit is taken back.
   (() => {
     const area = $('stageArea'), touches = new Map();
-    let gesture = null, undoMark = 0, cancelling = false;
+    let gesture = null, undoMark = 0, cancelling = false, tap = null; // tap: a quick touch with 2 or 3 fingers (undo / redo)
     const pts = () => [...touches.values()];
     const dist = () => { const [a, b] = pts(); return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)); };
     const mid = () => { const [a, b] = pts(); return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
     area.addEventListener('pointerdown', e => {
       if (e.pointerType !== 'touch') return;
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touches.size === 1) { undoMark = undoStack.length; return; }
+      if (touches.size === 1) { undoMark = undoStack.length; tap = { t: performance.now(), n: 1, start: new Map([[e.pointerId, { x: e.clientX, y: e.clientY }]]), moved: false }; return; }
+      if (tap) { tap.n = Math.max(tap.n, touches.size); tap.start.set(e.pointerId, { x: e.clientX, y: e.clientY }); }
       e.stopPropagation(); e.preventDefault();
       if (gesture || touches.size !== 2) return;
-      const first = [...touches.keys()][0];
+      const first = [...touches.keys()][0], keepRedo = redoStack.slice(); // the bit of line taken back must not clear what Redo can bring back
       cancelling = true; // ends the first finger's stroke; this finger is still down
       try { stage.dispatchEvent(new PointerEvent('pointercancel', { pointerId: first, pointerType: 'touch', bubbles: true })); } finally { cancelling = false; }
       let took = false;
       while (undoStack.length > undoMark) { undoStack.pop().undo(); took = true; }
+      redoStack = keepRedo;
       if (took) refresh();
       gesture = { d0: dist(), z0: state.zoom, m: mid() };
     }, true);
     area.addEventListener('pointermove', e => {
       if (e.pointerType !== 'touch' || !touches.has(e.pointerId)) return;
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (tap && !tap.moved) { const s0 = tap.start.get(e.pointerId); if (s0 && Math.hypot(e.clientX - s0.x, e.clientY - s0.y) > 12) tap.moved = true; }
       if (!gesture) return;
       e.stopPropagation(); e.preventDefault();
       if (touches.size < 2) return;
@@ -5925,6 +5929,10 @@
       if (e.pointerType !== 'touch' || cancelling) return;
       touches.delete(e.pointerId);
       if (gesture) { e.stopPropagation(); if (!touches.size) gesture = null; }
+      if (!touches.size && tap) { // all fingers up: a quick tap with two fingers undoes, with three redoes
+        const t = tap; tap = null;
+        if (!t.moved && t.n >= 2 && performance.now() - t.t < 350) { if (t.n === 2) undo(); else redo(); }
+      }
     };
     area.addEventListener('pointerup', up, true);
     area.addEventListener('pointercancel', up, true);
@@ -13252,7 +13260,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
 
   // ---------- Help: tour, sample animation ----------
   const TOUR_KEY = 'freeframe-tour';
-  const TOUR = [
+  const TOUR_FULL = [
     { el: null, title: 'Welcome to FreeFrame Animator', text: 'A quick look round, in 8 short steps. Use the arrow keys or the buttons; Esc closes the tour. You can start it again from the ? button.' },
     { el: '#toolbar', title: 'Tools', text: 'Brush, eraser, shapes, pen, fill, text, the Move tool for symbols and more. Each has a key, shown when you point at it (B is the brush).' },
     { el: '#stageArea', title: 'The canvas', text: 'Draw here. Ctrl+wheel zooms, Space+drag moves the view. The View menu turns on rulers, a grid, guides and snapping.' },
@@ -13262,8 +13270,17 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     { el: '#btnExport', title: 'Export', text: 'Make a video (up to 4K), a GIF, animated WebP or PNG, a web page that plays your animation, or PNG pictures.' },
     { el: '#btnHelp', title: 'Help and preferences', text: 'Open the sample animation to see how it is made, change keyboard shortcuts, or switch to the light theme with the ⚙ button. Have fun!' },
   ];
+  const TOUR_SIMPLE = [
+    { el: null, title: 'Welcome to FreeFrame Animator', text: 'A quick look round, in 5 short steps. You can start it again from ☰ → Help.' },
+    { el: '#ssRail', title: 'Tools', text: 'Brush, pencil, eraser, fill, lasso, move, text and shapes. Tap the colour circle for colours; the slider sets the size. Tap the brush again for all its settings.' },
+    { el: '#stageArea', title: 'The canvas', text: 'Draw with a finger or a stylus. Pinch with two fingers to zoom and drag to move. Tap with two fingers to undo, with three to redo.' },
+    { el: '#ssStrip', title: 'Frames', text: 'Each picture is a frame. + adds an empty frame after this one, the copy button copies this frame, and ▶ plays your animation. Turn on onion skin (top right) to see the frames before and after.' },
+    { el: '#ssMenuBtn', title: 'Everything else', text: 'Layers are at the top right. ☰ has New, Open, Save, Export, all the settings and "Full interface", the complete layout with the timeline and every tool. Have fun!' },
+  ];
+  let TOUR = TOUR_FULL;
   let tour = null;
   function startTour() {
+    TOUR = simpleOn ? TOUR_SIMPLE : TOUR_FULL;
     if (document.querySelector('dialog[open]')) return;
     endTour();
     stopPlay();
@@ -14146,5 +14163,236 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
     if (!local || /[?&]pwa=1/.test(location.search)) navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-  window.FreeFrame = { state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, captureDownloads: null };
+  // ---------- Simple mode: a clean screen for drawing and animating ----------
+  // A slim tool rail, the canvas, a strip of frames with pictures and a layers sheet. Everything else is
+  // in the ☰ menu (and "All settings" opens the full Properties panel). It starts on phones; the
+  // Simple / Full switch is kept.
+  var simpleOn = false, simpleBuilt = false, simpleTimer = 0, simpleSeq = -1, simpleCount = -1;
+  const SIMPLE_KEY = 'freeframe-simple';
+  const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const SS_ICONS = {
+    brush: '<path d="M14.5 5.5l4 4L10 18l-4-4z"/><path d="M6 14c-2 0-3 1.5-3 3.5V20h2.5C7.5 20 9 19 9 17"/>',
+    pencil: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>',
+    eraser: '<path d="M8 19l-4-4 9-9 7 7-6 6z"/><path d="M8 19h12"/>',
+    fill: '<path d="M5 12l7-7 7 7-7 7z"/><path d="M5 12h14"/><path d="M20 16s1.5 2 1.5 3a1.5 1.5 0 0 1-3 0c0-1 1.5-3 1.5-3z"/>',
+    select: '<path d="M12 4c4.5 0 8 1.8 8 4.5S16.5 13 12 13 4 11.2 4 8.5 7.5 4 12 4z" stroke-dasharray="2.5 2"/><path d="M7 12.5c-.5 2-.2 4 1 5.5"/>',
+    move: '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
+    text: '<path d="M5 6h14M12 6v13M9 19h6"/>',
+    shapes: '<rect x="3.5" y="11.5" width="8" height="8" rx="1"/><circle cx="16" cy="8" r="4.5"/>',
+    picker: '<path d="M14 4l6 6M16 6l-9.5 9.5-1 3.5 3.5-1L18.5 8.5"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', undo: '<path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12" transform="translate(0 -6)"/>',
+    redo: '<path d="M15 7l5 5-5 5"/><path d="M20 12H10a6 6 0 0 0 0 12" transform="translate(0 -6)"/>',
+    onion: '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5" stroke-dasharray="2 2"/>', layers: '<path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/>',
+    share: '<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>', play: '<path d="M7 5l12 7-12 7z" fill="currentColor"/>', pause: '<path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor"/>',
+    add: '<path d="M12 5v14M5 12h14"/>', dup: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>', del: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
+    eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', eyeOff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7a9.6 9.6 0 0 0 4.4-1.1"/>',
+    lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
+    up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+  };
+  const SS_TOOLS = [['brush', 'Brush'], ['pencil', 'Pencil'], ['eraser', 'Eraser'], ['fill', 'Fill'], ['select', 'Lasso'], ['move', 'Move'], ['text', 'Text'], ['shapes', 'Shapes'], ['picker', 'Pick colour']];
+  const SS_SHAPES = [['line', 'Line'], ['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['poly', 'Polygon or star']];
+  const SS_COLORS = ['#000000', '#ffffff', '#6b7280', '#ef4444', '#f97316', '#facc15', '#22c55e', '#14b8a6', '#3b82f6', '#6366f1', '#a855f7', '#ec4899', '#92400e', '#fcd9b6', '#1e3a8a', '#065f46'];
+  let ssRecent = [];
+  function buildSimple() {
+    if (simpleBuilt) return;
+    simpleBuilt = true;
+    const el = (tag, attrs, html) => { const e = document.createElement(tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if (html != null) e.innerHTML = html; return e; };
+    const ico = (id, name, label, cls = 'ss-ico') => `<button type="button" id="${id}" class="${cls}" title="${label}" aria-label="${label}">${SVG(SS_ICONS[name])}</button>`;
+    const top = el('div', { id: 'ssTop', class: 'ss-top' }, ico('ssMenuBtn', 'menu', 'Menu') + '<span class="ss-title" id="ssTitle"></span>' +
+      ico('ssUndo', 'undo', 'Undo (or tap with two fingers)') + ico('ssRedo', 'redo', 'Redo (or tap with three fingers)') + '<span class="ss-gap"></span>' +
+      ico('ssOnion', 'onion', 'Onion skin: see the frames before and after') + ico('ssLayersBtn', 'layers', 'Layers') + ico('ssShare', 'share', 'Export and share'));
+    document.body.insertBefore(top, document.body.firstChild);
+    const rail = el('div', { id: 'ssRail', class: 'ss-rail', role: 'toolbar', 'aria-label': 'Tools' },
+      SS_TOOLS.map(([t, n]) => ico('ssTool-' + t, t, n, 'ss-tool')).join('') +
+      '<button type="button" id="ssColor" class="ss-color" title="Colour" aria-label="Colour"><span></span></button>' +
+      '<label class="ss-size" title="Size"><input type="range" id="ssSize" min="1" max="80" aria-label="Size"><span id="ssSizeVal"></span></label>');
+    document.querySelector('.main').appendChild(rail);
+    const strip = el('div', { id: 'ssStrip', class: 'ss-strip' }, ico('ssPlay', 'play', 'Play or pause', 'ss-ico ss-play') +
+      '<div class="ss-frames" id="ssFrames" role="listbox" aria-label="Frames"></div>' +
+      ico('ssAdd', 'add', 'New frame after this one', 'ss-ico ss-add') + ico('ssDup', 'dup', 'Copy this frame') + ico('ssDel', 'del', 'Delete this frame'));
+    document.body.insertBefore(strip, $('status'));
+    const sheet = el('div', { id: 'ssLayers', class: 'ss-sheet', hidden: '' }, '<div class="ss-sheet-head"><b>Layers</b><span class="ss-gap"></span>' +
+      ico('ssLayerAdd', 'add', 'New layer') + ico('ssLayerUp', 'up', 'Move layer up') + ico('ssLayerDown', 'down', 'Move layer down') + ico('ssLayerDel', 'del', 'Delete layer') + ico('ssLayersClose', 'close', 'Close') +
+      '</div><div class="ss-layer-list" id="ssLayerList" role="listbox" aria-label="Layers"></div>');
+    document.body.appendChild(sheet);
+    const pop = el('div', { id: 'ssPop', class: 'ss-pop', hidden: '' });
+    document.body.appendChild(pop);
+    // tools
+    SS_TOOLS.forEach(([t]) => {
+      $('ssTool-' + t).onclick = () => {
+        if (t === 'shapes') { showPop($('ssTool-shapes'), SS_SHAPES.map(([k, n]) => [n, () => setTool(k)])); return; }
+        if (state.tool === t && ['brush', 'pencil', 'eraser', 'fill', 'text'].includes(t)) { openSimpleSettings(); return; } // a second tap: its settings
+        setTool(t);
+      };
+    });
+    $('ssColor').onclick = () => showColors();
+    $('ssSize').addEventListener('input', () => { $('size').value = $('ssSize').value; $('size').dispatchEvent(new Event('input')); $('ssSizeVal').textContent = $('ssSize').value; });
+    // top bar
+    $('ssMenuBtn').onclick = () => showPop($('ssMenuBtn'), [
+      ['New', () => $('btnNew').click()], ['Open…', () => $('btnOpen').click()], ['Save', () => $('btnSave').click()], ['Import…', () => $('btnImport').click()],
+      ['Export…', () => $('btnExport').click()], ['Document (size, speed, background)…', () => $('btnDoc').click()], ['All settings (Properties)', () => openSimpleSettings()],
+      ['Help and samples', () => $('btnHelp').click()], ['Full interface', () => setSimple(false)],
+    ]);
+    $('ssUndo').onclick = () => undo();
+    $('ssRedo').onclick = () => redo();
+    $('ssOnion').onclick = () => $('onion').click();
+    $('ssLayersBtn').onclick = () => { $('ssLayers').hidden = !$('ssLayers').hidden; queueSimple(); };
+    $('ssLayersClose').onclick = () => { $('ssLayers').hidden = true; };
+    $('ssShare').onclick = () => $('btnExport').click();
+    // frames
+    $('ssPlay').onclick = () => togglePlay();
+    $('ssAdd').onclick = () => simpleNewFrame(false);
+    $('ssDup').onclick = () => simpleNewFrame(true);
+    $('ssDel').onclick = () => simpleDeleteFrame();
+    $('ssFrames').addEventListener('click', e => { const c = e.target.closest('.ss-frame'); if (c) goFrame(+c.dataset.f); });
+    // layers
+    $('ssLayerAdd').onclick = () => addLayer();
+    $('ssLayerDel').onclick = () => deleteLayer();
+    $('ssLayerUp').onclick = () => $('btnLayerUp').click();
+    $('ssLayerDown').onclick = () => $('btnLayerDown').click();
+    $('ssLayerList').addEventListener('click', e => {
+      const row = e.target.closest('.ss-layer');
+      if (!row) return;
+      const l = state.layers[+row.dataset.l];
+      if (!l) return;
+      if (e.target.closest('.ss-eye')) { l.visible = !l.visible; markDirty(); }
+      else if (e.target.closest('.ss-lock')) { l.locked = !l.locked; markDirty(); }
+      else state.layer = +row.dataset.l;
+      refresh();
+    });
+    document.addEventListener('pointerdown', e => { const p = $('ssPop'); if (p && !p.hidden && !p.contains(e.target) && !e.target.closest('#ssMenuBtn, #ssColor, #ssTool-shapes')) p.hidden = true; }, true);
+    // thumbnails are drawn when their frame scrolls into view
+    ssObserver = new IntersectionObserver(list => list.forEach(x => { if (x.isIntersecting) drawFrameThumb(x.target); }), { root: $('ssFrames'), rootMargin: '0px 200px' });
+  }
+  let ssObserver = null;
+  function showPop(anchor, items) {
+    const p = $('ssPop');
+    p.innerHTML = '';
+    items.forEach(([label, fn]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = () => { p.hidden = true; fn(); }; p.appendChild(b); });
+    placePop(anchor);
+  }
+  function placePop(anchor) {
+    const p = $('ssPop'), r = anchor.getBoundingClientRect();
+    p.hidden = false;
+    const w = p.offsetWidth, h = p.offsetHeight;
+    let x = r.right + 8, y = r.top;
+    if (x + w > innerWidth - 8) { x = Math.max(8, r.left); y = r.bottom + 6; }
+    p.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + 'px';
+    p.style.top = Math.max(8, Math.min(innerHeight - h - 8, y)) + 'px';
+  }
+  function showColors() {
+    const p = $('ssPop');
+    const sw = c => `<button type="button" class="ss-sw${c.toLowerCase() === state.color.toLowerCase() ? ' on' : ''}" data-c="${c}" style="background:${c}" title="${c}" aria-label="Colour ${c}"></button>`;
+    p.innerHTML = `<div class="ss-swatches">${SS_COLORS.map(sw).join('')}</div>` + (ssRecent.length ? `<small>Recent</small><div class="ss-swatches">${ssRecent.map(sw).join('')}</div>` : '') +
+      `<label class="ss-pick">More colours <input type="color" id="ssColorIn" value="${state.color}"></label>`;
+    p.querySelectorAll('.ss-sw').forEach(b => { b.onclick = () => { useColor(b.dataset.c); p.hidden = true; }; });
+    $('ssColorIn').addEventListener('input', () => useColor($('ssColorIn').value));
+    placePop($('ssColor'));
+  }
+  function useColor(c) {
+    setColor(c);
+    ssRecent = [c, ...ssRecent.filter(x => x.toLowerCase() !== c.toLowerCase())].slice(0, 8);
+    queueSimple();
+  }
+  function openSimpleSettings() { document.body.classList.toggle('ss-more'); if (document.body.classList.contains('ss-more')) togglePanel('dock', true); }
+  // A new frame after this one on every layer: empty on this layer (or a copy of its drawing)
+  function simpleNewFrame(copy) {
+    stopPlay();
+    const l = curLayer();
+    if (!l || l.type === 'folder') { setStatus('Pick a layer first'); return; }
+    const f = state.frame, rows = tlOrder.length;
+    groupUndo(copy ? 'Copy frame' : 'New frame', () => {
+      tlSel = { a: { row: 0, f }, b: { row: rows - 1, f } };
+      insertFramesSel();
+      tlSel = null;
+      state.frame = f + 1;
+      if (!l.inst && !l.skin && !isLocked(l)) { if (copy) keyframesSel(false); else if (l.cels[f + 1]) keyframesSel(true); }
+      state.frame = f + 1;
+    });
+    tlSel = null; refresh();
+    setStatus(copy ? `Frame ${f + 2}: a copy of frame ${f + 1}` : `Frame ${f + 2}: a new empty frame`);
+  }
+  function simpleDeleteFrame() {
+    stopPlay();
+    if (state.frameCount < 2) { setStatus('The animation needs at least one frame'); return; }
+    const f = state.frame;
+    tlSel = { a: { row: 0, f }, b: { row: tlOrder.length - 1, f } };
+    removeFramesSel();
+    tlSel = null;
+    state.frame = Math.min(f, state.frameCount - 1); refresh();
+  }
+  function drawFrameThumb(card) {
+    const f = +card.dataset.f, cv = card.querySelector('canvas');
+    if (!cv || cv._seq === dataSeq) return;
+    cv._seq = dataSeq;
+    const g = cv.getContext('2d'), k = cv.width / state.w;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = state.bg; g.fillRect(0, 0, cv.width, cv.height);
+    g.setTransform(k, 0, 0, k, 0, 0);
+    try { drawFrameLayers(g, f, {}); } catch (err) { /* a picture still loading */ }
+  }
+  function queueSimple() { if (!simpleOn) return; clearTimeout(simpleTimer); simpleTimer = setTimeout(updateSimple, 60); }
+  function updateSimple() {
+    if (!simpleOn || !simpleBuilt) return;
+    // tools, colour, size, onion
+    SS_TOOLS.forEach(([t]) => { const on = t === 'shapes' ? SS_SHAPES.some(([k]) => k === state.tool) : state.tool === t; $('ssTool-' + t).classList.toggle('on', on); $('ssTool-' + t).setAttribute('aria-pressed', on); });
+    $('ssColor').querySelector('span').style.background = state.color;
+    $('ssSize').value = $('size').value; $('ssSizeVal').textContent = $('size').value;
+    $('ssOnion').classList.toggle('on', $('onion').checked);
+    $('ssPlay').innerHTML = SVG(SS_ICONS[state.playing ? 'pause' : 'play']);
+    $('ssTitle').textContent = `${state.frame + 1} / ${state.frameCount}`;
+    $('ssUndo').disabled = !undoStack.length; $('ssRedo').disabled = !redoStack.length;
+    // frame strip: one card per frame, the pictures drawn as they come into view
+    const box = $('ssFrames');
+    if (simpleCount !== state.frameCount) {
+      simpleCount = state.frameCount;
+      ssObserver.disconnect();
+      const H = 54, W = Math.max(30, Math.round(H * state.w / state.h));
+      box.innerHTML = Array.from({ length: state.frameCount }, (_, f) => `<button type="button" class="ss-frame" role="option" data-f="${f}" aria-label="Frame ${f + 1}"><canvas width="${W}" height="${H}"></canvas><span>${f + 1}</span></button>`).join('');
+      box.querySelectorAll('.ss-frame').forEach(c => ssObserver.observe(c));
+      simpleSeq = -1;
+    }
+    if (simpleSeq !== dataSeq) { simpleSeq = dataSeq; box.querySelectorAll('.ss-frame').forEach(c => { const r = c.getBoundingClientRect(), R = box.getBoundingClientRect(); if (r.right > R.left - 200 && r.left < R.right + 200) drawFrameThumb(c); }); }
+    box.querySelectorAll('.ss-frame.on').forEach(c => { c.classList.remove('on'); c.setAttribute('aria-selected', 'false'); });
+    const cur = box.querySelector(`.ss-frame[data-f="${state.frame}"]`);
+    if (cur) { cur.classList.add('on'); cur.setAttribute('aria-selected', 'true'); if (!state.playing) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    // layers sheet
+    if (!$('ssLayers').hidden) {
+      $('ssLayerList').innerHTML = tlOrder.map(i => {
+        const l = state.layers[i];
+        return `<div class="ss-layer${i === state.layer ? ' on' : ''}" role="option" aria-selected="${i === state.layer}" data-l="${i}"><canvas width="64" height="36" data-l="${i}"></canvas><span class="ss-lname">${escHtml(l.name)}</span>` +
+          `<button type="button" class="ss-eye ss-ico" title="${l.visible ? 'Hide' : 'Show'}" aria-label="${l.visible ? 'Hide' : 'Show'} ${escHtml(l.name)}">${SVG(SS_ICONS[l.visible ? 'eye' : 'eyeOff'])}</button>` +
+          `<button type="button" class="ss-lock ss-ico" title="${l.locked ? 'Unlock' : 'Lock'}" aria-label="${l.locked ? 'Unlock' : 'Lock'} ${escHtml(l.name)}">${SVG(SS_ICONS[l.locked ? 'lock' : 'unlock'])}</button></div>`;
+      }).join('');
+      $('ssLayerList').querySelectorAll('canvas').forEach(cv => {
+        const g = cv.getContext('2d'), k = cv.width / state.w; g.fillStyle = state.bg; g.fillRect(0, 0, cv.width, cv.height); g.setTransform(k, 0, 0, k, 0, 0);
+        try { drawLayer(g, state.layers[+cv.dataset.l], state.frame, { layers: state.layers }); } catch (err) { /* nothing to show */ }
+      });
+    }
+  }
+  function setSimple(on) {
+    simpleOn = !!on;
+    try { localStorage.setItem(SIMPLE_KEY, simpleOn ? '1' : '0'); } catch (err) { /* private browsing */ }
+    if (simpleOn) buildSimple();
+    document.body.classList.toggle('simple', simpleOn);
+    document.body.classList.remove('ss-more');
+    if ($('ssPop')) $('ssPop').hidden = true;
+    if ($('ssLayers') && !simpleOn) $('ssLayers').hidden = true;
+    $('btnSimple').classList.toggle('on', simpleOn);
+    simpleCount = -1;
+    afterLayout();
+    requestAnimationFrame(() => requestAnimationFrame(() => zoomFit())); // the canvas fits the new space
+    if (simpleOn) { updateSimple(); setStatus('Simple mode: ☰ has everything else, and "Full interface" switches back'); }
+    else setStatus('Full interface. "Simple" at the top switches to the clean layout.');
+  }
+  {
+    const b = document.createElement('button');
+    b.id = 'btnSimple'; b.type = 'button'; b.textContent = 'Simple';
+    b.title = 'Simple mode: a clean screen with just the tools, the canvas, the frames and the layers';
+    $('btnHelp').parentNode.insertBefore(b, $('btnHelp'));
+    b.onclick = () => setSimple(!simpleOn);
+    let saved = null; try { saved = localStorage.getItem(SIMPLE_KEY); } catch (err) { /* private browsing */ }
+    const phone = window.matchMedia && window.matchMedia('(max-width: 900px)').matches;
+    if (saved === '1' || (saved == null && phone && !new URLSearchParams(location.search).has('selftest'))) setTimeout(() => setSimple(true), 0);
+  }
+  window.FreeFrame = { state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, captureDownloads: null };
 })();
