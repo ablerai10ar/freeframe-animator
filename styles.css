@@ -1239,3 +1239,5 @@ body.simple .sel-bar:not([hidden]) { display: flex; flex-direction: column; gap:
 .ts-grid label > :is(input:not([type=checkbox]), select) { width: 100%; }
 .ts-grid .sel-range { display: flex; align-items: center; gap: 6px; } .ts-grid .sel-range input { flex: 1; min-width: 0; }
 .ts-grid p.hint { margin: -4px 0 0; text-align: right; }
+.tl-ico.del-drawing { color: #f87171; }
+body.light .tl-ico.del-drawing { color: #dc2626; }

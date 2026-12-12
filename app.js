@@ -4996,7 +4996,7 @@
       row.querySelector('.name').textContent = '♪ ' + s.name;
       row.title = `${s.name}: ${s.buffer.duration.toFixed(1)} s, starts at frame ${s.start + 1}`;
       row.querySelector('.mute').onclick = e => { e.stopPropagation(); setSoundMuted(s, !s.muted); };
-      row.onclick = () => { selSound = s; refresh(); };
+      row.onclick = () => { selSound = s; soundPicked = true; refresh(); };
       tlLayers.appendChild(row);
     });
 
@@ -5120,16 +5120,18 @@
     const flags = [l.locked ? 'locked' : '', l.visible === false ? 'hidden' : '', inTlSel({ row: tlOrder.indexOf(i), f }) ? 'selected' : '', lab ? `label ${lab.name}` : ''].filter(Boolean);
     return `${head}: ${what}${flags.length ? '. ' + flags.join(', ') : ''}`;
   }
-  // Keyboard on the timeline grid (Tab to it): arrows move between frames and layers, Shift+arrows
+  // Keyboard on the timeline grid (Tab to it): Alt+arrows move between frames and layers, Alt+Shift+arrows
   // pick frames, Home/End go to the first/last frame, the Menu key (or Shift+F10) opens the frame menu.
   tlGrid.tabIndex = 0;
   let soundPicked = false; // the last thing pressed in the timeline was a sound, not a frame
   tlGrid.addEventListener('pointerdown', e => { soundPicked = !!e.target.closest('.clip'); }, true);
+  stage.addEventListener('pointerdown', () => { soundPicked = false; }, true);
   tlGrid.setAttribute('role', 'grid');
-  tlGrid.setAttribute('aria-label', 'Timeline. Arrow keys move between frames and layers; Shift with arrows picks frames; F5, F6 and F7 add frames and keyframes; the Menu key opens the frame menu.');
+  tlGrid.setAttribute('aria-label', 'Timeline. Alt with the arrow keys moves between frames and layers, with Shift too it picks frames; comma and full stop step through the frames; F5, F6 and F7 add frames and keyframes; the Menu key opens the frame menu.');
   tlGrid.setAttribute('aria-activedescendant', 'tlCurCell');
   tlGrid.addEventListener('keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const arrow = /^Arrow/.test(e.key);
+    if (e.ctrlKey || e.metaKey || arrow !== e.altKey) return; // plain arrows move the drawing; Alt+arrows walk round the timeline
     const row = Math.max(0, tlOrder.indexOf(state.layer));
     const at = { row, f: state.frame };
     const move = (dr, df) => {
@@ -5149,7 +5151,7 @@
     else if ((e.key === 'Delete' || e.key === 'Backspace') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
       // Delete: the drawing goes, its keyframe stays as a blank keyframe, and so do the frames
       e.preventDefault(); e.stopPropagation(); stopPlay();
-      if (soundPicked && selSound) removeSound(selSound); else eraseKeysSel();
+      if (soundPicked && selSound) removeSound(selSound); else eraseKeysSel(); // (the frame you picked, whatever is picked on the stage)
     }
     else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       e.preventDefault(); e.stopPropagation();
@@ -8148,9 +8150,92 @@
   document.addEventListener('paste', handlePaste);
   window.addEventListener('blur', () => { clipMaybeReplaced = true; });
 
+  // ----- Arrow keys: move what is selected, or else the drawing, by 1 pixel (Shift: 10) -----
+  // Presses close together are one undo step.
+  const NUDGE = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  let nudged = null; // the last nudge: { act (its undo step), at, what, … }
+  const lastStep = () => undoStack[undoStack.length - 1];
+  const nudgeGoesOn = what => !!nudged && nudged.act === lastStep() && nudged.what === what;
+  function nudgeStep(what, fn) { // run a change that commits; join it to the nudge just before it
+    const join = nudgeGoesOn(what) && performance.now() - nudged.at < 900, n = undoStack.length;
+    fn();
+    if (undoStack.length > n && join) {
+      const a = undoStack.pop(), b = undoStack.pop(), acts = (b.acts || [b]).concat(a);
+      undoStack.push({ label: b.label, acts, do() { acts.forEach(x => x.do()); }, undo() { acts.slice().reverse().forEach(x => x.undo()); } });
+      refresh();
+    }
+    nudged = { act: lastStep(), at: performance.now(), what };
+  }
+  function nudge(dx, dy) {
+    if (busy() || textEdit || pen) return;
+    const l = curLayer(), f = state.frame, say = d => setStatus(d + ': arrow keys move it by 1 pixel, with Shift by 10');
+    if (soundPicked && selSound) { if (dx) setSoundStart(selSound, Math.max(0, selSound.start + dx)); return; }
+    if (state.tool === 'points' && vselShape()) { // the picked point, or the picked lines
+      const pt = vBoxOn() ? -1 : vsel.pt;
+      nudgeStep('lines' + pt, () => {
+        if (pt < 0) transformPicked('Nudge lines', [1, 0, 0, 1, dx, dy], 0);
+        else editVecShape('Nudge point', (v, i) => { const q = v[i].pts[pt]; q[0] += dx; q[1] += dy; });
+      });
+      return;
+    }
+    const why = l.type === 'folder' ? `"${l.name}" is a folder. Click a layer inside it.` : !shown(l) ? `"${l.name}" is hidden` : isLocked(l) ? `"${l.name}" is locked: unlock it to move its drawing`
+      : l.skin ? `"${l.name}" has bones: pose it with the Bone tool (K)` : f >= state.frameCount ? 'There is nothing on this frame' : '';
+    if (why) { setStatus(why); return; }
+    if (l.inst) {
+      if (f < l.inst.start || f > l.inst.end) { setStatus('The symbol copy is not on this frame'); return; }
+      nudgeStep(l, () => moveCopyBy(l, f, dx, dy, 'Nudge symbol')); say('Symbol copy');
+      return;
+    }
+    if (tweenAt(l, f)) { // the tween's key here, as with the Move tool
+      const ed = editTarget();
+      if (!ed) { setStatus('This frame is made by the shape tween. Move the drawing on its first frame or on the keyframe after it.'); return; }
+      const b = pickT(ed.T), a = { ...b, x: b.x + dx, y: b.y + dy };
+      nudgeStep(ed.tw, () => {
+        if (ed.which) { commitTransform(ed.layer, ed.tw, ed.which, b, a, 'Nudge tween'); return; }
+        const q = segmentKey(ed.tw, f), sk = keyOf(ed.tw, q);
+        addTweenKey(l, ed.tw, { f, ...a, ease: q === 'from' ? ed.tw.ease : sk.ease, curve: q === 'from' ? ed.tw.curve : sk.curve });
+      });
+      return;
+    }
+    nudgeDrawing(l, f, dx, dy);
+  }
+  // The drawing on this frame (or on every selected keyframe). Always moved from the picture it
+  // started as, so parts pushed off the stage come back when you go the other way.
+  function nudgeDrawing(l, f, dx, dy) {
+    const what = `${l.id}:${f}:${state.editMulti}:${JSON.stringify(tlSel)}`, goesOn = nudgeGoesOn(what);
+    let items = goesOn ? nudged.items : null;
+    if (!items) {
+      const cel = l.cels[f];
+      items = multiMoveTargets(l);
+      if (!items) {
+        if (!cel) { setStatus('Nothing is drawn on this frame'); return; }
+        if (isVector(l) && cel.vec) items = [{ layer: l, f, cel, vec: cloneVec(cel.vec) }];
+        else { const copy = makeCanvas(); copy.getContext('2d').drawImage(cel, 0, 0); items = [{ layer: l, f, cel, copy, before: celData(l, f) }]; }
+      }
+      items.forEach(m => { if (m.vec) { m.texts = (m.cel.texts || []).map(t => ({ ...t })); m.before = { vec: m.vec, texts: m.texts }; } });
+    }
+    const X = (goesOn ? nudged.dx : 0) + dx, Y = (goesOn ? nudged.dy : 0) + dy, join = goesOn && performance.now() - nudged.at < 900;
+    const befores = join ? nudged.befores : goesOn ? nudged.afters : items.map(m => m.before);
+    const afters = items.map(m => {
+      if (m.vec) { const v = cloneVec(m.vec); v.forEach(sh => transformShape(sh, [1, 0, 0, 1, X, Y], 0)); return { vec: v, texts: m.texts.map(t => ({ ...t, x: t.x + X, y: t.y + Y })) }; }
+      const c = makeCanvas(), g = c.getContext('2d');
+      g.drawImage(m.copy, X, Y);
+      return g.getImageData(0, 0, state.w, state.h);
+    });
+    const putVec = (m, o) => { const c = m.layer.cels[m.f] || getCel(m.layer, m.f, true); c.vec = cloneVec(o.vec); if (o.texts.length) c.texts = o.texts.map(t => ({ ...t })); rasterVec(c); };
+    const acts = items.map((m, i) => (m.vec ? { do() { putVec(m, afters[i]); }, undo() { putVec(m, befores[i]); } } : celAction('', m.layer, m.f, befores[i], afters[i])));
+    const li = state.layers.indexOf(l), here = () => { state.frame = f; state.layer = li; };
+    if (join) undoStack.pop();
+    const act = { label: items.length > 1 ? `Nudge drawings on ${items.length} frames` : 'Nudge drawing', do() { acts.forEach(a => a.do()); here(); }, undo() { acts.slice().reverse().forEach(a => a.undo()); here(); } };
+    commit(act);
+    nudged = { act, at: performance.now(), what, items, dx: X, dy: Y, befores, afters };
+    setStatus(`Moved ${X}, ${Y} pixels. Arrow keys: 1 pixel, with Shift: 10. The , and . keys change the frame.`);
+  }
+  let selNudge = { s: null, at: 0 };
   function nudgeSelection(dx, dy) {
-    if (!sel) { transformPicked('Nudge lines', [1, 0, 0, 1, dx, dy], 0); return; }
-    selStep();
+    if (!sel) { nudgeStep('lines', () => transformPicked('Nudge lines', [1, 0, 0, 1, dx, dy], 0)); return; }
+    if (selNudge.s !== sel || performance.now() - selNudge.at > 900) selStep();
+    selNudge = { s: sel, at: performance.now() };
     sel.T.x += dx; sel.T.y += dy;
     render();
     updateSelPanel();
@@ -8180,8 +8265,7 @@
     if (e.key === 'Delete' || e.key === 'Backspace') return use(() => deleteSelection());
     if (e.key === 'Enter' || e.key === 'Escape') return use(() => { deselect(); setStatus('Selection put down'); });
     const step = e.shiftKey ? 10 : 1;
-    const arrows = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
-    if (arrows[e.key] && !e.altKey) return use(() => nudgeSelection(...arrows[e.key]));
+    if (NUDGE[e.key] && !e.altKey && !(e.target.matches && e.target.matches('input'))) return use(() => nudgeSelection(NUDGE[e.key][0] * step, NUDGE[e.key][1] * step));
     return false;
   }
   // Keys that only change the view or the selection tool: a floating piece stays up
@@ -8454,7 +8538,7 @@
 
   // Anything you click outside the canvas and the panels that work on a selection puts it down
   // first, so every other command sees the finished drawing.
-  const SEL_KEEP = '#selPanel, #selBar, #selPop, #frameMenu, .dock-tool, #dockHide, #xfPanel, #brushPanel, #brushOptPanel, #shapeOptPanel, #fillOptPanel, #lineOptPanel, .tool, .dock-tabs, .dock-resize, #ssRail, #ssPop, #btnZoomIn, #btnZoomOut, #btnZoomFit, #btnRotL, #btnRotR, #viewRotVal';
+  const SEL_KEEP = '#btnDelDrawing, #ssWipe, #selPanel, #selBar, #selPop, #frameMenu, .dock-tool, #dockHide, #xfPanel, #brushPanel, #brushOptPanel, #shapeOptPanel, #fillOptPanel, #lineOptPanel, .tool, .dock-tabs, .dock-resize, #ssRail, #ssPop, #btnZoomIn, #btnZoomOut, #btnZoomFit, #btnRotL, #btnRotR, #viewRotVal';
   document.addEventListener('pointerdown', e => {
     if (!sel || e.target === stage || (e.target.closest && e.target.closest(SEL_KEEP))) return;
     const area = $('stageArea'), r = area.getBoundingClientRect(); // (its scroll bars only move the view)
@@ -10896,6 +10980,20 @@
     frameClip = { rows: rows.map(l => copyRange(l, f0, f1)) };
     if (cut) clearFramesSel('Cut frames');
     else setStatus(`Copied ${f1 - f0 + 1} frame${f1 > f0 ? 's' : ''} from ${rows.length} layer${rows.length > 1 ? 's' : ''}. Click a frame and paste with Ctrl+Alt+V.`);
+  }
+  // Delete, and the Delete drawing button: whatever is selected goes (a selection, vector lines, a sound,
+  // a symbol copy); with nothing selected, the drawing on this frame. Keyframes and frames always stay.
+  function deletePicked() {
+    if (busy() && !sel) return;
+    const l = curLayer();
+    if (sel || vecSelOn()) { deleteSelection(); setStatus('Deleted what was selected'); }
+    else if (state.tool === 'points' && vselShape()) deleteVecShape();
+    else if (soundPicked && selSound) removeSound(selSound);
+    else if (l.inst && !isLocked(l)) {
+      if (state.frame < l.inst.start || state.frame > l.inst.end) { setStatus('The symbol copy is not on this frame'); return; }
+      if (state.layers.filter(o => !isFolder(o)).length < 2) { setStatus('This is the only layer. Add another layer first, then delete the symbol copy.'); return; }
+      deleteLayer(); setStatus('Symbol copy deleted. The symbol is still in the Library.');
+    } else eraseKeysSel();
   }
   // Delete: erase the drawings of the selected keyframes (or of the keyframe the selected frame shows).
   // Each one becomes a blank keyframe with the same frames, ready to be drawn on again.
@@ -14169,6 +14267,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   $('btnKeyFrame').onclick = () => { stopPlay(); insertKeyframe(); };
   $('btnBlankKey').onclick = () => { stopPlay(); insertBlankKeyframe(); };
   $('btnDelFrame').onclick = () => { stopPlay(); removeFramesSel(); };
+  $('btnDelDrawing').onclick = () => { stopPlay(); deletePicked(); };
   $('btnAddLayer').onclick = addLayer;
   $('btnAddFolder').onclick = addFolder;
   $('btnDelLayer').onclick = deleteLayer;
@@ -14316,14 +14415,20 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     }
     if (e.key === 'Enter') { e.preventDefault(); togglePlay(); return; }
     if (e.shiftKey && (e.code === 'Comma' || e.code === 'Period')) { e.preventDefault(); stopPlay(); goKeyframe(e.code === 'Comma' ? -1 : 1); return; }
-    if (e.key === ',' || e.key === 'ArrowLeft') { e.preventDefault(); goFrame(state.frame - 1); return; }
-    if (e.key === '.' || e.key === 'ArrowRight') { e.preventDefault(); goFrame(state.frame + 1); return; }
+    if (e.key === ',') { e.preventDefault(); goFrame(state.frame - 1); return; }
+    if (e.key === '.') { e.preventDefault(); goFrame(state.frame + 1); return; }
+    if (NUDGE[e.key] && !e.altKey) { // the arrows never change the frame: they move what is selected, or the drawing
+      if (e.target.matches && e.target.matches('input, [role=tab], .layer-row *')) return; // (a slider keeps its arrows)
+      e.preventDefault(); stopPlay();
+      const k = e.shiftKey ? 10 : 1;
+      nudge(NUDGE[e.key][0] * k, NUDGE[e.key][1] * k);
+      return;
+    }
     if (e.key === 'Home') { goFrame(0); return; }
     if (e.key === 'End') { goFrame(state.frameCount - 1); return; }
     if (e.key === 'Insert') { stopPlay(); insertFramesSel(); return; }
     if (e.key === 'Delete' && e.shiftKey) { stopPlay(); removeFramesSel(); return; }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && state.tool === 'points' && vselShape()) { e.preventDefault(); deleteVecShape(); return; }
-    if (e.key === 'Delete' && selSound) { removeSound(selSound); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !e.altKey && !e.shiftKey && !(e.target.matches && e.target.matches('input'))) { e.preventDefault(); stopPlay(); deletePicked(); return; }
     if (e.key === '[') { setSize(state.size - (state.size > 10 ? 2 : 1)); return; }
     if (e.key === ']') { setSize(state.size + (state.size >= 10 ? 2 : 1)); return; }
     if (e.key === '+' || e.key === '=') { setZoom(state.zoom * 1.25); return; }
@@ -15654,6 +15759,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     add: '<path d="M12 5v14M5 12h14"/>', dup: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>', del: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
     eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', eyeOff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7a9.6 9.6 0 0 0 4.4-1.1"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
+    wipe: '<rect x="3.5" y="4" width="17" height="16" rx="2.5" stroke-dasharray="3 2.4"/><path d="M9 9l6 6M15 9l-6 6"/>',
     home: '<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/>', sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>', speed: '<circle cx="12" cy="13" r="8"/><path d="M12 13l4-3M12 5V3"/>',
     up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
   };
@@ -15667,7 +15773,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const el = (tag, attrs, html) => { const e = document.createElement(tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if (html != null) e.innerHTML = html; return e; };
     const ico = (id, name, label, cls = 'ss-ico') => `<button type="button" id="${id}" class="${cls}" title="${label}" aria-label="${label}">${SVG(SS_ICONS[name])}</button>`;
     const top = el('div', { id: 'ssTop', class: 'ss-top' }, ico('ssMenuBtn', 'menu', 'Menu') + '<span class="ss-title" id="ssTitle"></span>' +
-      ico('ssUndo', 'undo', 'Undo (or tap with two fingers)') + ico('ssRedo', 'redo', 'Redo (or tap with three fingers)') + '<span class="ss-gap"></span>' +
+      ico('ssUndo', 'undo', 'Undo (or tap with two fingers)') + ico('ssRedo', 'redo', 'Redo (or tap with three fingers)') + ico('ssWipe', 'wipe', 'Delete the drawing, or what is selected (the frame stays)') + '<span class="ss-gap"></span>' +
       ico('ssOnion', 'onion', 'Onion skin: see the frames before and after') + ico('ssLayersBtn', 'layers', 'Layers') + ico('ssPropsBtn', 'sliders', 'Settings') + ico('ssShare', 'share', 'Export and share'));
     document.body.insertBefore(top, document.body.firstChild);
     const rail = el('div', { id: 'ssRail', class: 'ss-rail', role: 'toolbar', 'aria-label': 'Tools' },
@@ -15710,6 +15816,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     ]);
     $('ssUndo').onclick = () => undo();
     $('ssRedo').onclick = () => redo();
+    $('ssWipe').onclick = () => { stopPlay(); deletePicked(); };
     $('ssOnion').onclick = () => $('onion').click();
     $('ssLayersBtn').onclick = () => { $('ssLayers').hidden = !$('ssLayers').hidden; $('ssProps').hidden = true; queueSimple(); };
     $('ssPropsBtn').onclick = () => { if ($('ssProps').hidden) showSimpleProps(); else $('ssProps').hidden = true; };

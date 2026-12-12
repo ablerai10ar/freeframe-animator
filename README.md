@@ -52,7 +52,7 @@ The browser version and the desktop app share the same files: everything you cha
 npm test
 ```
 
-starts the desktop app with its own empty settings (your work and preferences aren't touched), runs 71 checks inside it and prints PASS or FAIL for each: drawing and undo, the timeline keys, symbols, history, scenes, saving and opening, every export format, document settings, moving several frames, gap-closing fill and paint-behind, grouping and joining vector shapes, the turned view, the Zoom tool and exact selection values, bevel and effects between keys, a button in an exported web page, SVG import, tracing and lip sync, SVG export matching the picture, sharp enlarged masks, find and replace, pasting layers into another project, templates, workspaces, names for every control, the manual, the samples (button, shape tween, mask, bones), motion tweens and the camera, dragging the onion-skin range, the timeline's frame marks and frame and time boxes, masks over several layers, the Library tab and the Document section, the Pencil modes, Ink bottle, lock fill, magic wand and polygon lasso, Free transform (scale, distort, envelope) and Gradient transform, Width, Warp, Deco and the 3D tools, editable text with an input box in the web page, the colour, Transform, Info, Frame picker and Brush library panels, classic tweens, edit multiple frames, frame views and onion outlines, publishing and Test movie, transforms on several frames, painting inside a selection, lining up copies, simple buttons, round hit areas, SVG gradients and text, brush tips and textures, curved joins with real holes, SVG masks and tweens, lip sync from speech, SVG effect filters, Lottie shapes, AIFF and AU sound, SVG clips and masks, the timeline from the keyboard, the talking sample, the manual's pictures, packing unused drawings and undo steps in big projects, Simple mode, My animations, the quick brush panel and frame menu, finger-tap undo and redo, the brush and eraser showing only their size circle, the timeline marks for keyframes, blank keyframes and filled and empty frames, see-through layers and Layer properties, the double-tap frame menu, dragging keyframes and blank keyframes, the onion skin on the frame strip, the web version waiting to update until the work is stored, the Lasso and Select tools (freehand, polygon, magnetic, oval, wand, adding and cutting out, handles, growing, feathering, filling, new layers, finding the layer, picking vector lines, the buttons beside a selection with distort and warp), one tap and double tap on tools, the timeline menu and Timeline settings, blank keyframes that own their frames, the Settings sheet and the Simple | Full switch, the Back button, palm rejection, showing packed drawings without unpacking, a 1,500-frame timeline's speed, the tour and safe saving. It quits with exit code 0 when everything passed. Run it before making a new installer. The checks are in `tests/selftest.js`.
+starts the desktop app with its own empty settings (your work and preferences aren't touched), runs 72 checks inside it and prints PASS or FAIL for each: drawing and undo, the timeline keys, symbols, history, scenes, saving and opening, every export format, document settings, moving several frames, gap-closing fill and paint-behind, grouping and joining vector shapes, the turned view, the Zoom tool and exact selection values, bevel and effects between keys, a button in an exported web page, SVG import, tracing and lip sync, SVG export matching the picture, sharp enlarged masks, find and replace, pasting layers into another project, templates, workspaces, names for every control, the manual, the samples (button, shape tween, mask, bones), motion tweens and the camera, dragging the onion-skin range, the timeline's frame marks and frame and time boxes, masks over several layers, the Library tab and the Document section, the Pencil modes, Ink bottle, lock fill, magic wand and polygon lasso, Free transform (scale, distort, envelope) and Gradient transform, Width, Warp, Deco and the 3D tools, editable text with an input box in the web page, the colour, Transform, Info, Frame picker and Brush library panels, classic tweens, edit multiple frames, frame views and onion outlines, publishing and Test movie, transforms on several frames, painting inside a selection, lining up copies, simple buttons, round hit areas, SVG gradients and text, brush tips and textures, curved joins with real holes, SVG masks and tweens, lip sync from speech, SVG effect filters, Lottie shapes, AIFF and AU sound, SVG clips and masks, the timeline from the keyboard, the talking sample, the manual's pictures, packing unused drawings and undo steps in big projects, Simple mode, My animations, the quick brush panel and frame menu, finger-tap undo and redo, the brush and eraser showing only their size circle, the timeline marks for keyframes, blank keyframes and filled and empty frames, see-through layers and Layer properties, the double-tap frame menu, dragging keyframes and blank keyframes, the onion skin on the frame strip, the web version waiting to update until the work is stored, the Lasso and Select tools (freehand, polygon, magnetic, oval, wand, adding and cutting out, handles, growing, feathering, filling, new layers, finding the layer, picking vector lines, the buttons beside a selection with distort and warp), one tap and double tap on tools, the timeline menu and Timeline settings, blank keyframes that own their frames, the Settings sheet and the Simple | Full switch, the Back button, palm rejection, showing packed drawings without unpacking, a 1,500-frame timeline's speed, the tour and safe saving. It quits with exit code 0 when everything passed. Run it before making a new installer. The checks are in `tests/selftest.js`.
 
 ## Android and iOS apps
 
@@ -276,7 +276,7 @@ Click **Export…**, choose **Video**, pick the size (up to 4K, 3840×2160), the
 4. Press **Space** to play. Picture and sound stay in sync.
 
 Good to know:
-- Stepping through frames (arrow keys, clicking frames, dragging across the frame numbers) plays a tiny piece of the sound for that frame. That's handy for timing movements to beats or mouth shapes to words.
+- Stepping through frames (the , and . keys, clicking frames, dragging across the frame numbers) plays a tiny piece of the sound for that frame. That's handy for timing movements to beats or mouth shapes to words.
 - The **Sound** panel (click a sound in the timeline) has volume (0–200%), mute, **Listen** and **Remove sound**. You can also press **Delete** to remove the selected sound.
 - **Hear sound** (next to + Sound) turns sound off while you work. Exports still include it.
 - You can add several sounds (music, voice and effects). They play together.
@@ -295,7 +295,7 @@ Timeline actions work on the **selected frames** and change only the layers they
 - **+ Frame (F5)** adds as many frames as are selected, on the selected layers. Click an empty frame after a layer's last drawing and press F5 to make that layer last until there.
 - **+ Keyframe (F6)** makes a copy of the drawing before it that you can change on its own. It takes the frames from there to the next keyframe. On a keyframe, the next frame gets the new one. With several frames selected, each held span in them gets one.
 - **+ Blank (F7)** starts an empty part: ○, and all the frames up to the next keyframe belong to it. Draw on any of them and the drawing fills them all (in Simple mode each picture stays a frame of its own). Press F7 again further on for the next one.
-- **Delete** (or Backspace) on a frame in the timeline deletes only the drawing. Its keyframe stays as a blank keyframe with the same frames, ready to draw on again.
+- **Delete** (or Backspace) deletes what is selected: a selection, vector lines, a symbol copy or a sound. With nothing selected, or on a frame in the timeline, it deletes only the drawing: its keyframe stays as a blank keyframe with the same frames, ready to draw on again. The red **Delete drawing** button in the timeline toolbar (in Simple mode, in the top bar) does the same.
 - **Shift+F6** removes a keyframe and **Shift+F7** a blank keyframe: its frames go on with what is before it.
 - **Only F5 and Shift+F5 change how many frames there are.** Adding or removing keyframes never does; on the last frame, press F5 first.
 - **Shift+F5** removes the selected frames; later frames on those layers move left.
@@ -457,6 +457,12 @@ Each point of the drawing follows the bones nearest to it, so the drawing bends 
 - **Lock fill** (Properties → Fill): gradient fills span the whole stage instead of each shape, so several shapes filled with it look like one piece.
 - **Paint inside a selection:** make a selection with the Select or Lasso tool, then pick the Brush, Pencil, Eraser or Deco tool (by its button or key). Strokes stay inside the selection (shown with an orange dashed line) until you pick another tool or change layer or frame.
 - **Select and Lasso:** see *Selecting: Select and Lasso* below.
+
+## Moving things with the arrow keys
+
+- **The arrow keys move what you have selected** by 1 pixel, and **Shift+arrow keys** by 10: a selection, picked vector lines or a picked point, a symbol copy, a tween's key, or a sound (left and right, by frames). With nothing selected they move the drawing on this frame; with several frames selected in the timeline, the drawings on all of them.
+- They never change the frame: only **,** and **.** (and Home and End) do.
+- Presses close together are one undo step. What you push off the stage comes back if you go the other way before doing something else.
 
 ## One tap and double tap
 
@@ -705,8 +711,8 @@ The start screen opens when FreeFrame starts (untick *Show this when FreeFrame s
 Every button, field and list has a name a screen reader can say: buttons that only show a symbol (▶, ⟲, 👁) take their name from their tooltip, colour swatches say their colour, and each dialog is named by its heading. The status line at the bottom is announced when it changes. The canvas is drawn for the mouse and pen.
 
 The **timeline grid** works from the keyboard: press Tab until it is outlined, then:
-- **Left/Right arrows** go to the previous/next frame, **Up/Down** to the layer above/below, **Home/End** to the first/last frame.
-- **Shift+arrows** pick a block of frames (for copying, moving or tweening).
+- **,** and **.** go to the previous/next frame. With the timeline focused, **Alt+Left/Right** do too, **Alt+Up/Down** go to the layer above/below, **Home/End** to the first/last frame.
+- **Alt+Shift+arrows** pick a block of frames (for copying, moving or tweening).
 - **F5, F6, F7** add frames, keyframes and blank keyframes as usual; **the Menu key** (or Shift+F10) opens the frame menu.
 - After each move a screen reader says where you are, for example *Sky, frame 5 of 24: drawing held from keyframe 1. Locked, selected*: the layer, the frame, what is on it (keyframe, blank keyframe, held drawing, motion or shape tween, symbol copy key), and whether the layer is locked or hidden and the frame picked or labelled.
 
@@ -792,7 +798,9 @@ These are the keys you start with. Preferences → Keyboard shortcuts can change
 | Ctrl+Enter | Play from the first frame |
 | Ctrl+Shift+Enter | Test movie |
 | Shift+F12 / Ctrl+Shift+F12 | Publish / Publish settings |
-| `,` `.` or ← → | Previous / next frame |
+| `,` `.` | Previous / next frame |
+| Arrow keys | Move what is selected, or the drawing, by 1 pixel |
+| Shift+arrow keys | The same by 10 pixels |
 | Shift+`,` / Shift+`.` | Previous / next keyframe |
 | Home / End | First / last frame |
 | F5 (or Insert) | Insert frames on the selected layers (holds the drawings) |
@@ -800,7 +808,7 @@ These are the keys you start with. Preferences → Keyboard shortcuts can change
 | F7 | Insert blank keyframe |
 | Shift+F6 | Remove keyframe |
 | Shift+F7 | Remove blank keyframe |
-| Delete (in the timeline) | Delete the drawing, keep a blank keyframe |
+| Delete | Delete what is selected, or the drawing on this frame (its keyframe stays, blank) |
 | Shift+F5 (or Shift+Delete) | Remove selected frames |
 | Ctrl+Alt+C / X / V | Copy / cut / paste frames |
 | Alt+Backspace | Clear frames |
