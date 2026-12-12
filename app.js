@@ -5123,6 +5123,8 @@
   // Keyboard on the timeline grid (Tab to it): arrows move between frames and layers, Shift+arrows
   // pick frames, Home/End go to the first/last frame, the Menu key (or Shift+F10) opens the frame menu.
   tlGrid.tabIndex = 0;
+  let soundPicked = false; // the last thing pressed in the timeline was a sound, not a frame
+  tlGrid.addEventListener('pointerdown', e => { soundPicked = !!e.target.closest('.clip'); }, true);
   tlGrid.setAttribute('role', 'grid');
   tlGrid.setAttribute('aria-label', 'Timeline. Arrow keys move between frames and layers; Shift with arrows picks frames; F5, F6 and F7 add frames and keyframes; the Menu key opens the frame menu.');
   tlGrid.setAttribute('aria-activedescendant', 'tlCurCell');
@@ -5145,11 +5147,9 @@
     else if (e.key === 'Home') move(0, -state.frame);
     else if (e.key === 'End') move(0, state.frameCount - 1 - state.frame);
     else if ((e.key === 'Delete' || e.key === 'Backspace') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-      // Delete: a keyframe or blank keyframe is removed (the drawing before it goes on); a plain frame is removed
+      // Delete: the drawing goes, its keyframe stays as a blank keyframe, and so do the frames
       e.preventDefault(); e.stopPropagation(); stopPlay();
-      const l = curLayer(), f = state.frame, one = !tlSel || (selInfo().f0 === selInfo().f1 && selInfo().rows.length === 1);
-      if (one && f > 0 && f < state.frameCount && (isKey(l, f) || isBlankKey(l, f))) clearKeyframe();
-      else if (f < state.frameCount) removeFramesSel();
+      if (soundPicked && selSound) removeSound(selSound); else eraseKeysSel();
     }
     else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       e.preventDefault(); e.stopPropagation();
@@ -5296,7 +5296,7 @@
     if (inside) {
       items.push('-');
       if (key || blank) items.push([key ? 'Remove keyframe (keep the frames)' : 'Remove blank keyframe (keep the frames)', key ? 'Shift+F6' : 'Shift+F7', () => clearKeyframe(), isKey(l, f) || isBlankKey(l, f)]);
-      items.push(['Remove frame', 'Shift+F5', removeFramesSel, true]);
+      items.push(['Delete drawing (keep the keyframe)', 'Delete', eraseKeysSel, !!l.cels[f]], ['Remove frame', 'Shift+F5', removeFramesSel, true]);
     }
     const tw = inside ? tweenAt(l, f) : null;
     items.push('-',
@@ -5418,6 +5418,7 @@
       ['Cut frames', 'Ctrl+Alt+X', () => copyFramesSel(true), f < state.frameCount],
       ['Copy frames', 'Ctrl+Alt+C', () => copyFramesSel(false), f < state.frameCount],
       ['Paste frames', 'Ctrl+Alt+V', pasteFramesSel, !!frameClip],
+      ['Delete drawing (keep the keyframe)', 'Delete', eraseKeysSel, f < state.frameCount && (many || !!l.cels[f])],
       ['Clear frames', 'Alt+Backspace', () => clearFramesSel(), f < state.frameCount],
       ['Select all frames', 'Ctrl+Alt+A', selectAllFrames, true],
       '-',
@@ -10895,6 +10896,30 @@
     frameClip = { rows: rows.map(l => copyRange(l, f0, f1)) };
     if (cut) clearFramesSel('Cut frames');
     else setStatus(`Copied ${f1 - f0 + 1} frame${f1 > f0 ? 's' : ''} from ${rows.length} layer${rows.length > 1 ? 's' : ''}. Click a frame and paste with Ctrl+Alt+V.`);
+  }
+  // Delete: erase the drawings of the selected keyframes (or of the keyframe the selected frame shows).
+  // Each one becomes a blank keyframe with the same frames, ready to be drawn on again.
+  function eraseKeysSel() {
+    const { layers, f0, f1 } = selInfo(), skipped = [];
+    let n = 0, tween = false;
+    const ok = frameEdit('Delete drawing', () => {
+      editableLayers(layers, skipped).forEach(l => {
+        if (!frameLayer(l)) { skipped.push(l.inst ? `"${l.name}" shows a symbol, not a drawing` : `"${l.name}" has bones: remove them first`); return; }
+        for (let f = f0; f <= Math.min(f1, state.frameCount - 1); f++) {
+          if (!l.cels[f]) continue;
+          const [a, b] = heldRun(l, f);
+          let inTween = false;
+          for (let g = a; g <= b; g++) if (tweenAt(l, g)) inTween = true;
+          if (inTween) tween = true; else { blankOut(l, a, b); n++; }
+          f = b;
+        }
+      });
+      return n ? 1 : false;
+    });
+    if (ok) setStatus(`${n > 1 ? n + ' drawings' : 'Drawing'} deleted. The blank keyframe${n > 1 ? 's stay' : ' stays'}: Shift+F7 removes ${n > 1 ? 'them' : 'it'}.`);
+    else if (tween) setStatus('This drawing is part of a tween. Remove the tween first.');
+    else if (skipped.length) setStatus(skipped.join('; '));
+    else setStatus('This blank keyframe has no drawing to delete. Shift+F7 removes the blank keyframe itself.');
   }
   function clearFramesSel(label = 'Clear frames') {
     const { layers, f0, f1 } = selInfo(), skipped = [];

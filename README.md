@@ -295,6 +295,7 @@ Timeline actions work on the **selected frames** and change only the layers they
 - **+ Frame (F5)** adds as many frames as are selected, on the selected layers. Click an empty frame after a layer's last drawing and press F5 to make that layer last until there.
 - **+ Keyframe (F6)** makes a copy of the drawing before it that you can change on its own. It takes the frames from there to the next keyframe. On a keyframe, the next frame gets the new one. With several frames selected, each held span in them gets one.
 - **+ Blank (F7)** starts an empty part: ○, and all the frames up to the next keyframe belong to it. Draw on any of them and the drawing fills them all (in Simple mode each picture stays a frame of its own). Press F7 again further on for the next one.
+- **Delete** (or Backspace) on a frame in the timeline deletes only the drawing. Its keyframe stays as a blank keyframe with the same frames, ready to draw on again.
 - **Shift+F6** removes a keyframe and **Shift+F7** a blank keyframe: its frames go on with what is before it.
 - **Only F5 and Shift+F5 change how many frames there are.** Adding or removing keyframes never does; on the last frame, press F5 first.
 - **Shift+F5** removes the selected frames; later frames on those layers move left.
@@ -799,6 +800,7 @@ These are the keys you start with. Preferences → Keyboard shortcuts can change
 | F7 | Insert blank keyframe |
 | Shift+F6 | Remove keyframe |
 | Shift+F7 | Remove blank keyframe |
+| Delete (in the timeline) | Delete the drawing, keep a blank keyframe |
 | Shift+F5 (or Shift+Delete) | Remove selected frames |
 | Ctrl+Alt+C / X / V | Copy / cut / paste frames |
 | Alt+Backspace | Clear frames |
