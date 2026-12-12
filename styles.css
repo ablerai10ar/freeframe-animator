@@ -65,7 +65,8 @@ label.check { cursor: pointer; }
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
-.brand { font-weight: 700; font-size: 15px; letter-spacing: .3px; }
+.brand { font-weight: 700; font-size: 15px; letter-spacing: .3px; display: flex; align-items: center; gap: 8px; white-space: nowrap; flex: none; }
+@media (max-width: 1360px) { .brand b { display: none; } }
 .brand span { color: var(--accent); font-weight: 600; }
 .menu { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .autosave { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; cursor: default; }
@@ -751,8 +752,9 @@ body.light .scene-panel .tp-title { color: #be185d; }
 .start-dialog { width: min(1080px, 96vw); height: min(720px, 92vh); padding: 0; border-radius: 12px; overflow: hidden; }
 .start-dialog form { display: grid; grid-template-columns: 220px 1fr; height: 100%; position: relative; }
 .st-side { background: var(--panel2); padding: 22px 16px; display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--line); min-height: 0; }
-.st-brand { font-weight: 700; font-size: 20px; display: flex; flex-direction: column; line-height: 1.1; margin-bottom: 8px; }
-.st-brand span { color: var(--accent); font-size: 15px; font-weight: 600; }
+.st-brand { font-weight: 700; font-size: 20px; display: flex; align-items: center; gap: 10px; line-height: 1.1; margin-bottom: 8px; }
+.st-brand img { flex: none; }
+.st-brand span { display: block; color: var(--accent); font-size: 15px; font-weight: 600; }
 .st-open { font-weight: 600; padding: 8px 10px; }
 .st-label { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 6px 0 4px; }
 .st-recent { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
@@ -878,7 +880,7 @@ body.light .dock-body .tp-title { background: rgba(0,0,0,.035); }
 .dock-body .tween-panel > label.check { padding-left: calc(min(36%, 9999px) + 8px); }
 .dock-body .props input[type=color] { width: 100%; height: 24px; }
 .doc-card { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
-.doc-ic { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 4px; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--accent); }
+.doc-ic { width: 32px; height: 32px; }
 .doc-card b { display: block; font-size: 13px; } .doc-card small { color: var(--muted); font-size: 11px; }
 .dp-row { display: flex; align-items: center; gap: 4px; color: var(--muted) !important; }
 .dp-row input { width: 58px !important; min-width: 0; }

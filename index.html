@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <link rel="icon" href="desktop/icon.png">
+  <link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="icon" href="icons/logo.svg" sizes="any" type="image/svg+xml">
   <!-- installable on phones and tablets ("Add to Home Screen"): opens full screen, works offline -->
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#17181c">
@@ -17,7 +18,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">FreeFrame <span>Animator</span></div>
+    <div class="brand" title="FreeFrame Animator"><img src="icons/logo.svg" alt="FreeFrame Animator" width="24" height="24"><b aria-hidden="true">FreeFrame <span>Animator</span></b></div>
     <div class="menu">
       <button id="btnNew" title="New project">New</button>
       <button id="btnOpen" title="Open project (.ffa)">Open</button>
@@ -122,7 +123,7 @@
       <div class="dock-body" id="dockBody" data-show="props">
         <div class="tween-panel props" id="docPanel">
           <div class="tp-title">Document</div>
-          <div class="doc-card"><span class="doc-ic" aria-hidden="true">FF</span><div><b id="dpName">Untitled</b><small id="dpInfo"></small></div></div>
+          <div class="doc-card"><img class="doc-ic" src="icons/logo.svg" alt="" width="32" height="32"><div><b id="dpName">Untitled</b><small id="dpInfo"></small></div></div>
           <label>Frame rate <span class="dp-row"><input type="number" id="dpFps" min="1" max="60" aria-label="Frame rate"> fps</span></label>
           <label>Size <span class="dp-row"><input type="number" id="dpW" min="16" max="4096" aria-label="Width"> × <input type="number" id="dpH" min="16" max="4096" aria-label="Height"> px</span></label>
           <label>Stage <input type="color" id="dpBg" aria-label="Stage colour"></label>
@@ -883,7 +884,7 @@
   <dialog id="startDialog" class="start-dialog" aria-label="Start">
     <form method="dialog">
       <aside class="st-side">
-        <div class="st-brand">FreeFrame<span>Animator</span></div>
+        <div class="st-brand"><img src="icons/logo.svg" alt="" width="44" height="44"><div>FreeFrame<span>Animator</span></div></div>
         <button type="button" id="stOpen" class="st-open">Open a project…</button>
         <button type="button" id="stSaveTpl" title="Keep the project that is open now as a template, under Your templates">Save current as template…</button>
         <div class="st-label">Recent files</div>
