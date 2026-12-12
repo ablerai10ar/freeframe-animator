@@ -4883,8 +4883,7 @@
       const a = old >= tlB0 && old < tlB1 ? row.children[io] : null, b = f >= tlB0 && f < tlB1 ? row.children[ix] : null;
       if (a && a.classList.contains('cell')) a.classList.remove('current', 'current-col');
       if (!b || !b.classList.contains('cell') || b.classList.contains('ghost')) continue;
-      b.classList.add(b.classList.contains('past-end') ? 'current'
-        : row.classList.contains('cam-row') ? (state.tool === 'camera' ? 'current' : 'current-col')
+      b.classList.add(row.classList.contains('cam-row') ? (state.tool === 'camera' ? 'current' : 'current-col')
         : b.dataset.l !== undefined && +b.dataset.l === state.layer ? 'current' : 'current-col');
     }
   }
@@ -5029,12 +5028,10 @@
     }
     order.forEach(i => {
       const l = state.layers[i];
-      const lEnd = l.type === 'folder' ? state.frameCount : layerEnd(l);
       g += `<div role="row" aria-label="${escHtml(l.name)}"${l.rowH > 1 ? ` style="--row-h:calc(${l.rowH} * ${tlView2.preview ? 44 : tlView2.short ? 16 : 24}px)"` : ''} class="tl-row${l.type === 'guide' ? ' guide-row' : ''}${l.type === 'folder' ? ' folder-row' : ''}${i === state.layer ? ' active-row' : ''}">` + pad(0, b0);
       for (let f = b0; f < b1; f++) {
         let cls = 'cell' + five(f) + (inSel(i, f) ? ' sel' : '');
         if (f >= state.frameCount) { g += `<div class="${cls} ghost" data-f="${f}" data-l="${i}"></div>`; continue; }
-        if (f > lEnd) { g += `<div class="${cls} past-end${f === state.frame ? ' current' : ''}" data-f="${f}" data-l="${i}"></div>`; continue; }
         const tw = tweenAt(l, f);
         const c = l.cels[f];
         if (l.inst) {
@@ -5053,9 +5050,11 @@
           if ((isHeld(l, f) || l.cels[f + 1] === c) && l.cels[f + 1] !== c) cls += ' hold-end';
           if (l.cels[f + 1] === c) cls += ' span';
         } else if (c) cls += ' filled';
-        else if (!tw && (f === 0 || isBlankKey(l, f))) cls += ' blank-key';
-        else if (!tw) cls += ' empty-span';
-        if (!c && !tw && !l.inst && !(f === 0 || isBlankKey(l, f)) && (f === lEnd || l.cels[f + 1] || tweenAt(l, f + 1))) cls += ' empty-end';
+        if (l.type === 'folder') cls += ' empty-span';
+        else if (emptyAt(l, f)) { // empty frames, up to the end of the animation: one plain run, ○ … ▯
+          if (f === 0 || !emptyAt(l, f - 1)) cls += ' blank-key';
+          else cls += f === state.frameCount - 1 || !emptyAt(l, f + 1) ? ' empty-span empty-end' : ' empty-span';
+        }
         if (tw) {
           cls += tw.shape ? ' tw tw-shape' : ' tw';
           if (f === tw.start) cls += ' tw-start';
@@ -5092,10 +5091,9 @@
     const head = `${l.name}, frame ${f + 1} of ${state.frameCount}`;
     if (l.type === 'folder') return `${head}: folder`;
     let what;
-    if (f > layerEnd(l)) what = 'past the end of the layer';
-    else if (l.inst) {
+    if (l.inst) {
       const inside = f >= l.inst.start && f <= l.inst.end;
-      what = !inside ? 'empty' : instKeyAt(l.inst, f) ? `key of the symbol copy "${l.inst.sym ? l.inst.sym.name : ''}"` : `symbol copy "${l.inst.sym ? l.inst.sym.name : ''}"`;
+      what = !inside ? (f === 0 || !emptyAt(l, f - 1) ? 'blank keyframe' : 'empty') : instKeyAt(l.inst, f) ? `key of the symbol copy "${l.inst.sym ? l.inst.sym.name : ''}"` : `symbol copy "${l.inst.sym ? l.inst.sym.name : ''}"`;
     } else {
       const tw = tweenAt(l, f), c = l.cels[f];
       if (tw) what = `${tw.shape ? 'shape' : 'motion'} tween, frames ${tw.start + 1} to ${tw.end + 1}${f === tw.start ? ', its first keyframe' : f === tw.end ? ', its last keyframe' : ''}`;
@@ -5274,7 +5272,7 @@
     }, 0);
   });
   function showFrameQuickMenu(x, y) {
-    const l = curLayer(), f = state.frame, inside = f < state.frameCount && f <= layerEnd(l) && l.type !== 'folder';
+    const l = curLayer(), f = state.frame, inside = f < state.frameCount && l.type !== 'folder';
     const key = inside && isKey(l, f), blank = inside && (isBlankKey(l, f) || (f === 0 && !l.cels[0] && !l.inst));
     const items = [
       ['Insert frame', 'F5', insertFramesSel, l.type !== 'folder'],
@@ -5294,21 +5292,21 @@
   // shrink to meet it. It can't pass the keyframe before it or swallow the next one.
   function keyDragRange(l, k) {
     if (!l || l.type === 'folder' || l.inst || l.skin || isLocked(l) || k >= state.frameCount) return null;
-    const lEnd = layerEnd(l);
-    if (k > lEnd || !(isKey(l, k) || isBlankKey(l, k))) return null; // (frame 1 counts only when it has a drawing)
+    const lEnd = state.frameCount - 1, at = f => l.cels[f] || null; // (empty frames after the last drawing are a run too)
+    if (!(isKey(l, k) || isBlankKey(l, k))) return null; // (frame 1 counts only when it has a drawing)
     let p = k - 1; // start of the run before
-    while (p > 0 && l.cels[p - 1] === l.cels[k - 1]) p--;
+    while (p > 0 && at(p - 1) === at(k - 1)) p--;
     let e = k; // end of this run
-    while (e + 1 <= lEnd && l.cels[e + 1] === l.cels[k]) e++;
+    while (e + 1 <= lEnd && at(e + 1) === at(k)) e++;
     let n = e + 1; // end of the next run
-    while (n + 1 <= lEnd && l.cels[n + 1] === l.cels[e + 1]) n++;
+    while (n + 1 <= lEnd && at(n + 1) === at(e + 1)) n++;
     for (let f = Math.max(0, p); f <= Math.min(lEnd, n); f++) if (tweenAt(l, f)) return null; // tweens move with their own handles
     const min = k === 0 ? 0 : p + 1;
     const max = e > k ? e : e + 1 <= lEnd ? n - 1 : k;
     return { min: Math.min(min, k), max: Math.max(max, k) };
   }
   function moveKeyframe(l, k, t, row) {
-    const C = l.cels[k], P = k > 0 ? l.cels[k - 1] : null;
+    const C = l.cels[k] || null, P = k > 0 ? l.cels[k - 1] || null : null;
     const ok = frameEdit(C ? 'Move keyframe' : 'Move blank keyframe', () => {
       grow(l, t + 1);
       if (t < k) for (let f = t; f < k; f++) l.cels[f] = C;
@@ -9465,6 +9463,8 @@
   // is a blank keyframe.
   const isHeld = (l, f) => f > 0 && !!l.cels[f] && l.cels[f] === l.cels[f - 1];
   const isKey = (l, f) => !!l.cels[f] && !isHeld(l, f);
+  // Nothing on this frame: no drawing, tween or symbol copy.
+  const emptyAt = (l, f) => !l.cels[f] && !tweenAt(l, f) && !(l.inst && f >= l.inst.start && f <= l.inst.end);
   const isBlankKey = (l, f) => !l.cels[f] && f > 0 && !!l.cels[f - 1] && !tweenAt(l, f);
   function spanEnd(l, f) {
     let e = f;
@@ -9540,7 +9540,7 @@
     if (why) { setStatus(why); return; }
     let end = f;
     if (l.cels[f]) end = spanEnd(l, f);
-    else { const last = Math.min(state.frameCount - 1, Math.max(f, layerEnd(l))); while (end + 1 <= last && !l.cels[end + 1] && !tweenAt(l, end + 1)) end++; }
+    else { while (end + 1 < state.frameCount && !l.cels[end + 1] && !tweenAt(l, end + 1)) end++; }
     const prev = l.cels[f - 1];
     changeLayerCels('Clear keyframe', l, f, cels => { for (let g = f; g <= end; g++) cels[g] = prev; });
     setStatus(prev ? `Frames ${f + 1}–${end + 1} now hold the drawing before them` : 'Keyframe cleared');
@@ -9801,7 +9801,7 @@
   function removeFramesSel() {
     const { layers, f0, f1 } = selInfo(), k = f1 - f0 + 1, skipped = [];
     const all = state.layers.filter(l => l.type !== 'folder').every(l => layers.includes(l));
-    frameEdit(k > 1 ? `Remove ${k} frames` : 'Remove frame', () => {
+    const ok = frameEdit(k > 1 ? `Remove ${k} frames` : 'Remove frame', () => {
       const list = editableLayers(layers, skipped).filter(l => f0 <= layerEnd(l) || all);
       if (!list.length && !all) return false;
       list.forEach(l => {
@@ -9814,6 +9814,7 @@
       return { exact: Math.max(1, state.frameCount - k) }; // never shorter than the longest layer
     });
     if (skipped.length) setStatus(skipped.join('; '));
+    else if (!ok) setStatus('These frames are already empty; the longest layer sets the length of the animation');
     tlSel = null;
   }
   // F6 / F7 on one layer at frame f: make a keyframe (a copy of the drawing before it) or a blank

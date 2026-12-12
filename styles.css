@@ -334,7 +334,7 @@ button.sound { border-color: var(--sound); color: #bbf7d0; }
   place-items: center;
   cursor: pointer;
 }
-.cell.five:where(.past-end, .ghost) { border-right-color: #4b4e58; }
+.cell.five:where(.ghost) { border-right-color: #4b4e58; }
 .tl-pad { flex: none; height: 100%; }
 .cell.filled::after {
   content: "";
@@ -492,7 +492,7 @@ button.accent-green { border-color: #22c55e; color: #bbf7d0; }
 #gradBox[hidden], #vpGradBox[hidden] { display: none; }
 
 /* Timeline: 5-frame columns, frames past the end, selection, playhead, frame menu */
-:where(.cell.five) { background-color: rgba(255,255,255,.035); } /* (spans hide it: only the grid past a layer's end shows 5-frame stripes) */
+:where(.cell.five) { background-color: rgba(255,255,255,.035); } /* (spans hide it: only the grid past the animation's end shows 5-frame stripes) */
 .tl-header div.five { color: var(--text); }
 .tl-header div.ghost, .cell.ghost { opacity: .45; }
 .tl-header div { position: relative; }
@@ -665,7 +665,7 @@ body.light .stage-wrap { box-shadow: 0 4px 18px rgba(0,0,0,.18); }
 body.light .layer-row.kind-folder, body.light .tl-row.folder-row { background: #e4e6ec; }
 body.light .tl-row.label-row { background: #f4f5f8; }
 :where(body.light) .cell { border-right-color: #e0e2e8; }
-body.light .cell.five:where(.past-end, .ghost) { border-right-color: #c5c9d1; }
+body.light .cell.five:where(.ghost) { border-right-color: #c5c9d1; }
 :where(body.light .cell.five) { background-color: rgba(0,0,0,.03); }
 body.light .cell.span, body.light .cell.hold { background: #c8ccd5; border-right-color: #c8ccd5; }
 body.light .cell.hold-end { background: #c8ccd5; border-right-color: #8a909c; }
@@ -822,11 +822,11 @@ body.light .scene-panel .tp-title { color: #be185d; }
 .layer-row .lcol.lcolor::before { content: ""; width: 9px; height: 11px; background: var(--lc); border: 1px solid rgba(0,0,0,.4); }
 .layer-row .lcol.lcolor.on::before { background: transparent; border: 2px solid var(--lc); }
 .layer-row .ltype { min-width: 18px !important; padding: 0 2px !important; color: var(--muted); }
-/* frames: a band over each layer's frames, a darker grid past its end */
+/* frames: a band over each layer's frames, a darker grid past the animation's end */
 /* (low priority on purpose: keyframes, spans, tweens, the selection and the current frame draw over these) */
 :where(.tl-row) .cell { background: #3a3d45; }
-.cell:where(.past-end, .ghost) { background: #2b2d33; }
-.cell:where(.past-end.five, .ghost.five) { background: #34363d; }
+.cell:where(.ghost) { background: #2b2d33; }
+.cell:where(.ghost.five) { background: #34363d; }
 .cell:where(.empty-span, .blank-key, .empty-end) { background: #3f424b; border-right-color: #3f424b; }
 /* keyframes: filled frames are a lighter grey than empty ones, each run starts with a dark line,
    and the marks sit at the bottom of the frame: ● keyframe, ○ blank keyframe, ▯ last frame of a run */
@@ -839,8 +839,8 @@ body.light .scene-panel .tp-title { color: #be185d; }
 .cell:where(.empty-end) { border-right: 1px solid #1d1f24; }
 .cell.empty-end::after { content: ""; border: 1px solid var(--key); border-radius: 1px; }
 :where(body.light .tl-row) .cell { background: #e7e9ee; }
-:where(body.light) .cell:where(.past-end, .ghost) { background: #d3d6dd; }
-:where(body.light) .cell:where(.past-end.five, .ghost.five) { background: #dadde3; }
+:where(body.light) .cell:where(.ghost) { background: #d3d6dd; }
+:where(body.light) .cell:where(.ghost.five) { background: #dadde3; }
 :where(body.light) .cell:where(.empty-span, .blank-key, .empty-end) { background: #fafafa; border-right-color: #fafafa; }
 :where(body.light) .cell:where(.filled, .hold) { background: #c8ccd5; border-right-color: #c8ccd5; }
 body.light .cell:where(.blank-key, .filled:not(.hold):not(.tw)) { box-shadow: inset 1px 0 #8a909c; }

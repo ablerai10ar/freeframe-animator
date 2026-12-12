@@ -292,7 +292,7 @@ A drawing can stay on screen for several frames, so you can animate "on twos" or
 Timeline actions work on the **selected frames** and change only the layers they are on.
 
 - **Pick frames:** click a frame; Shift+click or drag to pick a block, across several layers too. Right-click frames for the frame menu.
-- **+ Frame (F5)** adds as many frames as are selected, on the selected layers. Click an empty frame past the end of a layer and press F5 to make that layer last until there.
+- **+ Frame (F5)** adds as many frames as are selected, on the selected layers. Click an empty frame after a layer's last drawing and press F5 to make that layer last until there.
 - **+ Keyframe (F6)** makes a copy of the drawing that you can change on its own. On a held frame, the held frames from there on become the new keyframe; on a keyframe, the next frame gets one. With several frames selected, each held span in them gets a keyframe.
 - **+ Blank (F7)** starts an empty keyframe, so the drawing before it stops there.
 - **Shift+F6** clears a keyframe: its frames go back to holding the drawing before it.
@@ -305,7 +305,7 @@ In the timeline:
 - A filled dot is a keyframe, a grey bar shows the frames holding it, a small box marks the last held frame, and a hollow dot is a blank keyframe.
 - Motion tweens are purple and shape tweens green, with a line running through them; a small diamond marks a key inside a motion tween.
 - The red playhead runs through every layer; the ruler has a tick per frame and a longer one every 5 frames, and every 5th column is shaded.
-- Frames past the end of the animation are shown faded, and frames past the end of one layer are left empty.
+- Frames past the end of the animation are shown faded, and empty frames inside it, also after a layer's last drawing, are one plain run: ○ on its first frame and ▯ on its last.
 - Next to FPS, the transport shows the current frame, the length and the time in seconds.
 
 ## Document settings
