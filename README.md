@@ -1,4 +1,4 @@
-# FreeFrame Animator
+# Animation
 
 A free, browser-based 2D frame-by-frame animation tool. No install, no account and no internet needed.
 
@@ -64,11 +64,11 @@ The same app also runs on Android and iOS tablets and phones, wrapped with [Capa
 - Press and hold for the menus that a right-click opens on a computer.
 - Buttons, fields and tools are bigger, so they're easier to tap.
 - On a phone (a screen narrower than 900 px), the Properties panel starts hidden: the **⟨ Properties** tab on the right edge slides it over the canvas. The tools start as one column.
-- **Save**, **Export** and **Publish** put files in *Documents/FreeFrame* on the device; exports also open the share sheet, to send them to Drive, a messenger or another app. **Open** and **Import** use the device's file picker.
+- **Save**, **Export** and **Publish** put files in *Documents/Animation* on the device; exports also open the share sheet, to send them to Drive, a messenger or another app. **Open** and **Import** use the device's file picker.
 - Keyboard shortcuts work with a keyboard attached.
 - **Back button** (Android): closes the open menu, sheet, panel or dialog first; with nothing open the app goes to the background (like Home), so the work in progress stays.
 - **With a stylus:** after the stylus has drawn once, a finger moves the view instead of drawing, so a resting hand leaves no marks. Preferences → *Finger on the canvas* sets this: *Draws, until a stylus is used* (the default), *Always draws*, or *Moves the view*.
-- **Preferences** in the Android and iOS apps also have *Keep the screen on while FreeFrame is open* (on at first) and *Screen turns*: both ways, landscape only or portrait only. *Theme* can be *Same as the device*.
+- **Preferences** in the Android and iOS apps also have *Keep the screen on while the app is open* (on at first) and *Screen turns*: both ways, landscape only or portrait only. *Theme* can be *Same as the device*.
 - **Memory:** phones and tablets have much less memory than a computer, so drawings are packed sooner there (above 150 MB, or 80 MB on devices with 3 GB or less). Playing the animation and the frame pictures show packed drawings without unpacking them, so memory stays level while you play. Measured in a phone-sized window with 450 drawings (3 layers × 150 frames): playback at about 23 of 24 frames a second, memory steady at 112 MB, tapping a frame about 4 ms. A real phone is slower than the computer this was measured on.
 - Every dialog fits a phone screen (one column, scrolling where needed).
 
@@ -82,14 +82,14 @@ npm run android:apk
 
 That copies the web files into `mobile-www/`, updates the Android project and builds a test version, `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-`npm run android:release` builds the **release** version: smaller (about 2.3 MB), optimised, not debuggable, and signed with your release key. It makes `android/app/build/outputs/apk/release/app-release.apk` (install it on a device like any APK) and `android/app/build/outputs/bundle/release/app-release.aab` (the file Google Play asks for). Copies are in `release/` as `FreeFrame-Animator-1.0.0-android.apk` and `FreeFrame-Animator-1.0.0-android-play.aab`.
+`npm run android:release` builds the **release** version: smaller (about 2.3 MB), optimised, not debuggable, and signed with your release key. It makes `android/app/build/outputs/apk/release/app-release.apk` (install it on a device like any APK) and `android/app/build/outputs/bundle/release/app-release.aab` (the file Google Play asks for). Copies are in `release/` as `Animation-1.0.0-android.apk` and `Animation-1.0.0-android-play.aab`.
 
 **The release key** is a `.jks` file kept outside the project; `android/keystore.properties` (which the build reads) says where it is and holds its password. **Back up both files somewhere safe.** Every update of the app must be signed with the same key, or Android refuses to install it over the old one (and Google Play refuses the update). Never share them or put them in a public repository; `android/.gitignore` keeps them out. To publish on Google Play you also need a Google Play developer account.
 
-**On iPhone and iPad without a Mac: the web app.** FreeFrame can be installed straight from Safari:
+**On iPhone and iPad without a Mac: the web app.** The app can be installed straight from Safari:
 1. Put the `mobile-www/` folder (made by `npm run mobile:sync` or `node tools/mobile-www.js`) on any web host with an https address: GitHub Pages, Netlify, Cloudflare Pages or your own site.
 2. On the iPhone or iPad, open that address in **Safari**, tap **Share** (the square with an arrow), then **Add to Home Screen**.
-3. FreeFrame now has its own icon and opens full screen, like an app. After the first start it works offline too: the app keeps its files on the device. When it is online it always opens the newest version, and while it stays open it checks for a new one every 5 minutes (and when you come back to it). It switches over by itself once your work is autosaved and you have stopped for 20 seconds, or the app is in the background, never mid-stroke, during playback or with a dialog open. Your work comes back at the same frame and layer, and a message says it was updated.
+3. The app now has its own icon and opens full screen, like an app. After the first start it works offline too: the app keeps its files on the device. When it is online it always opens the newest version, and while it stays open it checks for a new one every 5 minutes (and when you come back to it). It switches over by itself once your work is autosaved and you have stopped for 20 seconds, or the app is in the background, never mid-stroke, during playback or with a dialog open. Your work comes back at the same frame and layer, and a message says it was updated.
 
 It is online at **https://ablerai10ar.github.io/freeframe-animator/** (GitHub Pages, from the repository *ablerai10ar/freeframe-animator*, which holds only the web app; its local copy is the `freeframe-web` folder next to this one). To publish a new version: run `node tools/mobile-www.js`, copy the contents of `mobile-www/` into `freeframe-web/` (keep its `.git` folder and `.nojekyll`), then in `freeframe-web` run `git add -A`, `git commit -m "New version"` and `git push`. Copies that are open or installed switch to the new version by themselves within about 5 minutes (GitHub Pages can take a minute or two to publish it first).
 
@@ -143,7 +143,7 @@ To change the logo, edit the shapes or colours in `tools/logo.js`, run `npm run 
 
 ## Simple mode
 
-A clean screen with just what you need to draw and animate. The **Simple | Full** switch changes the layout: it is in the full interface's top bar and at the top of Simple mode's **Settings**; ☰ → **Full interface** works too. It starts by itself on phones and in the Android and iOS apps (on tablets too), and FreeFrame remembers which one you used last.
+A clean screen with just what you need to draw and animate. The **Simple | Full** switch changes the layout: it is in the full interface's top bar and at the top of Simple mode's **Settings**; ☰ → **Full interface** works too. It starts by itself on phones and in the Android and iOS apps (on tablets too), and the app remembers which one you used last.
 
 ![Simple mode: the tool rail on the left, the canvas, the frame strip along the bottom and the layers sheet](docs/manual/simple.png)
 
@@ -165,7 +165,7 @@ A clean screen with just what you need to draw and animate. The **Simple | Full*
 
 ## Panels: tools, timeline and properties
 
-![The FreeFrame window: tools on the left, the stage, the Properties panel on the right and the timeline below](docs/manual/overview.png)
+![The app window: tools on the left, the stage, the Properties panel on the right and the timeline below](docs/manual/overview.png)
 
 The tools (left), the timeline (bottom) and the properties dock (right) can each be resized and hidden:
 - **Resize:** drag the edge next to the stage: the right edge of the tools, the top edge of the timeline, the left edge of the properties dock. Double-click that edge to go back to the normal size. The tools rearrange into more columns as the strip gets wider, and the timeline can shrink right down to just its buttons.
@@ -217,7 +217,7 @@ Pick **Text** (T), click the canvas and type. **Enter** puts the text down, **Sh
 - The **Text** panel has the font, size, bold, italic, alignment (left, centre, right) and the **kind**:
   - *Static text:* plain text.
   - *Dynamic text:* text with a **name**, for code to change later (it looks like static text for now).
-  - *Input text:* in an exported **web page**, it becomes a real text box viewers can type in. The page can read it by its name: `FreeFramePage.text('name')`.
+  - *Input text:* in an exported **web page**, it becomes a real text box viewers can type in. The page can read it by its name: `AnimationPage.text('name')`.
 - The colour and opacity come from the brush settings.
 - Text lives on vector layers. On a vector layer it goes on that layer; on a paint layer, a **Text** layer is made just above it (the text lasts to the end of the animation; add keyframes to change it).
 - Text is kept in saved projects, exported as real text in SVG, and found by **Find and replace** (*Text in names* searches text too).
@@ -272,7 +272,7 @@ Click **Export…**, choose **Video**, pick the size (up to 4K, 3840×2160), the
 
 ## Sound
 
-1. Go to the frame where the sound should start and click **+ Sound** (or drop a sound file on the stage). Pick an MP3, WAV, OGG, Opus, FLAC, M4A/AAC, AIFF/AIFC or AU/SND file. WAV files with µ-law, A-law or IMA ADPCM sound (from voice recorders and phones) work too. Formats the browser itself can't play (AIFF, AU, ADPCM) are read by FreeFrame and kept in the project as WAV.
+1. Go to the frame where the sound should start and click **+ Sound** (or drop a sound file on the stage). Pick an MP3, WAV, OGG, Opus, FLAC, M4A/AAC, AIFF/AIFC or AU/SND file. WAV files with µ-law, A-law or IMA ADPCM sound (from voice recorders and phones) work too. Formats the browser itself can't play (AIFF, AU, ADPCM) are read by the app and kept in the project as WAV.
 2. If the sound is longer than your animation, the app offers to add empty frames so it all fits.
 3. The sound appears as a green bar with its waveform under your layers. **Drag the bar** left or right to change where it starts, or type the frame in the **Sound** panel.
 4. Press **Space** to play. Picture and sound stay in sync.
@@ -612,7 +612,7 @@ A web page export becomes interactive when the animation has buttons or stops:
 - **Stops:** right-click a frame → *Stop here (web page)*. The page stops when it gets there, until a button plays it again. A stop shows ⏹ in the label row. A stop on frame 1 makes the page wait for a click from the start, like a menu.
 - **Buttons** light up and change when you point at them or press them, and do their action on click. They work with a mouse or touch.
 - Space still pauses and plays. Sound follows jumps.
-- Stops only apply to the web page; playing in FreeFrame ignores them.
+- Stops only apply to the web page; playing in the app ignores them.
 - The page keeps a picture of each frame for every button state, so pages with many buttons on long, changing animations get bigger. The clickable area is the box around the hit frame.
 
 ## Lip sync
@@ -626,7 +626,7 @@ Draw the mouth shapes on separate frames inside a symbol (for example 1 closed, 
 - **6, from speech sounds:** closed (M, B, P and silence), wide open (A, I), E, O (round), U and W (small and round), and F, V, S, T (teeth showing). Hissing sounds give F/V; for vowels, the app finds the voice's two main resonances, which tell how open the mouth is and how spread or round the lips are. It works for low and high voices. Clear speech works best; music or noise under the voice confuses it.
 
 The dialog remembers each symbol's frame numbers.
-- FreeFrame works out the mouth shape for each frame and adds keys where it changes. Each key shows one symbol frame (*Show one frame only*).
+- The app works out the mouth shape for each frame and adds keys where it changes. Each key shows one symbol frame (*Show one frame only*).
 - **Keep each shape at least** smooths out changes shorter than that many frames, so the mouth doesn't flicker.
 - **Remove lip sync** takes the mouth choices off the keys again. It can all be undone.
 - The added keys keep the copy where it is at that frame. If the copy also moves, its motion between keys becomes even (no ease).
@@ -686,7 +686,7 @@ For a **symbol copy**, the six line-up buttons are at the top of the Symbol copy
 
 ## Start screen and templates
 
-The start screen opens when FreeFrame starts (untick *Show this when FreeFrame starts* to skip it) and when you click **New**:
+The start screen opens when the app starts (untick *Show this when the app starts* to skip it) and when you click **New**:
 - **Kinds of project** across the top: *Animation*, *Social*, *Game*, *Education*, *Ads*, *Web*, *Your templates* and *Advanced*. Each has ready-made sizes, for example Full HD, HD, 4K and Standard for animation; square post, story and landscape for social; banner sizes such as 300×250 and 728×90 for ads.
 - Click a size, check or change it under **Details** (width, height, frame rate, background), then click **Create**. Double-clicking a size creates it straight away. *Advanced* is for any size you type.
 - **Samples** along the bottom open one of the five sample animations.
@@ -730,7 +730,7 @@ A project can have several **scenes**: separate timelines that play one after an
 - With **Play through all scenes** on, playing goes on into the next scene when one ends; with **Loop** on, it goes back to the first scene after the last. A play range keeps playing inside this scene.
 - Shift+Page Up / Shift+Page Down go to the previous / next scene.
 - **Export** shows the whole animation (all scenes in order, with each scene's sound) or one scene on its own. The frame numbers in the Export dialog count through all the scenes.
-- The first scene is saved where older versions of FreeFrame look for the timeline, so an older version opens a project with scenes and shows just the first scene.
+- The first scene is saved where older versions of the app look for the timeline, so an older version opens a project with scenes and shows just the first scene.
 
 ## Big projects
 
@@ -829,16 +829,16 @@ These are the keys you start with. Preferences → Keyboard shortcuts can change
 
 ## Autosave
 
-FreeFrame keeps your latest work inside your browser automatically: 2 seconds after you stop changing things (at least every 20 seconds while you keep working), and when you switch away from or close the tab. The top-right corner shows the state: **✓ Autosave on**, **Unsaved changes…**, **Autosaving…** or **Autosaved 14:32**.
+The app keeps your latest work inside your browser automatically: 2 seconds after you stop changing things (at least every 20 seconds while you keep working), and when you switch away from or close the tab. The top-right corner shows the state: **✓ Autosave on**, **Unsaved changes…**, **Autosaving…** or **Autosaved 14:32**.
 
-If the browser crashes, the computer restarts or you close the tab, open FreeFrame again and it asks **Restore your work?**
+If the browser crashes, the computer restarts or you close the tab, open the app again and it asks **Restore your work?**
 - **Restore** brings everything back (drawings, layers, tweens, sounds, frame rate and the frame you were on). Undo history isn't kept.
 - **Start fresh** deletes the autosaved copy.
 
 Good to know:
 - Autosave keeps **one** project: whatever is on screen. Opening a file or starting a new project replaces it.
 - It lives in the browser you use, on this computer. Clearing your browsing data deletes it, and a different browser won't see it. **Save** still gives you a `.ffa` file you can back up or move, so use it for anything you care about.
-- If FreeFrame is open in two tabs, only the first one autosaves. The other says "Autosave is on in another tab", so they can't overwrite each other.
+- If the app is open in two tabs, only the first one autosaves. The other says "Autosave is on in another tab", so they can't overwrite each other.
 - If the browser blocks storage (some private windows do), the corner says **Autosave off**.
 
 ## Good to know

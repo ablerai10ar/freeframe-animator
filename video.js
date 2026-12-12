@@ -1,4 +1,4 @@
-// Video export for FreeFrame Animator. No dependencies.
+// Video export for Animation. No dependencies.
 //
 // Preferred path: WebCodecs H.264 (+ AAC audio) encoders and a small built-in MP4 writer.
 // Frame-exact, faster than real time, and MP4 plays everywhere (Windows, phones, YouTube, editors).

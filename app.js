@@ -1,8 +1,8 @@
-// FreeFrame Animator: a free, browser-based 2D frame-by-frame animation tool.
+// Animation: a free, browser-based 2D frame-by-frame animation tool.
 (function () {
   'use strict';
 
-  const APP_ID = 'FreeFrame';
+  const APP_ID = 'FreeFrame'; // the app's first name: project files and stored settings keep using it, so older ones still open
   const FILE_VERSION = 20; // 20 = scenes, 19 = 3D tilt and movie clips, 18 = effects and blend modes on symbol copies, 17 = reference layers (imported video and pictures), 16 = frame labels, play range, layer colours and outline view, 15 = gradient fills, 14 = line styles and tapered ends, 13 = split curve handles, joint limits on drawing bones, 12 = bones inside a drawing (skins), 11 = shape hints, joint limits, 10 = bones (joints, pivots), 9 = vector layers, shape tweens, 8 = tween keys in the middle, custom ease curves, 2 = tweens, 3 = sounds, 4 = held frames (cel `true`), 5 = layer types, camera, sound trims, 6 = symbols, 7 = folders, parenting
   const EASES = {
     linear: t => t,
@@ -6137,7 +6137,7 @@
 
   function updateTitle() {
     const file = projectFile ? projectFile.name.replace(/\.ffa$/i, '') : '';
-    document.title = `${dirty ? '• ' : ''}${file ? file + ' · ' : ''}FreeFrame Animator: frame ${state.frame + 1}/${state.frameCount}`;
+    document.title = `${dirty ? '• ' : ''}${file ? file + ' · ' : ''}Animation: frame ${state.frame + 1}/${state.frameCount}`;
     if (desk && (deskState.dirty !== dirty || deskState.title !== document.title)) {
       deskState = { dirty, title: document.title };
       desk.setState(deskState);
@@ -11658,7 +11658,7 @@
       }
     } catch (err) {
       if (isVideoFile(file)) { setStatus('The video has no sound track that can be read here'); return; }
-      alert(`Could not read "${file.name}" as sound. FreeFrame reads MP3, WAV, OGG, Opus, FLAC, M4A/AAC, AIFF and AU files.`);
+      alert(`Could not read "${file.name}" as sound. The app reads MP3, WAV, OGG, Opus, FLAC, M4A/AAC, AIFF and AU files.`);
       return;
     }
     const s = {
@@ -11930,7 +11930,7 @@
   // ---------- Files ----------
   // In the desktop app, files are saved where you choose (a Save dialog) instead of Downloads.
   let publishCollect = null; // while publishing or testing: the files made, instead of saving each one
-  // In the Android and iOS apps there is no Downloads folder: files go to Documents/FreeFrame on the
+  // In the Android and iOS apps there is no Downloads folder: files go to Documents/Animation on the
   // device, and exports open the share sheet (to send them to Drive, a messenger, another app…).
   const nativeApp = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   const nativePlugin = name => { const C = window.Capacitor; return (C.Plugins && C.Plugins[name]) || (C.registerPlugin ? C.registerPlugin(name) : null); };
@@ -11939,8 +11939,8 @@
       const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(blob); });
       const FS = nativePlugin('Filesystem');
       if (FS.requestPermissions) await FS.requestPermissions().catch(() => {}); // only asks on older Android
-      const w = await FS.writeFile({ path: `FreeFrame/${name}`, data, directory: 'DOCUMENTS', recursive: true });
-      setStatus(`Saved ${name} in Documents/FreeFrame`);
+      const w = await FS.writeFile({ path: `Animation/${name}`, data, directory: 'DOCUMENTS', recursive: true });
+      setStatus(`Saved ${name} in Documents/Animation`);
       if (share) { const Sh = nativePlugin('Share'); if (Sh) await Sh.share({ title: name, files: [w.uri] }).catch(() => {}); }
     } catch (err) { alert('Could not save the file: ' + (err && err.message || err)); }
   }
@@ -12080,7 +12080,7 @@
   async function loadProjectData(data, opt = {}) {
     if (galReady && !galOpening) setGalleryCurrent(null, ''); // opened from somewhere else: not one of My animations (yet)
     if (!data || data.app !== APP_ID || !Array.isArray(data.layers) || !data.layers.length) {
-      throw new Error('Not a FreeFrame project file');
+      throw new Error('Not an Animation project file (.ffa)');
     }
     const w = data.width | 0, h = data.height | 0, frameCount = data.frameCount | 0;
     if (!(w > 0 && h > 0 && w <= 8192 && h <= 8192 && frameCount > 0)) throw new Error('The project size is missing or broken');
@@ -12582,7 +12582,7 @@
     galReady = true;
     showAutosave('idle');
     if (simpleWanted() && !updatedReload) setTimeout(() => { if (simpleOn) showHome(); }, 50);
-    if (updatedReload) toast('FreeFrame was updated to the newest version');
+    if (updatedReload) toast('The app was updated to the newest version');
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -12922,7 +12922,7 @@ canvas{max-width:100vw;max-height:100vh;cursor:pointer;display:block}
 <canvas id="c" width="${A.w}" height="${A.h}" role="img" aria-label="${escHtml(title)}"></canvas>
 <button id="play" aria-label="Play" hidden>&#9654;</button>
 <script>
-// Made with FreeFrame Animator. Click or press Space to pause and play.
+// Made with Animation. Click or press Space to pause and play.
 (function () {
   var A = ${data};
   var c = document.getElementById('c'), x = c.getContext('2d'), btn = document.getElementById('play');
@@ -13059,7 +13059,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
 <div id="stage"><canvas id="c" width="${A.w}" height="${A.h}" role="img" aria-label="${escHtml(title)}"></canvas></div>
 <button id="play" aria-label="Play" hidden>&#9654;</button>
 <script>
-// Made with FreeFrame Animator. Buttons work with the mouse or touch; Space pauses and plays.
+// Made with Animation. Buttons work with the mouse or touch; Space pauses and plays.
 (function () {
   var A = ${data};
   var c = document.getElementById('c'), x = c.getContext('2d'), btn = document.getElementById('play');
@@ -13147,7 +13147,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (au) btn.hidden = false; // with sound, the browser wants a click first
     else play();
   });
-  window.FreeFramePage = { frame: function () { return cur; }, playing: function () { return playing; }, text: function (name) { for (var k in boxes) if (boxes[k].name === name) return boxes[k].value; return null; } };
+  window.AnimationPage = window.FreeFramePage = { frame: function () { return cur; }, playing: function () { return playing; }, text: function (name) { for (var k in boxes) if (boxes[k].name === name) return boxes[k].value; return null; } };
 })();
 <\/script>
 </body></html>
@@ -13332,7 +13332,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   function svgDoc(P, X, content) {
     const S = P.scale;
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${P.w}" height="${P.h}" viewBox="0 0 ${P.w} ${P.h}">\n` +
-      `<!-- Made with FreeFrame Animator -->\n<defs>${X.defs.join('\n')}</defs>\n` +
+      `<!-- Made with Animation -->\n<defs>${X.defs.join('\n')}</defs>\n` +
       (P.transparent ? '' : `<rect width="${P.w}" height="${P.h}" fill="${state.bg}"/>\n`) +
       `<g transform="matrix(${n2(S)} 0 0 ${n2(S)} ${n2(-P.ox * S)} ${n2(-P.oy * S)})">\n${content}\n</g>\n</svg>\n`;
   }
@@ -13984,9 +13984,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   });
   $('palExport').onclick = () => {
     const list = colorStore.mine.length ? colorStore.mine : SWATCHES;
-    const gpl = 'GIMP Palette\nName: FreeFrame colours\nColumns: 6\n#\n' + list.map(c2 => { const [r, g, b] = hexToRgb(c2); return `${String(r).padStart(3)} ${String(g).padStart(3)} ${String(b).padStart(3)}\t${c2}`; }).join('\n') + '\n';
-    download(new Blob([gpl], { type: 'text/plain' }), 'freeframe-colours.gpl');
-    setStatus(`Saved ${list.length} colours as freeframe-colours.gpl`);
+    const gpl = 'GIMP Palette\nName: Animation colours\nColumns: 6\n#\n' + list.map(c2 => { const [r, g, b] = hexToRgb(c2); return `${String(r).padStart(3)} ${String(g).padStart(3)} ${String(b).padStart(3)}\t${c2}`; }).join('\n') + '\n';
+    download(new Blob([gpl], { type: 'text/plain' }), 'animation-colours.gpl');
+    setStatus(`Saved ${list.length} colours as animation-colours.gpl`);
   };
   // Recent colours (the last 12 drawn with) and your own saved colours, kept in this browser.
   const COLORS_KEY = 'freeframe-colors';
@@ -14765,7 +14765,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   // ---------- Help: tour, sample animation ----------
   const TOUR_KEY = 'freeframe-tour';
   const TOUR_FULL = [
-    { el: null, title: 'Welcome to FreeFrame Animator', text: 'A quick look round, in 8 short steps. Use the arrow keys or the buttons; Esc closes the tour. You can start it again from the ? button.' },
+    { el: null, title: 'Welcome to Animation', text: 'A quick look round, in 8 short steps. Use the arrow keys or the buttons; Esc closes the tour. You can start it again from the ? button.' },
     { el: '#toolbar', title: 'Tools', text: 'Brush, eraser, shapes, pen, fill, text, the Move tool for symbols and more. Each has a key, shown when you point at it (B is the brush).' },
     { el: '#stageArea', title: 'The canvas', text: 'Draw here. Ctrl+wheel zooms, Space+drag moves the view. The View menu turns on rulers, a grid, guides and snapping.' },
     { el: '#timelinePanel', title: 'The timeline', text: 'Each row is a layer, each cell a frame. F6 adds a keyframe (a new drawing), F5 makes the drawing last longer. Press Enter to play, and turn on onion skin to see the frames around this one.' },
@@ -14775,7 +14775,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     { el: '#btnHelp', title: 'Help and preferences', text: 'Open the sample animation to see how it is made, change keyboard shortcuts, or switch to the light theme with the ⚙ button. Have fun!' },
   ];
   const TOUR_SIMPLE = [
-    { el: null, title: 'Welcome to FreeFrame Animator', text: 'A quick look round, in 5 short steps. You can start it again from ☰ → Help.' },
+    { el: null, title: 'Welcome to Animation', text: 'A quick look round, in 5 short steps. You can start it again from ☰ → Help.' },
     { el: '#ssRail', title: 'Tools', text: 'Brush, pencil, eraser, fill, lasso, move, text and shapes. Tap the colour circle for colours; the slider sets the size. Tap the brush again for all its settings.' },
     { el: '#stageArea', title: 'The canvas', text: 'Draw with a finger or a stylus. Pinch with two fingers to zoom and drag to move. Tap with two fingers to undo, with three to redo.' },
     { el: '#ssStrip', title: 'Frames', text: 'Each picture is a frame. + adds an empty frame after this one, the copy button copies this frame, and ▶ plays your animation. Turn on onion skin (top right) to see the frames before and after.' },
@@ -15719,7 +15719,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (autosaveOn && changeSeq !== savedSeq) autosaveNow(); // get the work stored first
     else if (!autosaveOn && dirty && !updater.told) { // nowhere to keep the work: leave it to you
       updater.told = true;
-      toast('A new version of FreeFrame is ready: save your work, then refresh the page');
+      toast('A new version of the app is ready: save your work, then refresh the page');
     }
     updater.timer = setTimeout(tryApplyUpdate, 5000);
   }

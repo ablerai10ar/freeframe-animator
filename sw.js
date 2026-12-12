@@ -1,4 +1,4 @@
-// Keeps FreeFrame on the device so the installed web app (iPhone, iPad, Android, computers) opens
+// Keeps the app on the device so the installed web app (iPhone, iPad, Android, computers) opens
 // without a connection. When online, each file is fetched fresh first, so a new version shows as
 // soon as the app opens; the saved copy is used when offline or when the connection is too slow
 // (4 s), and every fresh copy replaces it.

@@ -1,6 +1,6 @@
 {
-  "name": "FreeFrame Animator",
-  "short_name": "FreeFrame",
+  "name": "Animation",
+  "short_name": "Animation",
   "description": "A free 2D animation app: draw, animate and export.",
   "start_url": "./index.html",
   "scope": "./",

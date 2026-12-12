@@ -67,7 +67,6 @@ label.check { cursor: pointer; }
 }
 .brand { font-weight: 700; font-size: 15px; letter-spacing: .3px; display: flex; align-items: center; gap: 8px; white-space: nowrap; flex: none; }
 @media (max-width: 1360px) { .brand b { display: none; } }
-.brand span { color: var(--accent); font-weight: 600; }
 .menu { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .autosave { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; cursor: default; }
 .autosave.saved::before, .autosave.idle::before { content: "✓ "; color: #4ade80; }
@@ -752,9 +751,8 @@ body.light .scene-panel .tp-title { color: #be185d; }
 .start-dialog { width: min(1080px, 96vw); height: min(720px, 92vh); padding: 0; border-radius: 12px; overflow: hidden; }
 .start-dialog form { display: grid; grid-template-columns: 220px 1fr; height: 100%; position: relative; }
 .st-side { background: var(--panel2); padding: 22px 16px; display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--line); min-height: 0; }
-.st-brand { font-weight: 700; font-size: 20px; display: flex; align-items: center; gap: 10px; line-height: 1.1; margin-bottom: 8px; }
+.st-brand { font-weight: 700; font-size: 22px; display: flex; align-items: center; gap: 10px; line-height: 1.1; margin-bottom: 8px; }
 .st-brand img { flex: none; }
-.st-brand span { display: block; color: var(--accent); font-size: 15px; font-weight: 600; }
 .st-open { font-weight: 600; padding: 8px 10px; }
 .st-label { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 6px 0 4px; }
 .st-recent { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; }

@@ -11,14 +11,14 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="FreeFrame">
+  <meta name="apple-mobile-web-app-title" content="Animation">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <title>FreeFrame Animator</title>
+  <title>Animation</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand" title="FreeFrame Animator"><img src="icons/logo.svg" alt="FreeFrame Animator" width="24" height="24"><b aria-hidden="true">FreeFrame <span>Animator</span></b></div>
+    <div class="brand" title="Animation"><img src="icons/logo.svg" alt="Animation" width="24" height="24"><b aria-hidden="true">Animation</b></div>
     <div class="menu">
       <button id="btnNew" title="New project">New</button>
       <button id="btnOpen" title="Open project (.ffa)">Open</button>
@@ -884,12 +884,12 @@
   <dialog id="startDialog" class="start-dialog" aria-label="Start">
     <form method="dialog">
       <aside class="st-side">
-        <div class="st-brand"><img src="icons/logo.svg" alt="" width="44" height="44"><div>FreeFrame<span>Animator</span></div></div>
+        <div class="st-brand"><img src="icons/logo.svg" alt="" width="44" height="44"><div>Animation</div></div>
         <button type="button" id="stOpen" class="st-open">Open a project…</button>
         <button type="button" id="stSaveTpl" title="Keep the project that is open now as a template, under Your templates">Save current as template…</button>
         <div class="st-label">Recent files</div>
         <div id="stRecent" class="st-recent"></div>
-        <label class="check st-show"><input type="checkbox" id="stShow"> Show this when FreeFrame starts</label>
+        <label class="check st-show"><input type="checkbox" id="stShow"> Show this when the app starts</label>
       </aside>
       <div class="st-main">
         <nav id="stTabs" class="st-tabs" role="tablist" aria-label="Kinds of project"></nav>
@@ -923,7 +923,7 @@
   <dialog id="manualDialog" class="manual-dialog">
     <form method="dialog">
       <div class="man-head">
-        <h3>FreeFrame Animator manual</h3>
+        <h3>Animation manual</h3>
         <input type="search" id="manSearch" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off">
         <span id="manCount" class="hint" role="status"></span>
         <button value="cancel" title="Close (Esc)">Close</button>
@@ -1068,7 +1068,7 @@
       <label title="With a stylus, a resting hand could draw: Automatic lets a finger draw until a stylus is used, then a finger moves the view">Finger on the canvas
         <select id="pfFinger"><option value="auto">Draws, until a stylus is used</option><option value="on">Always draws</option><option value="off">Moves the view (only the stylus draws)</option></select>
       </label>
-      <label class="check pf-native" hidden><input type="checkbox" id="pfAwake"> Keep the screen on while FreeFrame is open</label>
+      <label class="check pf-native" hidden><input type="checkbox" id="pfAwake"> Keep the screen on while the app is open</label>
       <label class="pf-native" hidden>Screen turns
         <select id="pfOrient"><option value="any">Both ways</option><option value="landscape">Landscape only</option><option value="portrait">Portrait only</option></select>
       </label>
@@ -1291,7 +1291,7 @@
     <form method="dialog">
       <h3>Restore your work?</h3>
       <p id="restoreInfo"></p>
-      <p class="hint">FreeFrame keeps your latest work in this browser automatically.<br>
+      <p class="hint">The app keeps your latest work in this browser automatically.<br>
         Restore brings it back where you left off (undo history isn't kept).<br>
         Start fresh deletes the autosaved copy.</p>
       <menu>
