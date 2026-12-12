@@ -1181,3 +1181,27 @@ body.light .cell.inst-end { border-right-color: #8a909c; }
 body.light .cell.tw, body.light .cell.tw.tw-shape, body.light .cell.inst-tw { background-color: #c8ccd5; border-right-color: #c8ccd5; }
 body.light .cell.tw-start, body.light .cell.tw-shape.tw-start { box-shadow: inset 1px 0 #8a909c; }
 body.light .cell.tw-end, body.light .cell.tw-shape.tw-end { border-right-color: #8a909c; }
+
+/* ---------- Selection panel, and its bar in Simple mode ---------- */
+.seg3 { grid-template-columns: repeat(3, 1fr); } .seg4 { grid-template-columns: repeat(4, 1fr); }
+.sel3 { grid-template-columns: repeat(3, 1fr); } .sel4 { grid-template-columns: repeat(4, 1fr); }
+.sel-panel .seg button, .sel-panel .sel-actions button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 4px 1px; min-width: 0; }
+.sel-panel [hidden] { display: none !important; }
+.sel-panel .sel-range { display: flex; align-items: center; gap: 6px; }
+.sel-panel .sel-range input { flex: 1; min-width: 0; }
+.sel-panel .sel-range b { width: 24px; text-align: right; font-weight: 500; font-size: 11px; }
+.dock-body .sel-panel > label.check { padding-left: 0; }
+.sel-panel .vp-sub { margin-top: 4px; }
+.sel-bar { display: none; }
+body.simple .sel-bar:not([hidden]) { display: flex; flex-direction: column; gap: 4px; position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 19; max-width: calc(100% - 16px);
+  padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 6px 22px rgba(0, 0, 0, .35); -webkit-user-select: none; user-select: none; }
+.sel-bar-row { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; justify-content: safe center; }
+.sel-bar-row::-webkit-scrollbar { display: none; }
+.sel-bar-row i { flex: 0 0 1px; margin: 6px 4px; background: var(--line); }
+.sel-bar button { flex: 0 0 auto; min-width: 50px; height: 44px; padding: 3px 5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 0; border-radius: 10px; background: none; color: var(--text); font-size: 16px; line-height: 1; }
+.sel-bar button small { font-size: 10px; color: var(--muted); }
+.sel-bar button.active { background: var(--accent); color: #fff; } .sel-bar button.active small { color: #fff; }
+.sel-bar button:disabled { opacity: .35; }
+.sel-ic { width: 15px; height: 15px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.sel-bar .sel-ic, .tool .sel-ic { width: 20px; height: 20px; }
+@media (max-width: 820px) { body.simple .sel-bar:not([hidden]) { left: 62px; right: 6px; transform: none; max-width: none; } .sel-bar-row { justify-content: flex-start; } .sel-bar button { min-width: 46px; } }

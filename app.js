@@ -1137,6 +1137,7 @@
   }
   const busy = () => stroke || xform || moving || sel || marquee || camDrag || instDrag || vdrag || pose || boneDrag || hintDrag || skinDrag;
   function undo() {
+    if (sel && !selDrag && !marquee) { undoSelection(); return; } // the floating piece first
     if (busy()) return;
     const a = undoStack.pop();
     if (!a) return;
@@ -4772,9 +4773,7 @@
     if (state.tool === 'warp') drawWarpOverlay();
     if (paintMask && paintMask.layer === curLayer() && paintMask.frame === state.frame) {
       octx.save(); octx.lineWidth = 1 / z; octx.setLineDash([4 / z, 4 / z]); octx.strokeStyle = '#f59e0b';
-      octx.beginPath();
-      if (paintMask.pts) tracePath(octx, paintMask.pts, 0, 0); else octx.rect(paintMask.box.x, paintMask.box.y, paintMask.box.w, paintMask.box.h);
-      octx.stroke(); octx.restore();
+      octx.stroke(paintMask.outline); octx.restore();
     }
     if (state.tool === 'text') { // the text boxes on this frame, so you can see where to click
       const L = curLayer() && textLayerFor(curLayer()), c = L && L.cels[state.frame];
@@ -6399,7 +6398,7 @@
     return { x: F.cx + lx * F.cos - ly * F.sin, y: F.cy + lx * F.sin + ly * F.cos, k: F.k };
   }
 
-  let paintMask = null; // { layer, frame, box, pts, mask }: brushes and the eraser stay inside this area
+  let paintMask = null; // { layer, frame, mask, outline }: brushes and the eraser stay inside this area
   // Paper textures: how much paint each spot of the paper takes (made once, the same every time)
   let texBuf = null;
   const texCache = {};
@@ -6423,8 +6422,7 @@
     if (paintMask && stroke && stroke.layer === paintMask.layer && stroke.frame === paintMask.frame) {
       strokeCtx.save();
       strokeCtx.globalCompositeOperation = 'destination-in';
-      if (paintMask.mask) strokeCtx.drawImage(paintMask.mask, 0, 0);
-      else { strokeCtx.beginPath(); if (paintMask.pts) tracePath(strokeCtx, paintMask.pts, 0, 0); else strokeCtx.rect(paintMask.box.x, paintMask.box.y, paintMask.box.w, paintMask.box.h); strokeCtx.fillStyle = '#000'; strokeCtx.fill(); }
+      strokeCtx.drawImage(paintMask.mask, 0, 0);
       strokeCtx.restore();
     }
     let src = strokeCanvas;
@@ -6752,11 +6750,7 @@
     if (boneDrag) { boneDrag.p = lastPointer; drawOverlay(); return; }
     if (skinDrag) { dragSkin(e); return; }
     if (marquee || selDrag) { dragSelect(e); return; }
-    if (state.tool === 'select') {
-      const mode = sel ? hitSel(lastPointer) : null;
-      stage.style.cursor = mode === 'rotate' ? 'alias' : mode === 'scale' ? 'nwse-resize' : mode === 'move' ? 'move' : 'crosshair';
-      return;
-    }
+    if (state.tool === 'select') { if (vdrag) dragPoints(e); else stage.style.cursor = selCursor(lastPointer); return; }
     if (xform) { dragXform(e); return; }
     if (ftDrag) { dragFree(e); return; }
     if (wDrag) { dragWidth(e); return; }
@@ -6881,7 +6875,7 @@
     else endStroke();
   }
   stage.addEventListener('pointerup', endPointer);
-  stage.addEventListener('pointercancel', endPointer);
+  stage.addEventListener('pointercancel', () => { if (!cancelSelectDrag()) endPointer(); });
   stage.addEventListener('pointerleave', () => { lastPointer = null; drawOverlay(); });
 
   // ---------- Text tool ----------
@@ -7038,27 +7032,50 @@
   window.addEventListener('resize', styleTextBox);
   $('stageArea').addEventListener('scroll', styleTextBox);
 
-  // ---------- Select tool ----------
-  // Selecting lifts the pixels inside a rectangle or lasso off the drawing into a floating piece.
-  // The piece can be moved, scaled, rotated, flipped, copied or deleted, and is put back
-  // ("dropped") as one undo step when you press Enter/Esc, click outside it or do anything else.
-  //   sel = { layer, frame, box: {x,y,w,h} (where it was lifted from), path (lasso outline,
-  //           relative to the box centre) | null, float (canvas), T: {x,y,sx,sy,rot},
-  //           before (the drawing before selecting), label (undo name), changed }
+  // ---------- Selection tools ----------
+  // Two tools share this engine: Select (S: rectangle, ellipse, magic wand) and Lasso (Shift+S:
+  // freehand, polygon, magnetic). Each one makes an area: one alpha value (0-255) per stage pixel, so
+  // soft edges, adding, subtracting, growing and inverting all work the same way. On a paint layer the
+  // pixels in the area are lifted off the drawing into a floating piece, which can be moved, scaled,
+  // turned, flipped, copied or deleted, and is put back ("dropped") as one undo step when you press
+  // Enter/Esc, click outside it or do anything else. On a vector layer the area picks whole lines.
+  //   sel = { layer, frame, box: {x,y,w,h} (where it was lifted from), float (canvas),
+  //           alpha + mask (the area, as numbers and as a canvas; none for a pasted picture),
+  //           T: {x,y,sx,sy,rot}, hist (earlier T's, for Ctrl+Z), before (the drawing before
+  //           selecting), label (undo name), changed, acted (made by an edit that Ctrl+Z takes back) }
   let sel = null, marquee = null, selDrag = null;
-  let selMode = 'rect';
+  const SEL_KEY = 'freeframe-select', LASSO_MODES = ['lasso', 'poly', 'magnetic'], SHAPE_MODES = ['rect', 'ellipse', 'wand'];
+  const SEL_DEFAULT = {
+    mode: 'rect', lasso: 'lasso', shape: 'rect', op: 'new', smooth: 20, feather: 0, aa: true, tight: true, auto: true,
+    allLayers: false, contig: true, reach: 14, contrast: 12, pick: 'touch', keep: true, center: false, crisp: false, amount: 4, tol: 24,
+  };
+  const selSet = { ...SEL_DEFAULT };
+  try {
+    const o = JSON.parse(localStorage.getItem(SEL_KEY) || '{}') || {};
+    Object.keys(SEL_DEFAULT).forEach(k => { if (typeof o[k] === typeof SEL_DEFAULT[k]) selSet[k] = o[k]; });
+    if (!LASSO_MODES.includes(selSet.lasso)) selSet.lasso = 'lasso';
+    if (!SHAPE_MODES.includes(selSet.shape)) selSet.shape = 'rect';
+    if (!['touch', 'inside'].includes(selSet.pick)) selSet.pick = 'touch';
+    selSet.op = 'new'; selSet.mode = selSet.shape; // always start simple
+  } catch (e) { /* private mode */ }
+  state.wandTol = selSet.tol;
+  const saveSelSet = () => { try { localStorage.setItem(SEL_KEY, JSON.stringify({ ...selSet, tol: state.wandTol })); } catch (e) { /* private mode */ } };
+  const isLasso = () => LASSO_MODES.includes(selSet.mode);
   let clipboard = null;           // { canvas, x, y }: last copied piece, in canvas coordinates
+  let vecClip = null;             // the last copied vector lines (clipboard then has their picture)
   let clipMaybeReplaced = false;  // the user may have copied something in another app since
+  let lastArea = null;            // { a, w, h }: the last area, for Reselect
 
   const identSel = () => ({ x: 0, y: 0, sx: 1, sy: 1, rot: 0 });
-  const selUnchanged = s => !s.changed && !s.T.x && !s.T.y && s.T.sx === 1 && s.T.sy === 1 && !s.T.rot;
+  const sameT = (a, b) => a.x === b.x && a.y === b.y && a.sx === b.sx && a.sy === b.sy && a.rot === b.rot;
+  const selUnchanged = s => !s.changed && sameT(s.T, identSel());
 
   function selGeom(s) {
     const r = s.T.rot * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r);
     const ox = s.box.x + s.box.w / 2 + s.T.x, oy = s.box.y + s.box.h / 2 + s.T.y;
     const sx = s.T.sx || 0.0001, sy = s.T.sy || 0.0001;
     return {
-      ox, oy, hw: s.box.w / 2, hh: s.box.h / 2,
+      ox, oy, cos, sin, hw: s.box.w / 2, hh: s.box.h / 2,
       toWorld: (lx, ly) => ({ x: ox + lx * sx * cos - ly * sy * sin, y: oy + lx * sx * sin + ly * sy * cos }),
       toLocal: p => {
         const dx = p.x - ox, dy = p.y - oy;
@@ -7067,24 +7084,29 @@
     };
   }
 
-  function drawFloat(ctx, s) {
+  // Draw with the piece's move, turn and scale: draw(ctx) works in coordinates from its centre.
+  function withSelT(ctx, s, draw) {
     const g = selGeom(s);
     ctx.save();
+    ctx.imageSmoothingEnabled = !selSet.crisp;
+    ctx.imageSmoothingQuality = 'high';
     ctx.translate(g.ox, g.oy);
     ctx.rotate(s.T.rot * Math.PI / 180);
     ctx.scale(s.T.sx, s.T.sy);
-    ctx.drawImage(s.float, -s.box.w / 2, -s.box.h / 2);
+    draw(ctx);
     ctx.restore();
   }
+  const drawFloat = (ctx, s) => withSelT(ctx, s, c => c.drawImage(s.float, -s.box.w / 2, -s.box.h / 2));
 
   // Why the current layer/frame can't take a selection right now (or null if it can).
-  function selBlockReason(layer, f) {
+  function selBlockReason(layer, f, vecOk) {
     if (layer.type === 'folder') return `"${layer.name}" is a folder. Click a layer inside it.`;
     if (!shown(layer)) return `"${layer.name}" is hidden: show it to select on it`;
     if (isLocked(layer)) return `"${layer.name}" is locked: unlock it to select on it`;
-    if (layer.inst) return `"${layer.name}" shows a symbol. Double-click it to edit the symbol's drawing.`;
+    if (layer.inst) return `"${layer.name}" shows a symbol: use Move (V) to place it, or double-click it to edit its drawing.`;
+    if (layer.skin) return `"${layer.name}" has bones: pose it with the Bone tool (K)`;
     if (tweenAt(layer, f)) return 'Selections don\'t work on tween frames. Use "Convert to frames" in the Motion tween panel first.';
-    if (isVector(layer)) return `"${layer.name}" is a vector layer: use the Points tool (A) to pick and reshape its lines.`;
+    if (isVector(layer) && !vecOk) return `"${layer.name}" is a vector layer, which holds lines, not pictures. Pick or add a paint layer first.`;
     return null;
   }
 
@@ -7094,45 +7116,266 @@
     ctx.closePath();
   }
 
-  // Lift the pixels inside `box` (and inside the lasso `pts`, if given) into a floating piece.
-  function makeSelection(layer, f, box, pts, mask) {
-    const x0 = Math.max(0, Math.floor(box.x)), y0 = Math.max(0, Math.floor(box.y));
-    const x1 = Math.min(state.w, Math.ceil(box.x + box.w)), y1 = Math.min(state.h, Math.ceil(box.y + box.h));
-    const w = x1 - x0, h = y1 - y0;
-    if (w < 1 || h < 1) return false;
-    const before = celData(layer, f);
-    const float = makeCanvas(w, h), fctx = float.getContext('2d');
-    const cel = layer.cels[f];
-    if (cel && mask) { // a magic-wand area
-      fctx.drawImage(cel, -x0, -y0);
-      fctx.globalCompositeOperation = 'destination-in';
-      fctx.drawImage(mask, -x0, -y0);
-      fctx.globalCompositeOperation = 'source-over';
-      const cctx = cel.getContext('2d');
-      cctx.save();
-      cctx.globalCompositeOperation = 'destination-out';
-      cctx.drawImage(mask, 0, 0);
-      cctx.restore();
-      cel._bbox = undefined; cel._blob = null;
-    } else if (cel) {
-      fctx.save();
-      if (pts) { tracePath(fctx, pts, -x0, -y0); fctx.clip(); }
-      fctx.drawImage(cel, -x0, -y0);
-      fctx.restore();
-      const cctx = cel.getContext('2d');
-      cctx.save();
-      if (pts) { tracePath(cctx, pts, 0, 0); cctx.clip(); }
-      cctx.clearRect(x0, y0, w, h);
-      cctx.restore();
+  // ----- Areas: one alpha value per pixel -----
+  function alphaOf(c) {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, a = new Uint8ClampedArray(c.width * c.height);
+    for (let i = 0, j = 3; i < a.length; i++, j += 4) a[i] = d[j];
+    return a;
+  }
+  function alphaCanvas(a, W, H, color) {
+    const c = makeCanvas(W, H), g = c.getContext('2d'), img = g.createImageData(W, H), [r, gr, b] = color ? hexToRgb(color) : [0, 0, 0];
+    for (let i = 0, j = 0; i < a.length; i++, j += 4) if (a[i]) { img.data[j] = r; img.data[j + 1] = gr; img.data[j + 2] = b; img.data[j + 3] = a[i]; }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+  function areaBox(a, W, H, also) { // the box round what is in the area (and, with `also`, has paint)
+    let x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
+      if (!a[i] || (also && !also[i * 4 + 3])) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      y1 = y;
+    }
+    return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  }
+  function shapeArea(draw) { // the inside of a path
+    const c = makeCanvas(), g = c.getContext('2d');
+    g.fillStyle = '#000'; g.beginPath(); draw(g); g.fill();
+    const a = alphaOf(c);
+    if (!selSet.aa) for (let i = 0; i < a.length; i++) a[i] = a[i] >= 128 ? 255 : 0;
+    return a;
+  }
+  function combineArea(op, a, b) {
+    const o = new Uint8ClampedArray(b.length);
+    for (let i = 0; i < o.length; i++) o[i] = op === 'add' ? Math.max(a[i], b[i]) : op === 'subtract' ? Math.min(a[i], 255 - b[i]) : Math.min(a[i], b[i]);
+    return o;
+  }
+  // Three box blurs: close to a real soft blur, and quick at any size
+  function blurArea(a, W, H, px) {
+    const r = Math.max(1, Math.round(px / 2)), n = 2 * r + 1;
+    let s = Float32Array.from(a), t = new Float32Array(a.length);
+    const line = (from, step, len) => {
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += s[from + step * Math.max(0, Math.min(len - 1, k))];
+      for (let k = 0; k < len; k++) {
+        t[from + step * k] = sum / n;
+        sum += s[from + step * Math.min(len - 1, k + r + 1)] - s[from + step * Math.max(0, k - r)];
+      }
+    };
+    for (let pass = 0; pass < 3; pass++) {
+      for (let y = 0; y < H; y++) line(y * W, 1, W);
+      [s, t] = [t, s];
+      for (let x = 0; x < W; x++) line(x, W, H);
+      [s, t] = [t, s];
+    }
+    return Uint8ClampedArray.from(s);
+  }
+  const invertArea = a => a.map(v => 255 - v);
+  function growArea(a, W, H, px) { // every pixel up to px away joins in
+    const d = new Float32Array(a.length), D = Math.SQRT2;
+    for (let i = 0; i < d.length; i++) d[i] = a[i] >= 128 ? 0 : 1e6;
+    for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
+      if (x) d[i] = Math.min(d[i], d[i - 1] + 1);
+      if (y) {
+        d[i] = Math.min(d[i], d[i - W] + 1);
+        if (x) d[i] = Math.min(d[i], d[i - W - 1] + D);
+        if (x < W - 1) d[i] = Math.min(d[i], d[i - W + 1] + D);
+      }
+    }
+    for (let y = H - 1, i = d.length - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--, i--) {
+      if (x < W - 1) d[i] = Math.min(d[i], d[i + 1] + 1);
+      if (y < H - 1) {
+        d[i] = Math.min(d[i], d[i + W] + 1);
+        if (x < W - 1) d[i] = Math.min(d[i], d[i + W + 1] + D);
+        if (x) d[i] = Math.min(d[i], d[i + W - 1] + D);
+      }
+    }
+    return a.map((v, i) => Math.max(v, Math.min(255, Math.max(0, (px + 1 - d[i]) * 255))));
+  }
+  const shrinkArea = (a, W, H, px) => invertArea(growArea(invertArea(a), W, H, px));
+  // The area's edge as closed loops along the pixel borders (a Path2D, moved by -cx, -cy)
+  function outlineOf(a, W, H, cx, cy) {
+    const path = new Path2D(), B = areaBox(a, W, H);
+    if (!B) return path;
+    let top = 0;
+    for (let i = 0; i < a.length; i++) if (a[i] > top) top = a[i];
+    const t = Math.min(128, Math.ceil(top / 2)), X = B.x + B.w, Y = B.y + B.h, next = new Map(), N = W + 1;
+    const on = (x, y) => x >= B.x && y >= B.y && x < X && y < Y && a[y * W + x] >= t;
+    const edge = (p, q) => { const o = next.get(p); next.set(p, o === undefined ? q : [].concat(o, q)); };
+    for (let y = B.y; y < Y; y++) for (let x = B.x; x < X; x++) {
+      if (!on(x, y)) continue;
+      const p = y * N + x;
+      if (!on(x, y - 1)) edge(p, p + 1);
+      if (!on(x + 1, y)) edge(p + 1, p + 1 + N);
+      if (!on(x, y + 1)) edge(p + 1 + N, p + N);
+      if (!on(x - 1, y)) edge(p + N, p);
+    }
+    if (next.size > 300000) { path.rect(B.x - cx, B.y - cy, B.w, B.h); return path; } // far too busy to show
+    const take = p => {
+      const o = next.get(p);
+      if (!Array.isArray(o)) { next.delete(p); return o; }
+      const q = o.pop();
+      if (o.length === 1) next.set(p, o[0]);
+      return q;
+    };
+    for (const start of [...next.keys()]) {
+      while (next.has(start)) {
+        let p = start, dir = 0, first = true;
+        do {
+          const q = take(p);
+          if (q === undefined) break;
+          if (q - p !== dir) {
+            const x = p % N - cx, y = (p - p % N) / N - cy;
+            if (first) path.moveTo(x, y); else path.lineTo(x, y);
+            first = false; dir = q - p;
+          }
+          p = q;
+        } while (p !== start);
+        path.closePath();
+      }
+    }
+    return path;
+  }
+  function selOutline(s) {
+    if (!s.outline) {
+      const cx = s.box.w / 2, cy = s.box.h / 2;
+      s.outline = s.alpha ? outlineOf(s.alpha, state.w, state.h, s.box.x + cx, s.box.y + cy) : outlineOf(alphaOf(s.float), s.float.width, s.float.height, cx, cy);
+    }
+    return s.outline;
+  }
+  // The area as it is now, after moving, scaling or turning the piece
+  function selAreaNow() {
+    if (!sel) return null;
+    if (sel.alpha && sameT(sel.T, identSel())) return sel.alpha;
+    const c = makeCanvas();
+    withSelT(c.getContext('2d'), sel, g => (sel.mask ? g.drawImage(sel.mask, -sel.box.x - sel.box.w / 2, -sel.box.y - sel.box.h / 2) : g.drawImage(sel.float, -sel.box.w / 2, -sel.box.h / 2)));
+    return alphaOf(c);
+  }
+
+  // Lift the pixels in the area off the drawing into a floating piece.
+  function selectArea(layer, f, a, tight = selSet.tight) {
+    const W = state.w, H = state.h, all = areaBox(a, W, H);
+    if (!all) return false;
+    const before = celData(layer, f), cel = layer.cels[f], paint = before && areaBox(a, W, H, before.data);
+    const box = paint && tight ? paint : all, mask = alphaCanvas(a, W, H), float = makeCanvas(box.w, box.h);
+    if (cel) {
+      const fx = float.getContext('2d'), cx = cel.getContext('2d');
+      fx.drawImage(cel, -box.x, -box.y);
+      fx.globalCompositeOperation = 'destination-in';
+      fx.drawImage(mask, -box.x, -box.y);
+      fx.globalCompositeOperation = 'source-over';
+      cx.save();
+      cx.globalCompositeOperation = 'destination-out';
+      cx.drawImage(mask, 0, 0);
+      cx.restore();
       cel._bbox = undefined; cel._blob = null;
     }
-    sel = {
-      pathPts: pts ? pts.map(q => ({ x: q.x, y: q.y })) : null, mask: mask || null,
-      layer, frame: f, box: { x: x0, y: y0, w, h },
-      path: pts ? pts.map(p => ({ x: p.x - x0 - w / 2, y: p.y - y0 - h / 2 })) : null,
-      float, T: identSel(), before, label: 'Move selection', changed: false,
-    };
+    sel = { layer, frame: f, box, float, alpha: a, mask, empty: !paint, T: identSel(), hist: [], before, label: 'Move selection', changed: false };
+    lastArea = { a, w: W, h: H };
     return true;
+  }
+  // Is anything on this layer inside the area?
+  function areaHits(layer, f, a) {
+    if (selBlockReason(layer, f, true)) return false;
+    const cel = layer.cels[f];
+    if (!cel) return false;
+    if (isVector(layer)) return linesInArea(layer, f, a).length > 0;
+    const d = cel.getContext('2d').getImageData(0, 0, state.w, state.h).data;
+    for (let i = 0; i < a.length; i++) if (a[i] > 20 && d[i * 4 + 3] > 8) return true;
+    return false;
+  }
+  // "Find the layer": nothing there on the current layer, but on another one: go to that one
+  function findLayerFor(test) {
+    if (test(curLayer())) return true;
+    for (let i = state.layers.length - 1; i >= 0; i--) {
+      if (i === state.layer || !test(state.layers[i])) continue;
+      const name = state.layers[i].name;
+      state.layer = i;
+      setTimeout(() => setStatus(`Selected on "${name}", the layer this drawing is on`), 0);
+      return true;
+    }
+    return false;
+  }
+  // Use a new area the way the New / Add / Subtract / Intersect buttons (or Shift, Alt) say.
+  function useArea(a, op, noFind) {
+    const f = state.frame, had = op !== 'new' && sel ? selAreaNow() : null;
+    if (op !== 'new' && !had && !vecPicks().length) {
+      if (op !== 'add') { setStatus('Nothing is selected yet. Select something first, then take away from it.'); return false; }
+      op = 'new';
+    }
+    if (sel) dropSelection();
+    if (had) a = combineArea(op, had, a);
+    else if (op === 'new' && selSet.auto && !noFind) findLayerFor(l => areaHits(l, f, a));
+    const layer = curLayer(), why = selBlockReason(layer, f, true);
+    if (why) { setStatus(why); return false; }
+    if (isVector(layer)) return pickLines(layer, linesInArea(layer, f, a), op);
+    if (!selectArea(layer, f, a)) { setStatus('Nothing is left in the selection'); return false; }
+    return true;
+  }
+
+  // ----- Vector layers: the area picks whole lines (they move, scale and turn with the Points tool's box) -----
+  const vecPicks = () => (isVector(curLayer()) && vselShape() ? vPicked() : []);
+  const vecSelOn = () => !sel && state.tool === 'select' && vecPicks().length > 0;
+  function linesInArea(layer, f, a) {
+    const v = vecOf(layer.cels[f]) || [], W = state.w, H = state.h, out = [];
+    const on = (x, y) => { const X = Math.floor(x), Y = Math.floor(y); return X >= 0 && Y >= 0 && X < W && Y < H && a[Y * W + X] >= 128; };
+    v.forEach((sh, i) => {
+      const P = flattenPts(sh), n = P.length;
+      let some = false, every = true;
+      for (let j = 0; j < (sh.closed || n === 1 ? n : n - 1); j++) {
+        const p = P[j], q = P[(j + 1) % n], k = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 2));
+        for (let s = 0; s <= k; s++) if (on(p[0] + (q[0] - p[0]) * s / k, p[1] + (q[1] - p[1]) * s / k)) some = true; else every = false;
+      }
+      if (n && (selSet.pick === 'inside' ? every : some)) out.push(i);
+    });
+    return out;
+  }
+  function lineAt(layer, f, p) { // the line (or filled shape) under the pointer
+    const v = vecOf(layer.cels[f]) || [], tol = 7 / state.zoom;
+    for (let i = v.length - 1; i >= 0; i--) {
+      if (shapeDist(v[i], p, scratchCtx) <= tol + (v[i].line !== false ? v[i].size / 2 : 0)) return i;
+      if (v[i].closed && v[i].fill && v[i].pts.length > 2) { tracePts(scratchCtx, v[i].pts, true, v[i].smooth); if (scratchCtx.isPointInPath(p.x, p.y)) return i; }
+    }
+    return -1;
+  }
+  function pickLines(layer, list, op) {
+    const cel = layer.cels[state.frame], v = vecOf(cel);
+    if (!v) { setStatus(PAINTED_MSG); return false; }
+    const had = op === 'new' ? [] : vecPicks(), now = withGroups(v, list);
+    const next = (op === 'add' ? [...new Set(had.concat(now))] : op === 'subtract' ? had.filter(i => !now.includes(i)) : op === 'intersect' ? had.filter(i => now.includes(i)) : now.slice()).sort((x, y) => x - y);
+    vsel = next.length ? { cel, idx: next[next.length - 1], pt: -1, idxs: next.length > 1 ? next : undefined, box: true } : null;
+    if (next.length) setStatus(`${next.length} line${next.length === 1 ? '' : 's'} selected. Drag to move, corners scale, edges stretch, the round handle turns. Delete removes.`);
+    else setStatus(v.length ? 'No lines in that area' : 'Nothing is drawn on this layer in this frame');
+    return next.length > 0;
+  }
+  function copyLines() {
+    const v = vsel.cel.vec, list = vPicked();
+    vecClip = cloneVec(list.map(i => v[i]));
+    const c = makeCanvas();
+    drawShapes(c.getContext('2d'), vecClip);
+    const B = contentBox(c);
+    if (B) { const k = makeCanvas(B.w, B.h); k.getContext('2d').drawImage(c, -B.x, -B.y); clipboard = { canvas: k, x: B.x, y: B.y }; toSystemClipboard(k); }
+    clipMaybeReplaced = false;
+    updateSelPanel();
+    setStatus(`${list.length} line${list.length === 1 ? '' : 's'} copied. Paste with Ctrl+V: as lines on a vector layer, as a picture on a paint layer.`);
+  }
+  function pasteLines(shapes, by, label) {
+    const layer = curLayer(), f = state.frame, why = selBlockReason(layer, f, true);
+    if (why) { setStatus(why); return; }
+    const before = vecOf(layer.cels[f]);
+    if (!before) { setStatus(PAINTED_MSG); return; }
+    const add = cloneVec(shapes), grp = new Map();
+    let lastGrp = Math.max(0, ...before.map(s => s.grp || 0));
+    add.forEach(s => {
+      if (s.grp) { if (!grp.has(s.grp)) grp.set(s.grp, ++lastGrp); s.grp = grp.get(s.grp); }
+      if (by) transformShape(s, [1, 0, 0, 1, by, by], 0);
+    });
+    if (state.tool !== 'select' && state.tool !== 'points') setTool('select');
+    commit(vecAction(label, layer, f, before, before.concat(add)));
+    const cel = layer.cels[f], idxs = add.map((_, i) => before.length + i);
+    vsel = { cel, idx: idxs[idxs.length - 1], pt: -1, idxs: idxs.length > 1 ? idxs : undefined, box: true };
+    refresh();
   }
 
   // Put the floating piece back into the drawing as one undo step.
@@ -7160,70 +7403,164 @@
     refresh();
     setStatus('Selection cancelled');
   }
-
-  function hitSel(p) {
-    if (!sel) return null;
-    const g = selGeom(sel), l = g.toLocal(p);
-    const tx = 8 / (state.zoom * Math.abs(sel.T.sx || 1)), ty = 8 / (state.zoom * Math.abs(sel.T.sy || 1));
-    const rotY = -g.hh - ROT_HANDLE / (state.zoom * Math.abs(sel.T.sy || 1));
-    if (Math.abs(l.x) < tx * 1.5 && Math.abs(l.y - rotY) < ty * 1.5) return 'rotate';
-    if (Math.abs(Math.abs(l.x) - g.hw) < tx && Math.abs(Math.abs(l.y) - g.hh) < ty) return 'scale';
-    if (Math.abs(l.x) <= g.hw && Math.abs(l.y) <= g.hh) return 'move';
-    return null;
-  }
-
-  function startSelect(e, p) {
-    if (marquee && marquee.mode === 'poly') { // the polygon lasso: each click is a corner
-      const a = marquee.pts[0];
-      if (marquee.pts.length >= 3 && Math.hypot(p.x - a.x, p.y - a.y) * state.zoom < 9) { finishPoly(); return; }
-      marquee.pts.push(p); marquee.p1 = p; drawOverlay();
+  const selStep = () => { sel.hist.push({ ...sel.T }); if (sel.hist.length > 100) sel.hist.shift(); };
+  // Ctrl+Z with a selection: take back the last move, scale or turn; then the last edit (fill,
+  // outline), keeping the selection; then the selection itself.
+  function undoSelection() {
+    while (sel.hist.length) {
+      const T = sel.hist.pop();
+      if (sameT(T, sel.T)) continue;
+      sel.T = T; render(); updateSelPanel(); setStatus('Undo: selection change');
       return;
     }
+    if (!sel.acted) { cancelSelection(); return; }
+    const a = sel.alpha, layer = sel.layer, f = sel.frame;
+    dropSelection();
+    undo();
+    if (curLayer() === layer && state.frame === f) { selectArea(layer, f, a); refresh(); }
+  }
+
+  let selTouch = false; // the last press was a finger: bigger targets
+  // What is under the pointer: { mode: 'move' | 'rotate' | 'scale', hx, hy } (hx, hy: which handle, -1 to 1)
+  function hitSel(p) {
+    if (!sel || !p) return null;
+    const g = selGeom(sel), l = g.toLocal(p), reach = selTouch ? 16 : 8;
+    const ax = state.zoom * Math.abs(sel.T.sx || 0.0001), ay = state.zoom * Math.abs(sel.T.sy || 0.0001);
+    const sx = l.x * ax, sy = l.y * ay, hw = g.hw * ax, hh = g.hh * ay; // in screen pixels from the centre
+    if (Math.hypot(sx, sy + hh + ROT_HANDLE) < reach * 1.5) return { mode: 'rotate' };
+    const inside = Math.abs(sx) <= hw && Math.abs(sy) <= hh;
+    const nx = Math.abs(Math.abs(sx) - hw) < reach, ny = Math.abs(Math.abs(sy) - hh) < reach;
+    if (!(inside && (hw < reach * 2 || hh < reach * 2))) { // on a tiny piece the inside always moves it
+      if (nx && ny) return { mode: 'scale', hx: Math.sign(sx) || 1, hy: Math.sign(sy) || 1 };
+      if (nx && hh > reach * 2 && Math.abs(sy) < reach) return { mode: 'scale', hx: Math.sign(sx), hy: 0 };
+      if (ny && hw > reach * 2 && Math.abs(sx) < reach) return { mode: 'scale', hx: 0, hy: Math.sign(sy) };
+    }
+    return inside ? { mode: 'move' } : null;
+  }
+  function selCursor(p) {
+    const h = sel ? hitSel(p) : null;
+    if (!h) {
+      const b = vecSelOn() ? hitVBox(p) : null;
+      if (!b || (b.kind === 'inside' && selSet.op !== 'new')) return 'crosshair';
+      return b.kind === 'rotate' ? 'grab' : b.kind === 'inside' ? 'move' : b.kind === 'corner' ? (b.hx * b.hy > 0 ? 'nwse-resize' : 'nesw-resize') : b.hx ? 'ew-resize' : 'ns-resize';
+    }
+    if (h.mode === 'rotate') return 'grab';
+    if (h.mode === 'move') return selSet.op === 'new' ? 'move' : 'crosshair';
+    const a = Math.atan2(h.hy * Math.sign(sel.T.sy || 1), h.hx * Math.sign(sel.T.sx || 1)) * 180 / Math.PI + sel.T.rot;
+    return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][((Math.round(a / 45) % 4) + 4) % 4];
+  }
+  const keyOp = e => (e.shiftKey && e.altKey ? 'intersect' : e.shiftKey ? 'add' : e.altKey ? 'subtract' : selSet.op);
+
+  function startSelect(e, p) {
+    selTouch = e.pointerType === 'touch';
+    if (marquee && marquee.mode === 'poly') { // the polygon lasso: each click is a corner
+      const a = marquee.pts[0], q = polyPoint(p, e);
+      if (marquee.pts.length >= 3 && Math.hypot(p.x - a.x, p.y - a.y) * state.zoom < (selTouch ? 18 : 10)) { finishPoly(); return; }
+      marquee.pts.push(q); marquee.p1 = q; drawOverlay();
+      return;
+    }
+    const hold = () => { try { stage.setPointerCapture(e.pointerId); } catch (err) { /* fine */ } };
+    const op = keyOp(e);
     if (sel) {
-      const mode = hitSel(p);
-      if (mode) {
-        selDrag = { mode, p0: p, T0: { ...sel.T } };
-        try { stage.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+      const h = hitSel(p), copy = !!((e.ctrlKey || e.metaKey) && e.altKey && h && h.mode === 'move');
+      if (copy) duplicateSelection(0); // Ctrl+Alt+drag: move a copy
+      if (sel && h && (h.mode !== 'move' || op === 'new' || copy)) {
+        selStep();
+        selDrag = { ...h, p0: p, T0: { ...sel.T }, B0: selBounds() };
+        hold();
         return;
       }
-      dropSelection(); // clicked outside: put it down, then start a new selection
+      if (op === 'new') dropSelection(); // clicked outside: put it down, then start a new selection
+    } else if (vecSelOn()) {
+      const hit = hitVBox(p);
+      if (hit && (hit.kind !== 'inside' || op === 'new')) {
+        const c = vsel.cel;
+        vdrag = { mode: 'box', kind: hit.kind, hx: hit.hx, hy: hit.hy, B: hit.B, box0: hit.B, list: vPicked(), layer: curLayer(), f: state.frame, cel: c, p0: p, before: cloneVec(c.vec), moved: false, keep: selSet.keep, center: selSet.center };
+        hold();
+        return;
+      }
+      if (op === 'new') { vsel = null; refresh(); }
     }
-    const reason = selBlockReason(curLayer(), state.frame);
-    if (reason) { setStatus(reason); return; }
-    if (selMode === 'wand') { wandSelect(p); return; }
-    marquee = { mode: selMode, p0: p, p1: p, pts: [p] };
-    if (selMode === 'poly') { setStatus('Click the next corner. Click the first corner again, or double-click, to close.'); drawOverlay(); return; }
-    try { stage.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+    const why = selBlockReason(curLayer(), state.frame, true);
+    if (why && !selSet.auto) { setStatus(why); return; }
+    if (selSet.mode === 'wand') { wandSelect(p, op); return; }
+    marquee = { mode: selSet.mode, p0: p, p1: p, pts: [p], op, shift0: e.shiftKey, alt0: e.altKey };
+    if (selSet.mode === 'poly') { setStatus('Click the next corner (Shift: straight or 45°). The first corner, a double-click or Enter closes it; Backspace takes the last corner back.'); drawOverlay(); return; }
+    if (selSet.mode === 'magnetic') {
+      const E = edgeMap(), q = snapEdge(E, p);
+      Object.assign(marquee, { edges: E, p0: q, p1: q, anchor: q, pts: [q], fixed: [q] });
+    }
+    hold();
     drawOverlay();
+  }
+  function polyPoint(p, e) { // Shift: straight up, across or at 45°
+    if (!e.shiftKey || !marquee.pts.length) return p;
+    const a = marquee.pts[marquee.pts.length - 1], d = Math.hypot(p.x - a.x, p.y - a.y), t = Math.round(Math.atan2(p.y - a.y, p.x - a.x) / (Math.PI / 4)) * Math.PI / 4;
+    return { x: a.x + d * Math.cos(t), y: a.y + d * Math.sin(t) };
+  }
+  // The box being dragged. Shift pressed while dragging: square or circle; Alt: from the middle out.
+  function marqueeBox(m) {
+    let dx = m.p1.x - m.p0.x, dy = m.p1.y - m.p0.y;
+    if (m.square) { const d = Math.max(Math.abs(dx), Math.abs(dy)); dx = d * (Math.sign(dx) || 1); dy = d * (Math.sign(dy) || 1); }
+    const ax = m.mid ? m.p0.x - dx : m.p0.x, ay = m.mid ? m.p0.y - dy : m.p0.y, bx = m.p0.x + dx, by = m.p0.y + dy;
+    return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) };
   }
 
   function dragSelect(e) {
     const p = toCanvas(e);
     if (marquee) {
-      if (marquee.mode === 'lasso') {
-        const last = marquee.pts[marquee.pts.length - 1];
-        if (Math.hypot(p.x - last.x, p.y - last.y) * state.zoom >= 2) marquee.pts.push(p);
+      const m = marquee;
+      if (m.mode === 'lasso') {
+        const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+        (evs.length ? evs : [e]).forEach(ev => {
+          const q = toCanvas(ev), last = m.pts[m.pts.length - 1];
+          if (Math.hypot(q.x - last.x, q.y - last.y) * state.zoom >= 1.5) m.pts.push(q);
+        });
+        m.p1 = p;
+      } else if (m.mode === 'magnetic') magneticMove(m, p);
+      else if (m.mode === 'poly') {
+        m.p1 = polyPoint(p, e);
+        m.near = m.pts.length >= 3 && Math.hypot(p.x - m.pts[0].x, p.y - m.pts[0].y) * state.zoom < 10;
+      } else {
+        if (!e.shiftKey) m.shift0 = false; // (Shift or Alt held from the start means add or subtract)
+        if (!e.altKey) m.alt0 = false;
+        m.square = e.shiftKey && !m.shift0; m.mid = e.altKey && !m.alt0;
+        m.p1 = snapping() ? snapPoint(p) : p;
+        const B = marqueeBox(m);
+        $('selInfo').textContent = `${Math.round(B.w)} × ${Math.round(B.h)}`;
       }
-      marquee.p1 = p;
       drawOverlay();
       return;
     }
-    const { mode, p0, T0 } = selDrag, T = sel.T;
-    const ox = sel.box.x + sel.box.w / 2 + T0.x, oy = sel.box.y + sel.box.h / 2 + T0.y;
+    const { mode, p0, T0, hx, hy, B0 } = selDrag, T = sel.T, r = T0.rot * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r);
     if (mode === 'move') {
       let dx = p.x - p0.x, dy = p.y - p0.y;
+      if (snapping()) { const t = snapPoint({ x: B0.x + dx, y: B0.y + dy }); dx = t.x - B0.x; dy = t.y - B0.y; }
       if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
-      T.x = Math.round(T0.x + dx);
-      T.y = Math.round(T0.y + dy);
-    } else if (mode === 'scale') {
-      const k = Math.hypot(p.x - ox, p.y - oy) / Math.max(1, Math.hypot(p0.x - ox, p0.y - oy));
-      const clampS = v => Math.sign(v || 1) * Math.max(0.01, Math.min(50, Math.abs(v)));
-      T.sx = clampS(T0.sx * k);
-      T.sy = clampS(T0.sy * k);
+      T.x = T0.x + Math.round(dx);
+      T.y = T0.y + Math.round(dy);
+    } else if (mode === 'scale') { // the opposite corner or side stays where it is (Alt or "From the centre": the middle does)
+      const mid = selSet.center !== e.altKey, keep = hx && hy && selSet.keep !== e.shiftKey, w = sel.box.w, h = sel.box.h, k2 = mid ? 2 : 1;
+      const dx = ((p.x - p0.x) * cos + (p.y - p0.y) * sin) * k2, dy = (-(p.x - p0.x) * sin + (p.y - p0.y) * cos) * k2;
+      const vx = hx * w * T0.sx, vy = hy * h * T0.sy; // from the side that stays to the handle
+      let sx = T0.sx, sy = T0.sy;
+      if (keep) {
+        const k = ((vx + dx) * vx + (vy + dy) * vy) / (vx * vx + vy * vy || 1);
+        sx *= k; sy *= k;
+      } else {
+        if (hx) sx = (vx + dx) / (hx * w);
+        if (hy) sy = (vy + dy) / (hy * h);
+        if (!T0.rot) { if (hx) sx = Math.round(sx * w) / w; if (hy) sy = Math.round(sy * h) / h; } // whole pixels: sharp edges
+      }
+      const lim = (v, n) => Math.sign(v || 1) * Math.max(1 / n, Math.min(50, Math.abs(v)));
+      T.sx = lim(sx, w); T.sy = lim(sy, h);
+      const mx = mid ? 0 : hx * w * (T.sx - T0.sx) / 2, my = mid ? 0 : hy * h * (T.sy - T0.sy) / 2;
+      T.x = T0.x + mx * cos - my * sin; T.y = T0.y + mx * sin + my * cos;
     } else {
-      const a = Math.atan2(p.y - oy, p.x - ox) - Math.atan2(p0.y - oy, p0.x - ox);
-      const rot = T0.rot + a * 180 / Math.PI;
-      T.rot = e.shiftKey ? Math.round(rot / 15) * 15 : Math.round(rot);
+      const ox = sel.box.x + sel.box.w / 2 + T0.x, oy = sel.box.y + sel.box.h / 2 + T0.y;
+      const a = T0.rot + (Math.atan2(p.y - oy, p.x - ox) - Math.atan2(p0.y - oy, p0.x - ox)) * 180 / Math.PI;
+      const v = e.shiftKey ? Math.round(a / 15) * 15 : Math.round(a * 2) / 2;
+      T.rot = ((v + 180) % 360 + 360) % 360 - 180;
     }
     render();
     updateSelPanel();
@@ -7231,101 +7568,306 @@
 
   function finishPoly() {
     if (!marquee || marquee.mode !== 'poly') return;
+    if (marquee.pts.length < 3) { setStatus('A polygon needs at least three corners'); return; }
     marquee.done = true;
     endSelect();
   }
-  stage.addEventListener('dblclick', () => { if (marquee && marquee.mode === 'poly') finishPoly(); });
-  // Magic wand: the area of nearly the same colour around the point clicked
-  function wandSelect(p) {
-    const layer = curLayer(), f = state.frame, cel = layer.cels[f], W = state.w, H = state.h;
-    const x = Math.floor(p.x), y = Math.floor(p.y);
-    if (!cel || x < 0 || y < 0 || x >= W || y >= H) { setStatus('Nothing is drawn here on this layer'); return; }
-    const d = cel.getContext('2d').getImageData(0, 0, W, H).data, s0 = (y * W + x) * 4, T = state.wandTol;
-    const t = [d[s0], d[s0 + 1], d[s0 + 2], d[s0 + 3]];
-    if (t[3] < 10) { setStatus('That spot is empty. Click a colour in the drawing.'); return; }
-    const near = i => Math.abs(d[i] - t[0]) <= T && Math.abs(d[i + 1] - t[1]) <= T && Math.abs(d[i + 2] - t[2]) <= T && Math.abs(d[i + 3] - t[3]) <= Math.max(T, 40);
-    const m = new Uint8Array(W * H), stack = [y * W + x];
-    let bx0 = W, by0 = H, bx1 = -1, by1 = -1, n = 0;
-    while (stack.length) {
-      const q = stack.pop();
-      if (m[q] || !near(q * 4)) continue;
-      m[q] = 1; n++;
-      const qx = q % W, qy = (q - qx) / W;
-      if (qx < bx0) bx0 = qx; if (qx > bx1) bx1 = qx; if (qy < by0) by0 = qy; if (qy > by1) by1 = qy;
-      if (qx > 0) stack.push(q - 1); if (qx < W - 1) stack.push(q + 1); if (q >= W) stack.push(q - W); if (q < W * (H - 1)) stack.push(q + W);
-    }
-    const mc = makeCanvas(), mx = mc.getContext('2d'), img = mx.createImageData(W, H);
-    for (let i = 0; i < m.length; i++) if (m[i]) img.data[i * 4 + 3] = 255;
-    mx.putImageData(img, 0, 0);
-    if (makeSelection(layer, f, { x: bx0, y: by0, w: bx1 - bx0 + 1, h: by1 - by0 + 1 }, null, mc)) {
-      refresh();
-      setStatus(`Selected ${n} pixels of that colour. Drag to move, or Delete, Copy, Flip…`);
-    }
+  stage.addEventListener('dblclick', () => { if (marquee && marquee.mode === 'poly' && marquee.pts.length >= 3) finishPoly(); });
+  function cancelMarquee() { marquee = null; updateSelPanel(); drawOverlay(); }
+  // A second finger came down (pinch) or the system took the pointer: nothing half-done stays
+  function cancelSelectDrag() {
+    if (selDrag) { sel.T = selDrag.T0; sel.hist.pop(); selDrag = null; refresh(); return true; }
+    if (!marquee) return false;
+    if (marquee.mode === 'poly' && marquee.pts.length > 1) { marquee.pts.pop(); drawOverlay(); } else cancelMarquee();
+    return true;
   }
+
+  // ----- Magnetic lasso: the line clings to the edges of the drawing -----
+  // How strong the edge is at every pixel (0-1), in what the lasso looks at
+  function edgeMap() {
+    const W = state.w, H = state.h, c = makeCanvas(), g = c.getContext('2d'), cel = curLayer().cels && curLayer().cels[state.frame];
+    if (selSet.allLayers || !cel || !contentBox(cel)) composite(g, state.frame);
+    else { g.fillStyle = state.bg; g.fillRect(0, 0, W, H); g.drawImage(cel, 0, 0); }
+    const d = g.getImageData(0, 0, W, H).data, m = new Float32Array(W * H);
+    for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
+      const l = (x ? i - 1 : i) * 4, r = (x < W - 1 ? i + 1 : i) * 4, u = (y ? i - W : i) * 4, b = (y < H - 1 ? i + W : i) * 4;
+      let best = 0;
+      for (let k = 0; k < 3; k++) best = Math.max(best, Math.abs(d[r + k] - d[l + k]) + Math.abs(d[b + k] - d[u + k]));
+      m[i] = Math.min(1, best / 255);
+    }
+    return { m, W, H };
+  }
+  function snapEdge(E, p) { // the strongest, nearest edge within reach
+    const R = Math.max(1, selSet.reach), X = Math.max(0, Math.min(E.W - 1, Math.floor(p.x))), Y = Math.max(0, Math.min(E.H - 1, Math.floor(p.y)));
+    let best = 0, bx = X, by = Y;
+    for (let y = Math.max(0, Y - R); y <= Math.min(E.H - 1, Y + R); y++) for (let x = Math.max(0, X - R); x <= Math.min(E.W - 1, X + R); x++) {
+      const r = Math.hypot(x - X, y - Y), v = E.m[y * E.W + x];
+      if (r > R || v * 100 < selSet.contrast) continue;
+      const s = v * (1 - 0.7 * r / R);
+      if (s > best) { best = s; bx = x; by = y; }
+    }
+    return { x: bx + 0.5, y: by + 0.5 };
+  }
+  function edgePath(E, A, B) { // the cheapest way from A to B, where walking along an edge costs least
+    const pad = 12, ax = Math.floor(A.x), ay = Math.floor(A.y), bx = Math.floor(B.x), by = Math.floor(B.y);
+    const x0 = Math.max(0, Math.min(ax, bx) - pad), y0 = Math.max(0, Math.min(ay, by) - pad), x1 = Math.min(E.W - 1, Math.max(ax, bx) + pad), y1 = Math.min(E.H - 1, Math.max(ay, by) + pad);
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (w * h > 90000) return [B]; // a long jump: straight
+    const cost = new Int32Array(w * h).fill(0x7fffffff), from = new Int32Array(w * h).fill(-1), queue = [];
+    const s = (ay - y0) * w + ax - x0, t = (by - y0) * w + bx - x0;
+    cost[s] = 0; queue[0] = [s];
+    for (let c = 0, found = false; c < queue.length && !found; c++) {
+      const q = queue[c] || [];
+      for (let n = 0; n < q.length; n++) {
+        const i = q[n];
+        if (cost[i] !== c) continue;
+        if (i === t) { found = true; break; }
+        const x = i % w, y = (i - x) / w;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const X = x + dx, Y = y + dy;
+          if ((!dx && !dy) || X < 0 || Y < 0 || X >= w || Y >= h) continue;
+          const j = Y * w + X, v = c + Math.round((2 + 30 * (1 - Math.min(1, E.m[(Y + y0) * E.W + X + x0] * 1.5))) * (dx && dy ? 1.414 : 1));
+          if (v < cost[j]) { cost[j] = v; from[j] = i; (queue[v] || (queue[v] = [])).push(j); }
+        }
+      }
+    }
+    const out = [];
+    for (let i = t; i >= 0 && i !== s; i = from[i]) out.push({ x: i % w + x0 + 0.5, y: Math.floor(i / w) + y0 + 0.5 });
+    return out.reverse();
+  }
+  function magneticMove(m, p) {
+    const q = snapEdge(m.edges, p);
+    if (Math.hypot(q.x - m.p1.x, q.y - m.p1.y) < 1) return;
+    m.p1 = q;
+    const path = edgePath(m.edges, m.anchor, q);
+    m.pts = m.fixed.concat(path);
+    if (path.length > 45) { const n = path.length - 12; m.fixed.push(...path.slice(0, n)); m.anchor = path[n - 1]; } // the older part stays put
+    else if (path.length === 1 && Math.hypot(q.x - m.anchor.x, q.y - m.anchor.y) > 45) { m.fixed.push(q); m.anchor = q; }
+  }
+  // Even out a hand-drawn loop: equal steps, then each point moves towards its neighbours
+  function smoothLoop(pts, k) {
+    if (k <= 0 || pts.length < 5) return pts;
+    const step = 3 / state.zoom;
+    let Q = [];
+    pts.forEach((a, i) => {
+      const b = pts[(i + 1) % pts.length], n = Math.min(400, Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / step)));
+      for (let s = 0; s < n; s++) Q.push([a.x + (b.x - a.x) * s / n, a.y + (b.y - a.y) * s / n]);
+    });
+    for (let r = Math.round(k * 0.6) + 1; r > 0; r--) Q = Q.map((q, i) => { const a = Q[(i + Q.length - 1) % Q.length], b = Q[(i + 1) % Q.length]; return [(a[0] + 2 * q[0] + b[0]) / 4, (a[1] + 2 * q[1] + b[1]) / 4]; });
+    return Q.map(([x, y]) => ({ x, y }));
+  }
+
+  // Magic wand: the area of nearly the same colour around the point clicked (or that colour everywhere)
+  function wandSelect(p, op) {
+    const W = state.w, H = state.h, f = state.frame, x = Math.floor(p.x), y = Math.floor(p.y);
+    if (x < 0 || y < 0 || x >= W || y >= H) { setStatus('Click inside the stage'); return; }
+    if (selSet.auto && !selSet.allLayers && op === 'new') {
+      findLayerFor(l => !selBlockReason(l, f, true) && !!l.cels[f] && (isVector(l) ? lineAt(l, f, p) >= 0 : l.cels[f].getContext('2d').getImageData(x, y, 1, 1).data[3] > 9));
+    }
+    const layer = curLayer(), why = selBlockReason(layer, f, true);
+    if (why) { setStatus(why); return; }
+    if (isVector(layer)) { // the line clicked, or every line of its colour
+      const i = lineAt(layer, f, p), v = vecOf(layer.cels[f]) || [], col = s => (s.closed && s.fill ? s.fill : s.color);
+      pickLines(layer, i < 0 ? [] : selSet.contig ? [i] : v.map((s, j) => j).filter(j => col(v[j]) === col(v[i])), op);
+      refresh();
+      return;
+    }
+    const had = op !== 'new' && sel ? selAreaNow() : null; // before the piece goes back into the drawing
+    if (sel) dropSelection();
+    const back = msg => { if (had) selectArea(layer, f, had); refresh(); setStatus(msg); };
+    let src = layer.cels[f];
+    if (selSet.allLayers) { src = makeCanvas(); composite(src.getContext('2d'), f); }
+    if (!src) { back('Nothing is drawn here on this layer'); return; }
+    const d = src.getContext('2d').getImageData(0, 0, W, H).data, s0 = (y * W + x) * 4, T = state.wandTol, t = [d[s0], d[s0 + 1], d[s0 + 2], d[s0 + 3]];
+    if (t[3] < 10) { back('That spot is empty. Click a colour in the drawing.'); return; }
+    const near = i => Math.abs(d[i] - t[0]) <= T && Math.abs(d[i + 1] - t[1]) <= T && Math.abs(d[i + 2] - t[2]) <= T && Math.abs(d[i + 3] - t[3]) <= Math.max(T, 40);
+    let a = new Uint8ClampedArray(W * H), n = 0;
+    if (selSet.contig) {
+      const stack = [y * W + x];
+      while (stack.length) {
+        const q = stack.pop();
+        if (a[q] || !near(q * 4)) continue;
+        a[q] = 255; n++;
+        const qx = q % W;
+        if (qx > 0) stack.push(q - 1);
+        if (qx < W - 1) stack.push(q + 1);
+        if (q >= W) stack.push(q - W);
+        if (q < W * (H - 1)) stack.push(q + W);
+      }
+    } else for (let i = 0; i < a.length; i++) if (near(i * 4)) { a[i] = 255; n++; }
+    if (selSet.feather > 0) a = blurArea(a, W, H, selSet.feather);
+    if (had) a = combineArea(op, had, a);
+    const ok = selectArea(layer, f, a);
+    refresh();
+    setStatus(ok ? `Selected ${n} pixels of that colour. Drag to move, or Delete, Copy, Fill…` : 'Nothing is left in the selection');
+  }
+
   function endSelect() {
-    if (selDrag) { selDrag = null; refresh(); return; }
+    if (selDrag) { selDrag = null; if (sel && sel.hist.length && sameT(sel.hist[sel.hist.length - 1], sel.T)) sel.hist.pop(); refresh(); return; }
     if (marquee && marquee.mode === 'poly' && !marquee.done) return; // still adding corners
-    const m = marquee;
+    const m = marquee, z = state.zoom, W = state.w, H = state.h;
     marquee = null;
+    let a = null;
+    if (m.mode === 'rect' || m.mode === 'ellipse') {
+      const B = marqueeBox(m);
+      if (B.w * z >= 3 && B.h * z >= 3) {
+        if (m.mode === 'ellipse') a = shapeArea(g => g.ellipse(B.x + B.w / 2, B.y + B.h / 2, B.w / 2, B.h / 2, 0, 0, Math.PI * 2));
+        else { const x = Math.floor(B.x), y = Math.floor(B.y); a = shapeArea(g => g.rect(x, y, Math.ceil(B.x + B.w) - x, Math.ceil(B.y + B.h) - y)); }
+      }
+    } else {
+      let pts = m.pts;
+      if (m.mode === 'magnetic' && pts.length > 2) pts = pts.concat(edgePath(m.edges, pts[pts.length - 1], m.p0));
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      pts.forEach(q => { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); });
+      if (pts.length >= 3 && (x1 - x0) * z >= 3 && (y1 - y0) * z >= 3) {
+        if (m.mode !== 'poly') pts = smoothLoop(pts, m.mode === 'lasso' ? selSet.smooth : Math.min(6, selSet.smooth));
+        a = shapeArea(g => tracePath(g, pts, 0, 0));
+      }
+    }
     let made = false;
-    if (m.mode === 'rect') {
-      const box = { x: Math.min(m.p0.x, m.p1.x), y: Math.min(m.p0.y, m.p1.y), w: Math.abs(m.p1.x - m.p0.x), h: Math.abs(m.p1.y - m.p0.y) };
-      if (box.w * state.zoom >= 3 || box.h * state.zoom >= 3) made = makeSelection(curLayer(), state.frame, box, null);
-    } else if (m.pts.length >= 3) {
-      const xs = m.pts.map(q => q.x), ys = m.pts.map(q => q.y);
-      const box = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
-      if (box.w * state.zoom >= 3 && box.h * state.zoom >= 3) made = makeSelection(curLayer(), state.frame, box, m.pts);
+    if (a) {
+      if (selSet.feather > 0) a = blurArea(a, W, H, selSet.feather);
+      made = useArea(a, m.op);
+    } else { // only a click: on a vector layer it picks the line there
+      const f = state.frame, at = l => isVector(l) && !selBlockReason(l, f, true) && lineAt(l, f, m.p0) >= 0;
+      if (selSet.auto && m.op === 'new') findLayerFor(at);
+      const l = curLayer(), why = selBlockReason(l, f, true);
+      if (why) setStatus(why); else if (at(l)) pickLines(l, [lineAt(l, f, m.p0)], m.op);
     }
     refresh();
-    if (made) {
-      const empty = !contentBox(sel.float);
-      setStatus(empty ? 'Selected an empty area. Nothing is drawn there on this layer.'
-        : 'Selected. Drag it to move, drag a corner to scale, the round handle to rotate. Enter when done, Ctrl+Z to cancel.');
+    if (made && sel) {
+      setStatus(sel.empty ? 'Selected an empty area. You can paint inside it: pick the Brush.'
+        : 'Selected. Drag it to move, drag a corner or side to scale, the round handle to turn. Enter when done, Ctrl+Z to go back.');
     }
   }
 
   function selectAll() {
     if (sel) dropSelection();
     const layer = curLayer(), f = state.frame;
-    const reason = selBlockReason(layer, f);
+    const reason = selBlockReason(layer, f, true);
     if (reason) { setStatus(reason); return; }
     const box = layer.cels[f] && contentBox(layer.cels[f]);
     if (!box) { setStatus('Nothing is drawn on this layer in this frame'); return; }
     if (state.tool !== 'select') setTool('select');
-    makeSelection(layer, f, box, null);
+    if (isVector(layer)) { pickLines(layer, (vecOf(layer.cels[f]) || []).map((_, i) => i), 'new'); refresh(); return; }
+    selectArea(layer, f, new Uint8ClampedArray(state.w * state.h).fill(255), true);
     refresh();
     setStatus('Selected everything on this layer in this frame');
+  }
+  function deselect() {
+    if (marquee) cancelMarquee();
+    if (sel) dropSelection(); else if (vecSelOn()) { vsel = null; refresh(); }
+  }
+  function reselect() {
+    if (!lastArea || lastArea.w !== state.w || lastArea.h !== state.h) { setStatus('There is no earlier selection to bring back'); return; }
+    if (state.tool !== 'select') setTool('select');
+    useArea(lastArea.a, 'new', true);
+    refresh();
+  }
+  // Change the selected area itself: grow, shrink, smooth, feather, border, invert
+  function refineSelection(how) {
+    if (vecSelOn() && how === 'invert') {
+      const had = vecPicks();
+      pickLines(curLayer(), vsel.cel.vec.map((_, i) => i).filter(i => !had.includes(i)), 'new');
+      refresh();
+      return;
+    }
+    if (!sel) { if (how === 'invert') selectAll(); else setStatus('Select something first'); return; }
+    const W = state.w, H = state.h, n = Math.max(1, selSet.amount), a = selAreaNow(), layer = sel.layer, f = sel.frame;
+    const b = how === 'invert' ? invertArea(a) : how === 'grow' ? growArea(a, W, H, n) : how === 'shrink' ? shrinkArea(a, W, H, n) : how === 'feather' ? blurArea(a, W, H, n)
+      : how === 'smooth' ? blurArea(a, W, H, n * 2).map(v => (v - 128) * (1 + n) + 128) : combineArea('subtract', growArea(a, W, H, n / 2), shrinkArea(a, W, H, n / 2));
+    if (!areaBox(b, W, H)) { setStatus('Nothing would be left in the selection'); return; }
+    dropSelection();
+    selectArea(layer, f, b);
+    refresh();
+    setStatus({ invert: 'Selected everything else', grow: `Selection ${n} px bigger`, shrink: `Selection ${n} px smaller`, feather: `Edges softened by ${n} px`, smooth: 'Selection edges smoothed', border: `Selected a ${n} px border` }[how]);
+  }
+  // Paint the area with the current colour, or draw a line along its edge
+  function paintSelection(edge) {
+    if (!sel && !vecSelOn()) return;
+    noteColor(state.color);
+    if (!sel) {
+      editVecShape(edge ? 'Outline lines' : 'Fill lines', (v, i) => {
+        if (edge) Object.assign(v[i], { line: true, color: state.color, size: state.size });
+        else if (v[i].closed) { v[i].fill = state.color; v[i].fillAlpha = state.alpha; delete v[i].grad; } else v[i].color = state.color;
+      });
+      return;
+    }
+    const W = state.w, H = state.h, a = selAreaNow(), layer = sel.layer, f = sel.frame, half = Math.max(0.5, state.size / 2);
+    dropSelection();
+    const before = celData(layer, f), g = getCel(layer, f, true).getContext('2d');
+    g.save();
+    g.globalAlpha = state.alpha;
+    g.drawImage(alphaCanvas(edge ? combineArea('subtract', growArea(a, W, H, half), shrinkArea(a, W, H, half)) : a, W, H, state.color), 0, 0);
+    g.restore();
+    commit(celAction(edge ? 'Outline selection' : 'Fill selection', layer, f, before, g.getImageData(0, 0, W, H)));
+    selectArea(layer, f, a);
+    if (sel) sel.acted = true;
+    refresh();
+    setStatus(edge ? 'Drew a line along the edge of the selection' : 'Filled the selection');
+  }
+  function duplicateSelection(by = 12) {
+    if (vecSelOn()) { const v = vsel.cel.vec; pasteLines(vPicked().map(i => v[i]), by, 'Duplicate lines'); return; }
+    if (!sel) return;
+    const r = renderSelection(sel);
+    dropSelection();
+    pasteCanvas(r.canvas, { x: r.x + by, y: r.y + by });
+    if (sel) { sel.label = 'Duplicate'; setStatus('Duplicated. Drag the copy into place, then press Enter.'); }
+  }
+  // The piece on a layer of its own, for as many frames as the drawing it came from lasts
+  function selectionToLayer(cut) {
+    if (!sel) return;
+    const src = sel.layer, f = sel.frame, a = selAreaNow(), c = makeCanvas();
+    drawFloat(c.getContext('2d'), sel);
+    if (isEmpty(c)) { setStatus('There is nothing drawn in the selection'); return; }
+    let from = f;
+    while (isHeld(src, from)) from--;
+    const to = spanEnd(src, f), nl = makeLayer(`${src.name} ${cut ? 'part' : 'copy'}`);
+    groupUndo(cut ? 'Cut to new layer' : 'Copy to new layer', () => {
+      if (cut) deleteSelection(); else dropSelection();
+      addLayerWithCels('New layer', nl, new Array(Math.max(1, to - from + 1)).fill(c), from);
+    });
+    state.frame = f;
+    if (curLayer() === nl) { selectArea(nl, f, a); if (sel) sel.acted = false; }
+    refresh();
+    setStatus(`${cut ? 'Moved' : 'Copied'} to the new layer "${nl.name}"`);
   }
 
   // The selection as it looks now (moved/scaled/rotated), as a separate picture.
   function renderSelection(s) {
     const g = selGeom(s);
     const pts = [[-g.hw, -g.hh], [g.hw, -g.hh], [g.hw, g.hh], [-g.hw, g.hh]].map(([x, y]) => g.toWorld(x, y));
-    const x0 = Math.floor(Math.min(...pts.map(q => q.x))), y0 = Math.floor(Math.min(...pts.map(q => q.y)));
-    const x1 = Math.ceil(Math.max(...pts.map(q => q.x))), y1 = Math.ceil(Math.max(...pts.map(q => q.y)));
+    const x0 = Math.floor(Math.min(...pts.map(q => q.x)) + 1e-6), y0 = Math.floor(Math.min(...pts.map(q => q.y)) + 1e-6);
+    const x1 = Math.ceil(Math.max(...pts.map(q => q.x)) - 1e-6), y1 = Math.ceil(Math.max(...pts.map(q => q.y)) - 1e-6);
     const c = makeCanvas(Math.max(1, x1 - x0), Math.max(1, y1 - y0)), ctx = c.getContext('2d');
     ctx.translate(-x0, -y0);
     drawFloat(ctx, s);
     return { canvas: c, x: x0, y: y0 };
   }
 
-  function copySelection() {
-    if (!sel) return false;
-    clipboard = renderSelection(sel);
-    clipMaybeReplaced = false;
-    // Also put it on the system clipboard as a picture, so it can be pasted into other apps.
+  // Also put it on the system clipboard as a picture, so it can be pasted into other apps.
+  function toSystemClipboard(c) {
     try {
       if (navigator.clipboard && window.ClipboardItem && window.isSecureContext) {
-        const blob = new Promise(res => clipboard.canvas.toBlob(res, 'image/png'));
+        const blob = new Promise(res => c.toBlob(res, 'image/png'));
         navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).catch(() => {});
       }
     } catch (e) { /* the app's own clipboard still works */ }
+  }
+  function copySelection() {
+    if (vecSelOn()) { copyLines(); return true; }
+    if (!sel) return false;
+    clipboard = renderSelection(sel);
+    vecClip = null;
+    clipMaybeReplaced = false;
+    toSystemClipboard(clipboard.canvas);
     updateSelPanel();
     setStatus('Copied. Paste with Ctrl+V on any frame or layer, or in another app.');
     return true;
   }
 
   function deleteSelection(label = 'Delete selection') {
+    if (vecSelOn()) { deleteVecShape(); return; }
     if (!sel) return;
     sel.float = makeCanvas(1, 1);
     sel.box = { x: sel.box.x, y: sel.box.y, w: 1, h: 1 };
@@ -7333,6 +7875,7 @@
     sel.label = label;
     dropSelection();
   }
+  const cutSelection = () => { if (copySelection()) { deleteSelection('Cut'); setStatus('Cut. Paste with Ctrl+V.'); } };
 
   // Paste a picture as a new floating selection on the current layer and frame.
   // With `at`, it goes to that spot (paste in place); otherwise it's centred and shrunk to fit.
@@ -7347,11 +7890,15 @@
     const fit = at ? 1 : Math.min(1, state.w / src.width, state.h / src.height);
     const x = at ? at.x : Math.round((state.w - src.width) / 2), y = at ? at.y : Math.round((state.h - src.height) / 2);
     sel = {
-      layer, frame: f, box: { x, y, w: src.width, h: src.height }, path: null, float,
+      layer, frame: f, box: { x, y, w: src.width, h: src.height }, float, hist: [],
       T: { ...identSel(), sx: fit, sy: fit }, before: celData(layer, f), label: 'Paste', changed: true,
     };
     refresh();
     setStatus('Pasted. Drag it into place, then press Enter.');
+  }
+  function pasteClip() {
+    if (vecClip && isVector(curLayer())) { pasteLines(vecClip, 0, 'Paste lines'); setStatus('Lines pasted. Drag them into place.'); }
+    else if (clipboard) pasteCanvas(clipboard.canvas, { x: clipboard.x, y: clipboard.y });
   }
 
   async function handlePaste(e) {
@@ -7366,21 +7913,20 @@
       try {
         const bmp = await createImageBitmap(file);
         // Our own copy comes back from the system clipboard at the same size: keep its position.
-        if (clipboard && bmp.width === clipboard.canvas.width && bmp.height === clipboard.canvas.height) {
-          pasteCanvas(clipboard.canvas, { x: clipboard.x, y: clipboard.y });
-        } else {
-          pasteCanvas(bmp, null);
-        }
+        if (clipboard && bmp.width === clipboard.canvas.width && bmp.height === clipboard.canvas.height) pasteClip();
+        else pasteCanvas(bmp, null);
         bmp.close();
         return;
       } catch (err) { if (!clipboard) { setStatus('That picture could not be pasted'); return; } }
     }
-    pasteCanvas(clipboard.canvas, { x: clipboard.x, y: clipboard.y });
+    pasteClip();
   }
   document.addEventListener('paste', handlePaste);
   window.addEventListener('blur', () => { clipMaybeReplaced = true; });
 
   function nudgeSelection(dx, dy) {
+    if (!sel) { transformPicked('Nudge lines', [1, 0, 0, 1, dx, dy], 0); return; }
+    selStep();
     sel.T.x += dx; sel.T.y += dy;
     render();
     updateSelPanel();
@@ -7388,117 +7934,213 @@
 
   // Keys that work on a selection. Returns true if the key was used.
   function handleSelectionKey(e) {
-    const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey, use = fn => { e.preventDefault(); fn(); return true; };
+    if (marquee) { // while drawing one
+      const poly = marquee.mode === 'poly', back = () => { if (poly && marquee.pts.length > 1) { marquee.pts.pop(); drawOverlay(); } else cancelMarquee(); };
+      if (e.key === 'Escape') return use(() => { cancelMarquee(); setStatus('Selection cancelled'); });
+      if (mod && k === 'z') return use(back);
+      if (poly && e.key === 'Enter') return use(finishPoly);
+      if (poly && (e.key === 'Backspace' || e.key === 'Delete')) return use(back);
+    }
     if (mod && e.altKey) return false; // Ctrl+Alt+…: frame commands
-    if (mod && k === 'a') { e.preventDefault(); selectAll(); return true; }
-    if (mod && k === 'v') return true; // the browser's paste event does the work
-    if (!sel) return false;
-    if (mod && k === 'c') { e.preventDefault(); copySelection(); return true; }
-    if (mod && k === 'x') { e.preventDefault(); copySelection(); deleteSelection('Cut'); setStatus('Cut. Paste with Ctrl+V.'); return true; }
-    if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); cancelSelection(); return true; }
+    if (mod && k === 'a' && !e.shiftKey) return use(selectAll);
+    if (mod && k === 'v' && !e.shiftKey) return true; // the browser's paste event does the work
+    if (!sel && !vecSelOn()) return false;
+    if (mod && e.shiftKey && k === 'i') return use(() => refineSelection('invert'));
+    if (mod && e.shiftKey && k === 'a') return use(deselect);
+    if (mod && e.shiftKey && k === 'd') return use(() => duplicateSelection());
+    if (mod && k === 'c' && !e.shiftKey) return use(copySelection);
+    if (mod && k === 'x' && !e.shiftKey) return use(cutSelection);
+    if (mod && k === 'z' && !e.shiftKey && sel) return use(undoSelection);
     if (mod) return false;
-    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); return true; }
-    if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); dropSelection(); setStatus('Selection put down'); return true; }
+    if (e.key === 'Delete' || e.key === 'Backspace') return use(() => deleteSelection());
+    if (e.key === 'Enter' || e.key === 'Escape') return use(() => { deselect(); setStatus('Selection put down'); });
     const step = e.shiftKey ? 10 : 1;
     const arrows = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
-    if (arrows[e.key]) { e.preventDefault(); nudgeSelection(...arrows[e.key]); return true; }
+    if (arrows[e.key] && !e.altKey) return use(() => nudgeSelection(...arrows[e.key]));
     return false;
   }
+  // Keys that only change the view or the selection tool: a floating piece stays up
+  const keepsSelection = e => !e.ctrlKey && !e.metaKey && (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', ' ', '+', '=', '-', '0'].includes(e.key) || /^(b|e|n|x|s)$/i.test(e.key));
 
+  // The outline moves ("marching ants") while something is selected, unless the device asks for less motion.
+  let antsAt = 0, antsTimer = 0;
+  const calm = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+  function marchAnts() {
+    if (antsTimer || calm.matches) return;
+    antsTimer = setTimeout(() => {
+      antsTimer = 0;
+      if (state.tool !== 'select' || (!sel && !marquee) || state.playing) return;
+      if (document.hidden) { marchAnts(); return; }
+      antsAt = (antsAt + 1) % 8;
+      drawOverlay();
+    }, document.hidden ? 1000 : 120);
+  }
   function drawSelectionOverlay() {
     const z = state.zoom;
-    const ants = draw => {
-      octx.lineWidth = 1 / z;
+    const ants = path => {
+      octx.lineWidth = 1.2 / z;
       octx.setLineDash([]);
-      octx.strokeStyle = 'rgba(255,255,255,.9)';
-      draw(); octx.stroke();
+      octx.strokeStyle = 'rgba(255,255,255,.95)';
+      octx.stroke(path);
       octx.setLineDash([4 / z, 4 / z]);
-      octx.strokeStyle = 'rgba(0,0,0,.9)';
-      draw(); octx.stroke();
+      octx.lineDashOffset = -antsAt / z;
+      octx.strokeStyle = 'rgba(0,0,0,.95)';
+      octx.stroke(path);
       octx.setLineDash([]);
+      octx.lineDashOffset = 0;
     };
-    if (marquee) {
-      const m = marquee;
-      ants(() => {
-        octx.beginPath();
-        if (m.mode === 'rect') octx.rect(Math.min(m.p0.x, m.p1.x), Math.min(m.p0.y, m.p1.y), Math.abs(m.p1.x - m.p0.x), Math.abs(m.p1.y - m.p0.y));
-        else { m.pts.forEach((q, i) => (i ? octx.lineTo(q.x, q.y) : octx.moveTo(q.x, q.y))); if (m.mode === 'poly' && !m.done) octx.lineTo(m.p1.x, m.p1.y); octx.lineTo(m.p0.x, m.p0.y); }
-      });
-      return;
+    if (sel || marquee) marchAnts();
+    if (sel && sel.frame === state.frame && sel.layer === curLayer()) {
+      const g = selGeom(sel), world = new Path2D();
+      world.addPath(selOutline(sel), new DOMMatrix([g.cos * sel.T.sx, g.sin * sel.T.sx, -g.sin * sel.T.sy, g.cos * sel.T.sy, g.ox, g.oy]));
+      const at = (x, y) => g.toWorld(x * g.hw, y * g.hh), box = [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)];
+      octx.lineWidth = 1 / z;
+      octx.strokeStyle = '#4f8cff';
+      octx.beginPath(); box.forEach((q, i) => (i ? octx.lineTo(q.x, q.y) : octx.moveTo(q.x, q.y))); octx.closePath(); octx.stroke();
+      ants(world);
+      const hs = (selTouch ? 10 : 7) / z, sw = g.hw * 2 * Math.abs(sel.T.sx) * z, sh = g.hh * 2 * Math.abs(sel.T.sy) * z;
+      const top = g.toWorld(0, -g.hh), rot = g.toWorld(0, -g.hh - ROT_HANDLE / (z * Math.abs(sel.T.sy || 1)));
+      octx.lineWidth = 1.2 / z; octx.strokeStyle = '#4f8cff'; octx.fillStyle = '#fff';
+      octx.beginPath(); octx.moveTo(top.x, top.y); octx.lineTo(rot.x, rot.y); octx.stroke();
+      octx.beginPath(); octx.arc(rot.x, rot.y, (selTouch ? 7 : 5) / z, 0, Math.PI * 2); octx.fill(); octx.stroke();
+      const room = selTouch ? 64 : 32; // side handles only where there is room for them
+      [...box, ...(sw > room ? [at(0, -1), at(0, 1)] : []), ...(sh > room ? [at(-1, 0), at(1, 0)] : [])].forEach(q => { octx.fillRect(q.x - hs / 2, q.y - hs / 2, hs, hs); octx.strokeRect(q.x - hs / 2, q.y - hs / 2, hs, hs); });
+    } else if (!sel && vecPicks().length) { if (vBoxOn()) drawVBoxOverlay(); else drawPointsOverlay(); }
+    if (!marquee) return;
+    const m = marquee, path = new Path2D(), boxy = m.mode === 'rect' || m.mode === 'ellipse';
+    if (boxy) {
+      const B = marqueeBox(m);
+      if (m.mode === 'rect') path.rect(B.x, B.y, B.w, B.h); else path.ellipse(B.x + B.w / 2, B.y + B.h / 2, B.w / 2, B.h / 2, 0, 0, Math.PI * 2);
+    } else {
+      m.pts.forEach((q, i) => (i ? path.lineTo(q.x, q.y) : path.moveTo(q.x, q.y)));
+      if (m.mode === 'poly' && !m.done) path.lineTo(m.near ? m.pts[0].x : m.p1.x, m.near ? m.pts[0].y : m.p1.y);
     }
-    if (!sel || sel.frame !== state.frame || sel.layer !== curLayer()) return;
-    const g = selGeom(sel);
-    if (sel.path) {
-      ants(() => {
-        octx.beginPath();
-        sel.path.forEach((q, i) => { const w = g.toWorld(q.x, q.y); if (i) octx.lineTo(w.x, w.y); else octx.moveTo(w.x, w.y); });
-        octx.closePath();
-      });
-    }
-    const pts = [[-g.hw, -g.hh], [g.hw, -g.hh], [g.hw, g.hh], [-g.hw, g.hh]].map(([x, y]) => g.toWorld(x, y));
-    octx.lineWidth = 1.2 / z;
-    octx.strokeStyle = '#4f8cff';
-    octx.setLineDash(sel.path ? [3 / z, 3 / z] : []);
-    octx.beginPath();
-    pts.forEach((q, i) => (i ? octx.lineTo(q.x, q.y) : octx.moveTo(q.x, q.y)));
-    octx.closePath();
-    octx.stroke();
+    ants(path);
+    if (boxy) return;
+    const a = m.pts[0], b = m.mode === 'poly' ? m.p1 : m.pts[m.pts.length - 1];
+    octx.strokeStyle = 'rgba(79,140,255,.75)'; octx.lineWidth = 1 / z; octx.setLineDash([2 / z, 3 / z]); // where it will close
+    octx.beginPath(); octx.moveTo(b.x, b.y); octx.lineTo(a.x, a.y); octx.stroke();
     octx.setLineDash([]);
-    if (!sel.path) ants(() => { octx.beginPath(); pts.forEach((q, i) => (i ? octx.lineTo(q.x, q.y) : octx.moveTo(q.x, q.y))); octx.closePath(); });
-    const hs = 7 / z;
-    octx.fillStyle = '#fff';
-    octx.strokeStyle = '#4f8cff';
-    pts.forEach(q => { octx.fillRect(q.x - hs / 2, q.y - hs / 2, hs, hs); octx.strokeRect(q.x - hs / 2, q.y - hs / 2, hs, hs); });
-    const top = g.toWorld(0, -g.hh);
-    const rot = g.toWorld(0, -g.hh - ROT_HANDLE / (z * Math.abs(sel.T.sy || 1)));
-    octx.beginPath(); octx.moveTo(top.x, top.y); octx.lineTo(rot.x, rot.y); octx.stroke();
-    octx.beginPath(); octx.arc(rot.x, rot.y, 5 / z, 0, Math.PI * 2); octx.fill(); octx.stroke();
+    octx.fillStyle = m.near ? '#4f8cff' : '#fff'; octx.strokeStyle = '#4f8cff';
+    (m.mode === 'poly' ? m.pts : [a]).forEach((q, i) => { octx.beginPath(); octx.arc(q.x, q.y, (i === 0 ? (m.near ? 6 : 4) : 2.5) / z, 0, Math.PI * 2); octx.fill(); octx.stroke(); });
   }
 
+  // ----- The Selection panel, and the bar in Simple mode -----
+  const SEL_HINT = {
+    rect: 'Drag a box. Shift while dragging: square; Alt: from the middle.', ellipse: 'Drag an oval. Shift while dragging: circle; Alt: from the middle.',
+    lasso: 'Draw around what you want; letting go closes it.', poly: 'Click corner after corner. Enter or the first corner closes it; Backspace takes one back.',
+    magnetic: 'Trace roughly along an edge: the line clings to it. Letting go closes it.', wand: 'Click a colour to select the area of that colour.',
+  };
+  const SEL_ANY = ['selFlipH', 'selFlipV', 'selCopy', 'selCut', 'selDelete', 'selDup', 'selDone', 'selFill', 'selEdge', 'selInvert', 'selX', 'selY', 'selW', 'selH', 'selRot', 'sbCopy', 'sbDup', 'sbFlip', 'sbFill', 'sbDel', 'sbDone'];
+  const SEL_PIXELS = ['selGrow', 'selShrink', 'selSmooth', 'selFeather', 'selBorder', 'selToLayer', 'selCutLayer', 'selReset'];
   function updateSelPanel() {
-    const panel = $('selPanel');
-    panel.hidden = state.tool !== 'select' && !sel;
-    if (panel.hidden) return;
-    panel.querySelectorAll('[data-selmode]').forEach(b => b.classList.toggle('active', b.dataset.selmode === selMode));
-    $('wandTolRow').hidden = selMode !== 'wand';
-    const T = sel && sel.T;
+    const panel = $('selPanel'), on = state.tool === 'select' || !!sel, vec = vecSelOn(), any = !!sel || vec;
+    panel.hidden = !on;
+    $('selBar').hidden = state.tool !== 'select';
+    if (!on) return;
+    const mark = (b, x) => { b.classList.toggle('active', x); b.setAttribute('aria-pressed', x); };
+    document.querySelectorAll('[data-selmode]').forEach(b => mark(b, b.dataset.selmode === selSet.mode));
+    document.querySelectorAll('[data-selop]').forEach(b => mark(b, b.dataset.selop === selSet.op));
+    const onVec = isVector(curLayer());
+    panel.querySelectorAll('[data-for], [data-vec]').forEach(r => { r.hidden = !!(r.dataset.for && !r.dataset.for.split(' ').includes(selSet.mode)) || !!(r.dataset.vec && (r.dataset.vec === 'only') !== onVec); });
+    const T = sel && sel.T, list = vec ? vPicked() : [], r1 = v => Math.round(v * 10) / 10;
     $('selInfo').textContent = sel
-      ? `${sel.box.w}×${sel.box.h}` + (T.x || T.y ? `, moved ${T.x}, ${T.y}` : '') +
-        (T.sx !== 1 || T.sy !== 1 ? `, ${Math.round(Math.abs(T.sx) * 100)}%` : '') + (T.rot ? `, ${T.rot}°` : '') +
-        (T.sx < 0 ? ', flipped ⇋' : '') + (T.sy < 0 ? ', flipped ⇵' : '')
-      : (selMode === 'rect' ? 'Drag a box around what you want.' : 'Draw around what you want.') + ' Ctrl+A selects everything.';
-    ['selFlipH', 'selFlipV', 'selCopy', 'selCut', 'selDelete', 'selDone', 'selX', 'selY', 'selW', 'selH', 'selRot'].forEach(id => { $(id).disabled = !sel; });
-    document.querySelectorAll('[data-salign]').forEach(b => { b.disabled = !sel; });
+      ? `${sel.box.w}×${sel.box.h}` + (T.x || T.y ? `, moved ${r1(T.x)}, ${r1(T.y)}` : '') +
+        (T.sx !== 1 || T.sy !== 1 ? `, ${Math.round(Math.abs(T.sx) * 100)}%` + (Math.round(Math.abs(T.sx) * 100) !== Math.round(Math.abs(T.sy) * 100) ? ` × ${Math.round(Math.abs(T.sy) * 100)}%` : '') : '') +
+        (T.rot ? `, ${r1(T.rot)}°` : '') + (T.sx < 0 ? ', flipped ⇋' : '') + (T.sy < 0 ? ', flipped ⇵' : '') + (sel.empty ? ', empty area' : '')
+      : vec ? `${list.length} line${list.length === 1 ? '' : 's'} selected` : SEL_HINT[selSet.mode] + ' Ctrl+A selects everything.';
+    SEL_ANY.forEach(id => { $(id).disabled = !any; });
+    SEL_PIXELS.forEach(id => { $(id).disabled = !sel; });
+    $('selReselect').disabled = !lastArea;
+    document.querySelectorAll('[data-salign]').forEach(b => { b.disabled = !any; });
     const put = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
     if (sel) {
       const B = selBounds();
-      put('selX', Math.round(B.x * 10) / 10); put('selY', Math.round(B.y * 10) / 10);
-      put('selW', Math.round(sel.box.w * Math.abs(sel.T.sx) * 10) / 10); put('selH', Math.round(sel.box.h * Math.abs(sel.T.sy) * 10) / 10);
-      put('selRot', Math.round(sel.T.rot * 10) / 10);
+      put('selX', r1(B.x)); put('selY', r1(B.y));
+      put('selW', r1(sel.box.w * Math.abs(sel.T.sx))); put('selH', r1(sel.box.h * Math.abs(sel.T.sy)));
+      put('selRot', r1(sel.T.rot));
+    } else if (vec) {
+      const B = shapesBox(vsel.cel.vec, list);
+      put('selX', r1(B.x0)); put('selY', r1(B.y0)); put('selW', r1(B.x1 - B.x0)); put('selH', r1(B.y1 - B.y0)); put('selRot', 0);
     } else ['selX', 'selY', 'selW', 'selH', 'selRot'].forEach(id => put(id, ''));
     $('selPaste').disabled = !clipboard;
   }
-
-  $('selPanel').querySelectorAll('[data-selmode]').forEach(b => b.addEventListener('click', () => {
-    selMode = b.dataset.selmode;
-    if (marquee && marquee.mode === 'poly') { marquee = null; drawOverlay(); }
+  function markTool() {
+    const t = state.tool === 'select' && isLasso() ? 'lasso' : state.tool;
+    document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+  }
+  function setSelMode(m) {
+    selSet.mode = m;
+    if (LASSO_MODES.includes(m)) selSet.lasso = m; else selSet.shape = m;
+    if (marquee) { marquee = null; drawOverlay(); }
+    saveSelSet();
+    if (state.tool === 'select') markTool();
     updateSelPanel();
-  }));
+  }
+  const nextSelMode = () => { const L = isLasso() ? LASSO_MODES : SHAPE_MODES; setSelMode(L[(L.indexOf(selSet.mode) + 1) % L.length]); setStatus(SEL_HINT[selSet.mode]); };
+  document.querySelectorAll('[data-selmode]').forEach(b => b.addEventListener('click', () => setSelMode(b.dataset.selmode)));
+  document.querySelectorAll('[data-selop]').forEach(b => b.addEventListener('click', () => { selSet.op = b.dataset.selop; updateSelPanel(); }));
+  // settings: [element, name, and for numbers the range]
+  const SEL_FIELDS = [['selLassoSmooth', 'smooth', 0, 100], ['selFeatherPx', 'feather', 0, 200], ['selReach', 'reach', 2, 60], ['selContrast', 'contrast', 1, 100], ['selAmount', 'amount', 1, 200],
+    ['selAA', 'aa'], ['selTight', 'tight'], ['selAuto', 'auto'], ['selAllLayers', 'allLayers'], ['selContig', 'contig'], ['selKeep', 'keep'], ['selCenter', 'center'], ['selCrisp', 'crisp'], ['selPick', 'pick']];
+  function showSelSet() {
+    SEL_FIELDS.forEach(([id, k]) => { const el = $(id); if (el.type === 'checkbox') el.checked = selSet[k]; else el.value = selSet[k]; if ($(id + 'Val')) $(id + 'Val').textContent = selSet[k]; });
+    $('wandTol').value = state.wandTol;
+  }
+  SEL_FIELDS.forEach(([id, k, min, max]) => {
+    const el = $(id);
+    el.addEventListener(el.type === 'range' ? 'input' : 'change', () => {
+      if (el.type === 'checkbox') selSet[k] = el.checked;
+      else if (min === undefined) selSet[k] = el.value;
+      else {
+        if (el.value !== '' && Number.isFinite(+el.value)) selSet[k] = Math.max(min, Math.min(max, Math.round(+el.value)));
+        if (el.type === 'number') el.value = selSet[k];
+      }
+      if ($(id + 'Val')) $(id + 'Val').textContent = selSet[k];
+      saveSelSet();
+      if (k === 'crisp' && sel) render();
+    });
+  });
+  showSelSet();
+  $('selDefaults').onclick = () => {
+    Object.assign(selSet, SEL_DEFAULT, { mode: selSet.mode, lasso: selSet.lasso, shape: selSet.shape });
+    state.wandTol = SEL_DEFAULT.tol;
+    saveSelSet(); showSelSet(); updateSelPanel();
+    if (sel) render();
+    setStatus('Selection settings are back to normal');
+  };
+
   // the box around the selection as it is now (turned and scaled), on the stage
   function selBounds() {
     const g = selGeom(sel), C = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => g.toWorld(a * g.hw, b * g.hh));
     const xs = C.map(q => q.x), ys = C.map(q => q.y), x = Math.min(...xs), y = Math.min(...ys);
     return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
   }
+  function setVecValue(id, v) { // the same boxes for picked vector lines
+    const B = shapesBox(vsel.cel.vec, vPicked()), cx = (B.x0 + B.x1) / 2, cy = (B.y0 + B.y1) / 2;
+    if (id === 'selX') transformPicked('Move lines', [1, 0, 0, 1, v - B.x0, 0], 0);
+    else if (id === 'selY') transformPicked('Move lines', [1, 0, 0, 1, 0, v - B.y0], 0);
+    else if (id === 'selRot') {
+      if (!v) return;
+      const t = v * Math.PI / 180, co = Math.cos(t), si = Math.sin(t);
+      transformPicked('Rotate', [co, si, -si, co, cx - co * cx + si * cy, cy - si * cx - co * cy], v);
+    } else if (v > 0) {
+      const k = v / (id === 'selW' ? B.x1 - B.x0 : B.y1 - B.y0), sx = id === 'selW' || selSet.keep ? k : 1, sy = id === 'selH' || selSet.keep ? k : 1;
+      transformPicked('Scale lines', [sx, 0, 0, sy, B.x0 - sx * B.x0, B.y0 - sy * B.y0], 0);
+    }
+  }
   function setSelValue(id) {
-    if (!sel) return;
-    const v = +$(id).value, T = sel.T;
+    const v = +$(id).value, vec = vecSelOn();
+    if (!sel && !vec) return;
     if ($(id).value === '' || !Number.isFinite(v)) { updateSelPanel(); return; }
-    const B = selBounds();
+    if (vec) { setVecValue(id, v); return; }
+    const T = sel.T, B = selBounds();
+    selStep();
     if (id === 'selX') T.x += v - B.x;
     if (id === 'selY') T.y += v - B.y;
-    if (id === 'selW' && v > 0) T.sx = Math.sign(T.sx || 1) * v / sel.box.w;
-    if (id === 'selH' && v > 0) T.sy = Math.sign(T.sy || 1) * v / sel.box.h;
+    if (id === 'selW' && v > 0) { const s = Math.sign(T.sx || 1) * v / sel.box.w; if (selSet.keep) T.sy *= s / T.sx; T.sx = s; }
+    if (id === 'selH' && v > 0) { const s = Math.sign(T.sy || 1) * v / sel.box.h; if (selSet.keep) T.sx *= s / T.sy; T.sy = s; }
     if (id === 'selRot') T.rot = v;
     if (id === 'selW' || id === 'selH') { const B2 = selBounds(); T.x += B.x - B2.x; T.y += B.y - B2.y; } // keep the top-left corner
     render();
@@ -7506,28 +8148,47 @@
   }
   ['selX', 'selY', 'selW', 'selH', 'selRot'].forEach(id => {
     $(id).addEventListener('change', () => setSelValue(id));
-    $(id).addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); setSelValue(id); } });
+    $(id).addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); $(id).blur(); } });
   });
   document.querySelectorAll('[data-salign]').forEach(b => b.addEventListener('click', () => {
+    if (vecSelOn()) {
+      const B = shapesBox(vsel.cel.vec, vPicked()), { dx, dy } = alignDelta({ x: B.x0, y: B.y0, w: B.x1 - B.x0, h: B.y1 - B.y0 }, b.dataset.salign);
+      transformPicked('Align', [1, 0, 0, 1, dx, dy], 0);
+      return;
+    }
     if (!sel) return;
     const { dx, dy } = alignDelta(selBounds(), b.dataset.salign);
+    selStep();
     sel.T.x += dx; sel.T.y += dy;
     render();
     updateSelPanel();
   }));
-  $('selFlipH').onclick = () => { if (sel) { sel.T.sx *= -1; render(); updateSelPanel(); } };
-  $('selFlipV').onclick = () => { if (sel) { sel.T.sy *= -1; render(); updateSelPanel(); } };
-  $('selCopy').onclick = () => copySelection();
-  $('selCut').onclick = () => { if (copySelection()) { deleteSelection('Cut'); setStatus('Cut. Paste with Ctrl+V.'); } };
-  $('selDelete').onclick = () => deleteSelection();
-  $('selPaste').onclick = () => { if (clipboard) pasteCanvas(clipboard.canvas, { x: clipboard.x, y: clipboard.y }); };
-  $('selDone').onclick = () => dropSelection();
-
-  // Anything you click outside the canvas and the Selection panel puts the selection down first,
-  // so every other command sees the finished drawing.
-  document.addEventListener('pointerdown', e => {
+  // Flip what you see: left-right or up-down on the stage, also when the piece is turned
+  function flipSelection(h) {
+    if (vecSelOn()) { flipPicked(h); return; }
     if (!sel) return;
-    if (e.target === stage || e.target.closest('#selPanel')) return;
+    selStep();
+    if (h) sel.T.sx *= -1; else sel.T.sy *= -1;
+    sel.T.rot = -sel.T.rot || 0;
+    render();
+    updateSelPanel();
+  }
+  Object.entries({
+    selFlipH: () => flipSelection(true), selFlipV: () => flipSelection(false), selCopy: copySelection, selCut: cutSelection, selDelete: () => deleteSelection(), selPaste: pasteClip,
+    selDup: () => duplicateSelection(), selDone: deselect, selFill: () => paintSelection(false), selEdge: () => paintSelection(true), selToLayer: () => selectionToLayer(false), selCutLayer: () => selectionToLayer(true),
+    selGrow: () => refineSelection('grow'), selShrink: () => refineSelection('shrink'), selSmooth: () => refineSelection('smooth'), selFeather: () => refineSelection('feather'), selBorder: () => refineSelection('border'),
+    selInvert: () => refineSelection('invert'), selAll: selectAll, selReselect: reselect,
+    selReset: () => { if (!sel) return; selStep(); Object.assign(sel.T, identSel()); render(); updateSelPanel(); },
+    sbCopy: copySelection, sbDup: () => duplicateSelection(), sbFlip: () => flipSelection(true), sbFill: () => paintSelection(false), sbDel: () => deleteSelection(), sbDone: deselect, sbMore: () => openSimpleSettings(),
+  }).forEach(([id, fn]) => { $(id).onclick = () => { fn(); }; });
+
+  // Anything you click outside the canvas and the panels that work on a selection puts it down
+  // first, so every other command sees the finished drawing.
+  const SEL_KEEP = '#selPanel, #selBar, #xfPanel, #brushPanel, #brushOptPanel, #shapeOptPanel, #fillOptPanel, #lineOptPanel, .tool, .dock-tabs, .dock-resize, #ssRail, #ssPop, #btnZoomIn, #btnZoomOut, #btnZoomFit, #btnRotL, #btnRotR, #viewRotVal';
+  document.addEventListener('pointerdown', e => {
+    if (!sel || e.target === stage || (e.target.closest && e.target.closest(SEL_KEEP))) return;
+    const area = $('stageArea'), r = area.getBoundingClientRect(); // (its scroll bars only move the view)
+    if (e.target === area && (e.clientX > r.left + area.clientWidth || e.clientY > r.top + area.clientHeight)) return;
     dropSelection();
   }, true);
 
@@ -9120,14 +9781,15 @@
       return [co, si, -si, co, cx - co * cx + si * cy, cy - si * cx - co * cy];
     }
     // the side that stays put (Alt: the centre)
-    const ax = e.altKey ? cx : hx > 0 ? B.x0 : B.x1, ay = e.altKey ? cy : hy > 0 ? B.y0 : B.y1;
+    const mid = !!d.center !== e.altKey, keep = d.keep === undefined ? e.shiftKey : d.keep !== e.shiftKey; // (the Select tool brings its own settings)
+    const ax = mid ? cx : hx > 0 ? B.x0 : B.x1, ay = mid ? cy : hy > 0 ? B.y0 : B.y1;
     if (kind === 'edge' && (e.ctrlKey || e.metaKey)) { // slant
       if (hy) { const k = (p.x - p0.x) / ((hy > 0 ? B.y1 : B.y0) - ay || 1); return [1, 0, k, 1, -k * ay, 0]; }
       const k = (p.y - p0.y) / ((hx > 0 ? B.x1 : B.x0) - ax || 1); return [1, k, 0, 1, 0, -k * ax];
     }
     const ex = hx > 0 ? B.x1 : B.x0, ey = hy > 0 ? B.y1 : B.y0;
     let sx = hx ? (p.x - ax) / ((ex - ax) || 1) : 1, sy = hy ? (p.y - ay) / ((ey - ay) || 1) : 1;
-    if (kind === 'corner' && e.shiftKey) { const m = Math.max(Math.abs(sx), Math.abs(sy)); sx = Math.sign(sx || 1) * m; sy = Math.sign(sy || 1) * m; }
+    if (kind === 'corner' && keep) { const m = Math.max(Math.abs(sx), Math.abs(sy)); sx = Math.sign(sx || 1) * m; sy = Math.sign(sy || 1) * m; }
     return [sx, 0, 0, sy, ax - sx * ax, ay - sy * ay];
   }
   // Apply a transform to one line: points move, curve handles turn and stretch with it.
@@ -12805,12 +13467,14 @@ canvas{max-width:100vw;max-height:100vh;display:block}
 
   // ---------- Controls ----------
   function setTool(t) {
+    if (t === 'lasso') { if (!isLasso()) setSelMode(selSet.lasso); t = 'select'; }
+    else if (t === 'select' && isLasso()) setSelMode(selSet.shape);
     if (pen && t !== 'pen') finishPen(false);
     if (t === 'camera' && editing) { setStatus('The camera belongs to the main timeline. Click Done to leave the symbol first.'); return; }
     const painting = ['brush', 'eraser', 'pencil', 'deco'].includes(t);
     if (t !== 'select') {
       if (sel) { // switching from a selection to a brush or the eraser: they only paint inside it
-        if (painting && selUnchanged(sel)) { paintMask = { layer: sel.layer, frame: sel.frame, box: { ...sel.box }, pts: sel.pathPts, mask: sel.mask }; setTimeout(() => setStatus('Painting and erasing only inside the selection. Pick another tool (or press Esc) to paint anywhere again.'), 0); }
+        if (painting) { const a = selAreaNow(); paintMask = { layer: sel.layer, frame: sel.frame, mask: alphaCanvas(a, state.w, state.h), outline: outlineOf(a, state.w, state.h, 0, 0) }; setTimeout(() => setStatus('Painting and erasing only inside the selection. Pick another tool (or press Esc) to paint anywhere again.'), 0); }
         dropSelection();
       }
       marquee = null;
@@ -12830,7 +13494,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (t === 'camera') setStatus('Camera: you now see what will be exported. Drag to pan, Shift+drag to zoom, Alt+drag to rotate.');
     scheduleRender();
     renderTimeline(); // shows or hides the camera row
-    document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+    markTool();
     stage.style.cursor = t === 'picker' ? 'copy' : t === 'fill' ? 'cell' : t === 'move' || t === 'camera' ? 'move' : t === 'text' ? 'text' : t === 'points' || t === 'bone' ? 'default' : t === 'hand' ? 'grab' : t === 'zoom' ? 'zoom-in' : (t === 'brush' || t === 'eraser') ? '' : 'crosshair';
     stage.classList.toggle('ring-cursor', t === 'brush' || t === 'eraser'); // the size circle is the cursor, so no + on top of it
     if (t === 'hand') setStatus('Hand: drag to move the view (Shift+drag turns it). You can also hold Space, or drag with the middle mouse button, with any tool.');
@@ -13010,7 +13674,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     setStatus(`Saved the brush "${name.trim()}"`);
   };
   $('lockFill').addEventListener('change', e => { state.lockFill = e.target.checked; });
-  $('wandTol').addEventListener('change', e => { state.wandTol = Math.max(0, Math.min(255, +e.target.value || 0)); });
+  $('wandTol').addEventListener('change', e => { state.wandTol = Math.max(0, Math.min(255, +e.target.value || 0)); e.target.value = state.wandTol; saveSelSet(); });
   $('size').addEventListener('input', e => setSize(+e.target.value));
   $('alpha').addEventListener('input', e => {
     state.alpha = +e.target.value / 100;
@@ -13202,7 +13866,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!typing && state.tool === 'points' && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') { e.preventDefault(); pickAllLines(); return; }
     if (!typing && handleSelectionKey(e)) return;
     // any other key (play, next frame, save…) puts a floating selection down first
-    if (sel && !typing && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) && !(!e.ctrlKey && !e.metaKey && !e.altKey && ['brush', 'eraser', 'pencil', 'deco'].includes(TOOL_KEYS[e.key.toLowerCase()]))) dropSelection(); // (a brush key keeps it, to paint inside it)
+    if (sel && !typing && !keepsSelection(e)) dropSelection(); // (a brush key keeps it, to paint inside it)
     if (!typing && !$('newDialog').open && runShortcut(e)) return;
     if (e.key === 'T' && e.shiftKey && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { openTweenDialog(); return; }
     const k = e.key.toLowerCase();
@@ -13290,7 +13954,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!l) return null;
     if (sel && sel.layer === l && sel.frame === state.frame) return { kind: 'sel', what: 'the selection' };
     if (l.inst && state.frame >= l.inst.start && state.frame <= l.inst.end) return { kind: 'inst', layer: l, what: `the symbol copy "${l.name}"` };
-    if (state.tool === 'points' && vsel && vsel.cel === l.cels[state.frame] && vPicked().length) return { kind: 'vec', layer: l, list: vPicked(), what: `${vPicked().length} picked line${vPicked().length === 1 ? '' : 's'}` };
+    if (['points', 'select'].includes(state.tool) && vsel && vsel.cel === l.cels[state.frame] && vPicked().length) return { kind: 'vec', layer: l, list: vPicked(), what: `${vPicked().length} picked line${vPicked().length === 1 ? '' : 's'}` };
     const T = l.type !== 'folder' && !l.skin && !tweenAt(l, state.frame) ? ftTarget(l, state.frame) : null;
     if (T) return { kind: T.kind === 'vec' ? 'vec' : 'pix', layer: l, list: T.list, T, what: T.kind === 'vec' ? 'every line on this frame' : 'the drawing on this frame' };
     return null;
@@ -13314,7 +13978,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const about = (cx, cy) => [L[0], L[1], L[2], L[3], cx - L[0] * cx - L[2] * cy, cy - L[1] * cx - L[3] * cy];
     if (t.kind === 'sel') {
       if (skew) setStatus('A selection can be scaled, turned and flipped; skew works on vector lines and drawings');
-      sel.T.sx *= sx; sel.T.sy *= sy; sel.T.rot = Math.round(sel.T.rot + rot); render(); updateSelPanel(); return;
+      if (flip) { flipSelection(flip === 'h'); return; }
+      selStep();
+      sel.T.sx *= sx; sel.T.sy *= sy; sel.T.rot = Math.round((sel.T.rot + rot) * 10) / 10; render(); updateSelPanel(); return;
     }
     if (t.kind === 'inst') {
       const l = t.layer, k0 = instAt(l.inst, state.frame), s2 = Math.max(0.01, k0.s * Math.sqrt(Math.abs(sx * sy)));
@@ -14183,8 +14849,10 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   Object.entries(TOOL_KEYS).forEach(([k, tool]) => {
     const b = document.querySelector(`.tool[data-tool="${tool}"]`);
     const label = b ? b.title.split(' (')[0] : tool;
-    KEY_CMDS.push({ id: 'tool-' + tool, group: 'Tools', label, def: k.toUpperCase(), run: () => setTool(tool), tool });
+    KEY_CMDS.push({ id: 'tool-' + tool, group: 'Tools', label, def: k.toUpperCase(), run: () => (tool === 'select' && state.tool === 'select' && !isLasso() ? nextSelMode() : setTool(tool)), tool });
   });
+  // pressing the key again goes to the next kind: freehand, polygon, magnetic (and box, oval, wand for S)
+  KEY_CMDS.push({ id: 'tool-lasso', group: 'Tools', label: 'Lasso', def: 'Shift+S', run: () => (state.tool === 'select' && isLasso() ? nextSelMode() : setTool('lasso')), tool: 'lasso' });
   const KEY_DEFAULTS = new Set(KEY_CMDS.map(c => c.def));
   let keyOver = {};
   try { keyOver = JSON.parse(localStorage.getItem(KEYS_KEY) || '{}') || {}; } catch (e) { keyOver = {}; }
@@ -14622,8 +15290,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       $('ssTool-' + t).onclick = () => {
         if (t === 'shapes') { showPop($('ssTool-shapes'), SS_SHAPES.map(([k, n]) => [n, () => setTool(k)])); return; }
         if (state.tool === t && ['brush', 'pencil', 'eraser'].includes(t)) { showBrushPanel(t); return; } // a second tap: its quick settings
-        if (state.tool === t && ['fill', 'text'].includes(t)) { openSimpleSettings(); return; }
-        setTool(t);
+        if (state.tool === t && ['fill', 'text', 'select'].includes(t)) { openSimpleSettings(); return; }
+        setTool(t === 'select' ? 'lasso' : t);
       };
     });
     $('ssColor').onclick = () => showColors();
