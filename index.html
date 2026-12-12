@@ -102,15 +102,8 @@
         <button data-selop="new" title="Start a new selection each time">□<small>New</small></button>
         <button data-selop="add" title="Add to the selection">＋<small>Add</small></button>
         <button data-selop="subtract" title="Take away from the selection">－<small>Cut out</small></button>
-      </div>
-      <div class="sel-bar-row">
-        <button id="sbCopy" title="Copy">⧉<small>Copy</small></button>
-        <button id="sbDup" title="Duplicate">❐<small>Duplicate</small></button>
-        <button id="sbFlip" title="Flip left-right">⇋<small>Flip</small></button>
-        <button id="sbFill" title="Fill with the current colour">◧<small>Fill</small></button>
-        <button id="sbDel" title="Delete">✕<small>Delete</small></button>
-        <button id="sbDone" title="Put the selection down">✓<small>Done</small></button>
-        <button id="sbMore" title="All selection settings">⚙<small>Settings</small></button>
+        <i></i>
+        <button id="sbMore" title="All selection settings (or double-tap the lasso)">⚙<small>Settings</small></button>
       </div>
     </div>
     <aside class="dock" id="dock">
@@ -125,6 +118,7 @@
         <button id="dockCollapseAll" title="Fold every section to its title">Fold all</button>
         <button id="dockHide" title="Hide the panels (F4)">⟩</button>
       </div>
+      <div class="dock-tool" id="dockToolHead" hidden><b id="dockToolName"></b><button type="button" id="dockToolAll" title="Show every section of the Properties panel">All properties</button></div>
       <div class="dock-body" id="dockBody" data-show="props">
         <div class="tween-panel props" id="docPanel">
           <div class="tp-title">Document</div>
@@ -563,6 +557,14 @@
             <button id="selBorder" title="Select only a band along the edge">Border</button>
           </div>
 
+          <span class="vp-sub">Handles</span>
+          <div class="seg seg3" role="group" aria-label="What the handles do">
+            <button data-seledit="box" title="Move, scale and turn">Transform</button>
+            <button data-seledit="distort" title="Drag each corner on its own, or a side to slant it">Distort</button>
+            <button data-seledit="warp" title="Bend it with a grid of points">Warp</button>
+          </div>
+          <label data-vec="no" title="More points bend smaller parts">Warp points <select id="selGrid"><option value="3">3 × 3</option><option value="4">4 × 4</option><option value="5">5 × 5</option></select></label>
+
           <span class="vp-sub">Position and size</span>
           <div class="tp-fields sel-fields">
             <label>X <input type="number" id="selX" step="1"></label>
@@ -705,6 +707,23 @@
     </aside>
     <button class="dock-show" id="dockShow" title="Show the panels (F4)" hidden>⟨ Properties</button>
     <button class="dock-show tools-show" id="toolsShow" title="Show the tools (Shift+F2)" hidden>Tools ⟩</button>
+  </div>
+
+  <div class="sel-pop" id="selPop" role="toolbar" aria-label="What to do with the selection" hidden>
+    <div>
+      <button id="sbDel" class="danger" title="Delete (Delete)"><svg class="sel-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5"/></svg><small>Delete</small></button>
+      <button data-seledit="box" title="Transform: move, scale and turn"><svg class="sel-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12"/><path d="M4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z" fill="currentColor"/></svg><small>Transform</small></button>
+      <button data-seledit="distort" title="Distort: drag each corner on its own"><svg class="sel-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l16-3-3 16-10-3z"/></svg><small>Distort</small></button>
+      <button data-seledit="warp" title="Warp: bend it with a grid of points"><svg class="sel-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6c5-3 11 3 16 0v12c-5 3-11-3-16 0zM4 12c5-3 11 3 16 0M12 6v12"/></svg><small>Warp</small></button>
+      <button id="sbDone" title="Put the selection down (Enter)"><svg class="sel-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5L19 7"/></svg><small>Done</small></button>
+    </div>
+    <div>
+      <button id="sbCopy" title="Copy (Ctrl+C)"><svg class="sel-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="1.500"/><path d="M5 16V5.500A1.500 1.500 0 0 1 6.500 4H15"/></svg><small>Copy</small></button>
+      <button id="sbDup" title="Duplicate (Ctrl+Shift+D)"><svg class="sel-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="1.500"/><path d="M5 16V5.500A1.500 1.500 0 0 1 6.500 4H15M13.500 11v6M10.500 14h6"/></svg><small>Duplicate</small></button>
+      <button id="sbFlip" title="Flip left-right"><svg class="sel-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M9 7L3 18h6zM15 7l6 11h-6z"/></svg><small>Flip</small></button>
+      <button id="sbFill" title="Fill with the current colour"><svg class="sel-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l7-7 7 7-7 7zM5 12h14M20 16s1.500 2 1.500 3a1.500 1.500 0 0 1-3 0c0-1 1.500-3 1.500-3z"/></svg><small>Fill</small></button>
+      <button id="spMore" title="More"><svg class="sel-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.200"/><circle cx="12" cy="12" r="1.200"/><circle cx="19" cy="12" r="1.200"/></svg><small>More</small></button>
+    </div>
   </div>
 
   <section class="timeline" id="timelinePanel">
@@ -1194,6 +1213,32 @@
       <menu>
         <button value="cancel">Cancel</button>
         <button value="ok" class="primary">OK</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="tlSetDialog" class="ts-dialog">
+    <form method="dialog">
+      <h3>Timeline settings</h3>
+      <div class="ts-grid">
+        <label>Speed (frames a second) <input type="number" id="tsFps" min="1" max="60"></label>
+        <label>Length (frames) <input type="number" id="tsLen" min="1" max="10000"></label>
+        <p class="hint" id="tsTime"></p>
+        <label class="check"><input type="checkbox" id="tsLoop"> Play again from the start</label>
+        <button type="button" id="tsRange">Play every frame (clear the play range)</button>
+        <h4 data-full>How the timeline looks</h4>
+        <label data-full>Frame size <select id="tsWidth"></select></label>
+        <label class="check" data-full><input type="checkbox" id="tsShort"> Short rows</label>
+        <label class="check" data-full><input type="checkbox" id="tsPreview"> Pictures in the frames</label>
+        <h4>Onion skin</h4>
+        <label class="check"><input type="checkbox" id="tsOnion"> Show the frames around this one</label>
+        <label>Frames before <input type="number" id="tsBefore" min="0" max="30"></label>
+        <label>Frames after <input type="number" id="tsAfter" min="0" max="30"></label>
+        <label>Strength <span class="sel-range"><input type="range" id="tsStrength" min="5" max="80"><b id="tsStrengthVal"></b></span></label>
+      </div>
+      <menu>
+        <button type="button" id="tsDoc">Stage size…</button>
+        <button value="ok" class="primary">Done</button>
       </menu>
     </form>
   </dialog>

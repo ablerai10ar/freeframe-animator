@@ -1205,3 +1205,37 @@ body.simple .sel-bar:not([hidden]) { display: flex; flex-direction: column; gap:
 .sel-ic { width: 15px; height: 15px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .sel-bar .sel-ic, .tool .sel-ic { width: 20px; height: 20px; }
 @media (max-width: 820px) { body.simple .sel-bar:not([hidden]) { left: 62px; right: 6px; transform: none; max-width: none; } .sel-bar-row { justify-content: flex-start; } .sel-bar button { min-width: 46px; } }
+
+/* ---------- One tool's settings in the Properties panel (double-tap a tool) ---------- */
+.dock-tool { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.dock-tool[hidden] { display: none; }
+.dock-tool button { font-size: 11px; padding: 3px 8px; }
+#dockBody[data-tool] > .tween-panel:not(.for-tool) { display: none !important; }
+.tool, .ss-tool, .ss-frame, .tl-header, .tl-scroll, .sel-pop button, .sel-bar button { touch-action: manipulation; }
+.ss-frames { touch-action: pan-x; }
+/* ---------- The buttons beside a selection ---------- */
+.sel-pop { position: fixed; z-index: 25; left: 0; top: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; width: max-content; max-width: calc(100vw - 16px); padding: 4px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 26px rgba(0, 0, 0, .4); -webkit-user-select: none; user-select: none; }
+.sel-pop[hidden] { display: none; }
+.sel-pop > div { display: flex; gap: 2px; }
+.sel-pop button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 54px; height: 42px; padding: 3px 4px; border: 0; border-radius: 8px; background: none; color: var(--text); }
+.sel-pop button small { font-size: 10px; line-height: 1; color: var(--muted); }
+.sel-pop .sel-ic { width: 18px; height: 18px; }
+.sel-pop button:hover:not(:disabled) { background: var(--panel2); }
+.sel-pop button.active { background: var(--accent); color: #fff; } .sel-pop button.active small { color: #fff; }
+.sel-pop button.danger { color: #ef4444; }
+.sel-pop button:disabled { opacity: .35; }
+@media (max-width: 480px) { .sel-pop { max-width: calc(100vw - 74px); } .sel-pop button { min-width: 50px; } }
+/* ---------- Menus and the Timeline settings ---------- */
+.ctx-menu { max-height: calc(100vh - 8px); overflow-y: auto; }
+@media (pointer: coarse) { .ctx-menu button { padding: 9px 10px; font-size: 14px; } }
+.ss-pop { max-height: calc(100vh - 16px); overflow-y: auto; }
+.ts-dialog form { min-width: 320px; }
+.ts-grid { display: flex; flex-direction: column; gap: 8px; }
+.ts-grid [hidden] { display: none !important; }
+.ts-grid h4 { margin: 8px 0 0; font-size: 12px; color: var(--muted); font-weight: 600; }
+.ts-grid label { display: grid; grid-template-columns: 1fr 130px; align-items: center; gap: 10px; }
+.ts-grid label.check { display: flex; justify-content: flex-start; }
+.ts-grid label > :is(input:not([type=checkbox]), select) { width: 100%; }
+.ts-grid .sel-range { display: flex; align-items: center; gap: 6px; } .ts-grid .sel-range input { flex: 1; min-width: 0; }
+.ts-grid p.hint { margin: -4px 0 0; text-align: right; }

@@ -5283,9 +5283,66 @@
       if (key || blank) items.push([key ? 'Remove keyframe (keep the frames)' : 'Remove blank keyframe (keep the frames)', 'Shift+F6', clearKeyframe, isKey(l, f) || isBlankKey(l, f)]);
       items.push(['Remove frame', 'Shift+F5', removeFramesSel, true]);
     }
-    items.push('-', ['More…', 'right-click', () => showFrameMenu(x, y), true]);
+    const tw = inside ? tweenAt(l, f) : null;
+    items.push('-',
+      ['Copy frames', 'Ctrl+Alt+C', () => copyFramesSel(false), inside], ['Cut frames', 'Ctrl+Alt+X', () => copyFramesSel(true), inside], ['Paste frames', 'Ctrl+Alt+V', pasteFramesSel, !!frameClip], '-',
+      tw ? ['Remove tween', '', () => (tw.shape ? removeShapeTween(false) : removeTween(false)), true] : ['Create motion tween…', 'Shift+T', () => openTweenDialog(), inside && !l.skin && !l.inst],
+      ...(!tw && inside && isVector(l) && !l.skin ? [['Create shape tween', '', () => createShapeTween(), true]] : []),
+      [labelAt(f) ? 'Change frame label…' : 'Add frame label…', '', () => editLabel(f), !editing],
+      ['Add a sound here…', '', () => $('btnAddSound').click(), true], '-',
+      ['Layer settings…', '', () => showLayerProps(l), true], ['Timeline settings…', '', openTimelineSettings, true], ['More…', 'right-click', () => showFrameMenu(x, y), true]);
     showMenu(x, y, items);
   }
+  // Two quick taps in the same place, with a finger, a pen or a mouse
+  function onDoubleTap(el, ok, fn) {
+    let last = null;
+    el.addEventListener('pointerup', e => {
+      if (e.button || !ok(e.target)) { last = null; return; }
+      const now = performance.now(), twice = last && now - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24;
+      last = twice ? null : { t: now, x: e.clientX, y: e.clientY };
+      if (twice) setTimeout(() => fn(e), 0);
+    });
+  }
+  onDoubleTap(tlHeader, () => true, openTimelineSettings); // the ruler
+  onDoubleTap(tlScroll, t => !t.closest('.cell, .clip, .tl-header, .tl-onion, .on-knob') , openTimelineSettings); // the empty part
+  onDoubleTap(tlGrid, t => !!t.closest('.clip'), () => { if (selSound) openToolSettings(['soundPanel'], 'Sound settings'); });
+
+  // ----- Timeline settings -----
+  function openTimelineSettings() {
+    stopPlay();
+    const d = $('tlSetDialog');
+    $('tsFps').value = state.fps; $('tsLen').value = state.frameCount; $('tsLoop').checked = $('loop').checked;
+    $('tsWidth').innerHTML = TL_WIDTHS.map((w, i) => `<option value="${w}">${['Tiny', 'Small', 'Normal', 'Medium', 'Large'][i] || w}</option>`).join('');
+    $('tsWidth').value = FW; $('tsShort').checked = tlView2.short; $('tsPreview').checked = tlView2.preview;
+    $('tsOnion').checked = $('onion').checked; $('tsBefore').value = onionSet.before; $('tsAfter').value = onionSet.after; $('tsStrength').value = Math.round(onionSet.alpha * 100); $('tsStrengthVal').textContent = $('tsStrength').value + '%';
+    $('tsRange').hidden = !state.range;
+    tsTime();
+    d.querySelectorAll('[data-full]').forEach(x => { x.hidden = simpleOn; }); // (the frame strip has no such settings)
+    if (!d.open) d.showModal();
+  }
+  const tsTime = () => { $('tsTime').textContent = `${(state.frameCount / state.fps).toFixed(2)} seconds`; };
+  // How long the animation is: longer adds empty time at the end, shorter cuts the frames there off every layer
+  function setLength(n) {
+    n = Math.max(1, Math.min(10000, Math.round(n)));
+    if (!Number.isFinite(n) || n === state.frameCount) return;
+    if (n > state.frameCount) frameEdit('Animation length', () => n);
+    else { const f = Math.min(state.frame, n - 1); tlSel = { a: { row: 0, f: n }, b: { row: tlOrder.length - 1, f: state.frameCount - 1 } }; removeFramesSel(); tlSel = null; state.frame = f; }
+    refresh();
+    if (state.frameCount > n) setStatus('A locked layer keeps the animation longer: unlock it first');
+  }
+  const tsOn = (id, fn) => $(id).addEventListener('change', () => { fn($(id)); tsTime(); });
+  tsOn('tsFps', el => { $('fps').value = el.value; $('fps').dispatchEvent(new Event('change')); el.value = state.fps; });
+  tsOn('tsLen', el => { if (el.value !== '') setLength(+el.value); el.value = state.frameCount; });
+  tsOn('tsLoop', el => { if ($('loop').checked !== el.checked) $('loop').click(); });
+  tsOn('tsWidth', el => { FW = +el.value; saveTlPrefs(); renderTimeline(); });
+  tsOn('tsShort', el => { tlView2.short = el.checked; if (el.checked) { tlView2.preview = false; $('tsPreview').checked = false; } saveTlPrefs(); renderTimeline(); });
+  tsOn('tsPreview', el => { tlView2.preview = el.checked; if (el.checked) { tlView2.short = false; $('tsShort').checked = false; FW = TL_WIDTHS[TL_WIDTHS.length - 1]; $('tsWidth').value = FW; } saveTlPrefs(); renderTimeline(); });
+  tsOn('tsOnion', el => { if ($('onion').checked !== el.checked) $('onion').click(); });
+  [['tsBefore', 'onBefore'], ['tsAfter', 'onAfter'], ['tsStrength', 'onAlpha']].forEach(([id, to]) => $(id).addEventListener('input', () => {
+    showOnionUI(); $(to).value = $(id).value; readOnionUI(); $('tsOnion').checked = true; $('tsStrengthVal').textContent = $('tsStrength').value + '%';
+  }));
+  $('tsRange').onclick = () => { setPlayRange(null); $('tsRange').hidden = true; };
+  $('tsDoc').onclick = () => { $('tlSetDialog').close(); openDoc(); };
 
   // Dragging a keyframe or blank keyframe moves where it starts: the frames before it stretch or
   // shrink to meet it. It can't pass the keyframe before it or swallow the next one.
@@ -6235,7 +6292,9 @@
     if (name === 'timeline') return document.querySelector('.tl-body').getBoundingClientRect().height / uiScale;
     return $(P.el).getBoundingClientRect().width / uiScale;
   }
+  var toolSet = null; // the Properties panel shows one tool's settings: { opened: it was closed before }
   function togglePanel(name, show) {
+    if (name === 'dock' && toolSet && !(show === undefined ? !dockOpen() : show)) clearToolPanels();
     if (simpleOn && name === 'dock') { // Simple mode: the full Properties panel slides over the canvas; ⟩ and F4 close it again
       const open = show === undefined ? !document.body.classList.contains('ss-more') : !!show;
       document.body.classList.toggle('ss-more', open);
@@ -6750,7 +6809,7 @@
     if (boneDrag) { boneDrag.p = lastPointer; drawOverlay(); return; }
     if (skinDrag) { dragSkin(e); return; }
     if (marquee || selDrag) { dragSelect(e); return; }
-    if (state.tool === 'select') { if (vdrag) dragPoints(e); else stage.style.cursor = selCursor(lastPointer); return; }
+    if (state.tool === 'select') { if (vdrag) dragPoints(e); else if (ftDrag) dragFree(e); else stage.style.cursor = selCursor(lastPointer); return; }
     if (xform) { dragXform(e); return; }
     if (ftDrag) { dragFree(e); return; }
     if (wDrag) { dragWidth(e); return; }
@@ -7043,11 +7102,13 @@
   //           alpha + mask (the area, as numbers and as a canvas; none for a pasted picture),
   //           T: {x,y,sx,sy,rot}, hist (earlier T's, for Ctrl+Z), before (the drawing before
   //           selecting), label (undo name), changed, acted (made by an edit that Ctrl+Z takes back) }
+  //   mesh = { n, P } after Distort or Warp: n × n points the piece is stretched through, from its centre
   let sel = null, marquee = null, selDrag = null;
+  let selEdit = 'box'; // what dragging a handle does: 'box' (move, scale, turn), 'distort' or 'warp'
   const SEL_KEY = 'freeframe-select', LASSO_MODES = ['lasso', 'poly', 'magnetic'], SHAPE_MODES = ['rect', 'ellipse', 'wand'];
   const SEL_DEFAULT = {
     mode: 'rect', lasso: 'lasso', shape: 'rect', op: 'new', smooth: 20, feather: 0, aa: true, tight: true, auto: true,
-    allLayers: false, contig: true, reach: 14, contrast: 12, pick: 'touch', keep: true, center: false, crisp: false, amount: 4, tol: 24,
+    allLayers: false, contig: true, reach: 14, contrast: 12, pick: 'touch', keep: true, center: false, crisp: false, amount: 4, tol: 24, grid: 4,
   };
   const selSet = { ...SEL_DEFAULT };
   try {
@@ -7068,7 +7129,7 @@
 
   const identSel = () => ({ x: 0, y: 0, sx: 1, sy: 1, rot: 0 });
   const sameT = (a, b) => a.x === b.x && a.y === b.y && a.sx === b.sx && a.sy === b.sy && a.rot === b.rot;
-  const selUnchanged = s => !s.changed && sameT(s.T, identSel());
+  const selUnchanged = s => !s.changed && !s.mesh && sameT(s.T, identSel());
 
   function selGeom(s) {
     const r = s.T.rot * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r);
@@ -7096,7 +7157,120 @@
     draw(ctx);
     ctx.restore();
   }
-  const drawFloat = (ctx, s) => withSelT(ctx, s, c => c.drawImage(s.float, -s.box.w / 2, -s.box.h / 2));
+  const drawFloat = (ctx, s) => {
+    if (s.mesh) { const m = meshCanvas(s); ctx.drawImage(m.canvas, m.x, m.y); } else withSelT(ctx, s, c => c.drawImage(s.float, -s.box.w / 2, -s.box.h / 2));
+  };
+
+  // ----- Distort and Warp: the piece is stretched through a grid of points -----
+  function newMesh(s, n) {
+    const P = [];
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) P.push([s.box.w * (c / (n - 1) - 0.5), s.box.h * (r / (n - 1) - 0.5)]);
+    return { n, P };
+  }
+  // A smooth curve through n values at equal steps (straight when the values are in line), at t from 0 to 1
+  function through(get, n, t) {
+    const x = t * (n - 1), i = Math.max(0, Math.min(n - 2, Math.floor(x))), f = x - i;
+    const g = k => (k < 0 ? 2 * get(0) - get(1) : k >= n ? 2 * get(n - 1) - get(n - 2) : get(k));
+    const a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2);
+    return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+  }
+  const meshAt = (M, u, v) => [0, 1].map(k => through(r => through(c => M.P[r * M.n + c][k], M.n, u), M.n, v));
+  function resampleMesh(M, n) {
+    const P = [];
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) P.push(meshAt(M, c / (n - 1), r / (n - 1)));
+    return { n, P };
+  }
+  const meshNow = () => sel.mesh || newMesh(sel, selSet.grid);
+  // The stretched piece as a picture on the stage: { canvas, x, y }. Drawn pixel by pixel, so there are
+  // no seams and see-through paint stays right; kept until something changes.
+  function meshCanvas(s) {
+    const o = s.drawn;
+    if (o && o.mesh === s.mesh && o.float === s.float && o.crisp === selSet.crisp && sameT(o.T, s.T)) return o;
+    const W = s.box.w, H = s.box.h, g = selGeom(s), N = 24, b = selSet.crisp ? 0 : 1, V = []; // (one clear pixel round it: soft edges)
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+      const sx = (W + 2 * b) * i / N - b, sy = (H + 2 * b) * j / N - b, [lx, ly] = meshAt(s.mesh, sx / W, sy / H), q = g.toWorld(lx, ly);
+      V.push([q.x, q.y, sx, sy]);
+      x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y);
+    }
+    x0 = Math.max(-state.w, Math.floor(x0)); y0 = Math.max(-state.h, Math.floor(y0));
+    const w = Math.max(1, Math.min(2 * state.w, Math.ceil(x1)) - x0), h = Math.max(1, Math.min(2 * state.h, Math.ceil(y1)) - y0);
+    if (!s.float._px) s.float._px = s.float.getContext('2d').getImageData(0, 0, W, H).data;
+    const src = s.float._px, canvas = makeCanvas(w, h), ctx = canvas.getContext('2d'), img = ctx.createImageData(w, h), out = img.data;
+    const put = (o4, sx, sy) => {
+      if (selSet.crisp) {
+        const X = Math.max(0, Math.min(W - 1, Math.floor(sx))), Y = Math.max(0, Math.min(H - 1, Math.floor(sy))), k = (Y * W + X) * 4;
+        out[o4] = src[k]; out[o4 + 1] = src[k + 1]; out[o4 + 2] = src[k + 2]; out[o4 + 3] = src[k + 3];
+        return;
+      }
+      const fx = sx - 0.5, fy = sy - 0.5, X = Math.floor(fx), Y = Math.floor(fy), tx = fx - X, ty = fy - Y;
+      let r = 0, gr = 0, bl = 0, a = 0;
+      for (let q = 0; q < 4; q++) {
+        const xx = X + (q & 1), yy = Y + (q >> 1);
+        if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+        const k = (yy * W + xx) * 4, m = src[k + 3] * (q & 1 ? tx : 1 - tx) * (q >> 1 ? ty : 1 - ty);
+        r += src[k] * m; gr += src[k + 1] * m; bl += src[k + 2] * m; a += m;
+      }
+      if (a > 0) { out[o4] = r / a; out[o4 + 1] = gr / a; out[o4 + 2] = bl / a; }
+      out[o4 + 3] = a;
+    };
+    const tri = (A, B, D) => {
+      const ax = A[0] - x0, ay = A[1] - y0, bx = B[0] - x0, by = B[1] - y0, cx = D[0] - x0, cy = D[1] - y0, det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+      if (Math.abs(det) < 1e-9) return;
+      const X0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))), X1 = Math.min(w - 1, Math.ceil(Math.max(ax, bx, cx))), Y0 = Math.max(0, Math.floor(Math.min(ay, by, cy))), Y1 = Math.min(h - 1, Math.ceil(Math.max(ay, by, cy)));
+      for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+        const px = x + 0.5 - ax, py = y + 0.5 - ay, p = (px * (cy - ay) - (cx - ax) * py) / det, q = ((bx - ax) * py - px * (by - ay)) / det;
+        if (p < -1e-6 || q < -1e-6 || p + q > 1 + 1e-6) continue;
+        put((y * w + x) * 4, A[2] + (B[2] - A[2]) * p + (D[2] - A[2]) * q, A[3] + (B[3] - A[3]) * p + (D[3] - A[3]) * q);
+      }
+    };
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const k = j * (N + 1) + i;
+      tri(V[k], V[k + 1], V[k + N + 1]);
+      tri(V[k + 1], V[k + N + 2], V[k + N + 1]);
+    }
+    ctx.putImageData(img, 0, 0);
+    s.drawn = { canvas, x: x0, y: y0, mesh: s.mesh, float: s.float, crisp: selSet.crisp, T: { ...s.T } };
+    return s.drawn;
+  }
+  // Going back to Transform: the stretched picture becomes the piece, with a straight box round it
+  function bakeMesh() {
+    const m = meshCanvas(sel), B = contentBox(m.canvas);
+    if (!B) { sel.mesh = null; return; }
+    const c = makeCanvas(B.w, B.h);
+    c.getContext('2d').drawImage(m.canvas, -B.x, -B.y);
+    Object.assign(sel, { float: c, box: { x: m.x + B.x, y: m.y + B.y, w: B.w, h: B.h }, T: identSel(), mesh: null, mask: null, alpha: null, outline: null, changed: true });
+  }
+  const SEL_EDIT_HINT = {
+    box: 'Transform: drag inside to move, a corner or side to scale, the round handle to turn.', distort: 'Distort: drag a corner on its own, or a side to slant it. Drag inside to move.',
+    warp: 'Warp: drag any point and the drawing bends with it. Drag inside to move; more points in the Selection settings.',
+  };
+  let vecEdit = 'box'; // the same for picked vector lines (done by the Free transform code)
+  function setSelEdit(m) {
+    if (vecSelOn()) { vecEdit = m; if (m !== 'box') { ftMode = m === 'warp' ? 'envelope' : 'distort'; updateFtInfo(); } }
+    else if (sel) {
+      if (sel.empty) { setStatus('Nothing is drawn in this selection'); return; }
+      if (m === 'box' && sel.mesh) { selStep(); bakeMesh(); }
+      selEdit = m;
+      render();
+    } else return;
+    updateSelPanel(); drawOverlay();
+    setStatus(SEL_EDIT_HINT[m]);
+  }
+  // the points shown in Distort and Warp, on the stage
+  function meshHandles() {
+    const M = meshNow(), n = M.n, g = selGeom(sel), at = (u, v) => { const [x, y] = meshAt(M, u, v); return g.toWorld(x, y); };
+    if (selEdit === 'warp') return M.P.map(([x, y], i) => ({ ...g.toWorld(x, y), i, edge: i % n === 0 || i % n === n - 1 || i < n || i >= n * (n - 1) }));
+    return [[0, 0], [1, 0], [1, 1], [0, 1], [0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]].map(([u, v]) => ({ ...at(u, v), u, v, edge: true }));
+  }
+  function meshBorder(M, g, lines) { // the stretched edge (and the grid lines) as a path
+    const path = new Path2D(), run = fn => { for (let k = 0; k <= 32; k++) { const [x, y] = fn(k / 32), q = g.toWorld(x, y); if (k) path.lineTo(q.x, q.y); else path.moveTo(q.x, q.y); } };
+    if (lines) { for (let k = 1; k < M.n - 1; k++) { const t = k / (M.n - 1); run(u => meshAt(M, u, t)); run(v => meshAt(M, t, v)); } return path; }
+    const ring = t => (t < 1 ? meshAt(M, t, 0) : t < 2 ? meshAt(M, 1, t - 1) : t < 3 ? meshAt(M, 3 - t, 1) : meshAt(M, 0, 4 - t));
+    for (let k = 0; k < 128; k++) { const [x, y] = ring(k / 32), q = g.toWorld(x, y); if (k) path.lineTo(q.x, q.y); else path.moveTo(q.x, q.y); }
+    path.closePath();
+    return path;
+  }
 
   // Why the current layer/frame can't take a selection right now (or null if it can).
   function selBlockReason(layer, f, vecOk) {
@@ -7247,8 +7421,9 @@
   // The area as it is now, after moving, scaling or turning the piece
   function selAreaNow() {
     if (!sel) return null;
-    if (sel.alpha && sameT(sel.T, identSel())) return sel.alpha;
+    if (sel.alpha && !sel.mesh && sameT(sel.T, identSel())) return sel.alpha;
     const c = makeCanvas();
+    if (sel.mesh) { drawFloat(c.getContext('2d'), sel); return alphaOf(c); }
     withSelT(c.getContext('2d'), sel, g => (sel.mask ? g.drawImage(sel.mask, -sel.box.x - sel.box.w / 2, -sel.box.y - sel.box.h / 2) : g.drawImage(sel.float, -sel.box.w / 2, -sel.box.h / 2)));
     return alphaOf(c);
   }
@@ -7272,6 +7447,8 @@
       cel._bbox = undefined; cel._blob = null;
     }
     sel = { layer, frame: f, box, float, alpha: a, mask, empty: !paint, T: identSel(), hist: [], before, label: 'Move selection', changed: false };
+    sel.first = selNow();
+    selEdit = 'box';
     lastArea = { a, w: W, h: H };
     return true;
   }
@@ -7345,6 +7522,7 @@
     const had = op === 'new' ? [] : vecPicks(), now = withGroups(v, list);
     const next = (op === 'add' ? [...new Set(had.concat(now))] : op === 'subtract' ? had.filter(i => !now.includes(i)) : op === 'intersect' ? had.filter(i => now.includes(i)) : now.slice()).sort((x, y) => x - y);
     vsel = next.length ? { cel, idx: next[next.length - 1], pt: -1, idxs: next.length > 1 ? next : undefined, box: true } : null;
+    vecEdit = 'box';
     if (next.length) setStatus(`${next.length} line${next.length === 1 ? '' : 's'} selected. Drag to move, corners scale, edges stretch, the round handle turns. Delete removes.`);
     else setStatus(v.length ? 'No lines in that area' : 'Nothing is drawn on this layer in this frame');
     return next.length > 0;
@@ -7403,14 +7581,17 @@
     refresh();
     setStatus('Selection cancelled');
   }
-  const selStep = () => { sel.hist.push({ ...sel.T }); if (sel.hist.length > 100) sel.hist.shift(); };
+  const selNow = () => ({ T: { ...sel.T }, mesh: sel.mesh || null, float: sel.float, box: sel.box, mask: sel.mask, alpha: sel.alpha, outline: sel.outline, changed: sel.changed, edit: selEdit });
+  const selBack = o => { const { edit, ...rest } = o; Object.assign(sel, rest, { T: { ...o.T } }); selEdit = edit; };
+  const sameStep = o => sameT(o.T, sel.T) && o.mesh === (sel.mesh || null) && o.float === sel.float;
+  const selStep = () => { sel.hist.push(selNow()); if (sel.hist.length > 60) sel.hist.shift(); };
   // Ctrl+Z with a selection: take back the last move, scale or turn; then the last edit (fill,
   // outline), keeping the selection; then the selection itself.
   function undoSelection() {
     while (sel.hist.length) {
-      const T = sel.hist.pop();
-      if (sameT(T, sel.T)) continue;
-      sel.T = T; render(); updateSelPanel(); setStatus('Undo: selection change');
+      const o = sel.hist.pop();
+      if (sameStep(o)) continue;
+      selBack(o); render(); drawOverlay(); updateSelPanel(); setStatus('Undo: selection change');
       return;
     }
     if (!sel.acted) { cancelSelection(); return; }
@@ -7425,6 +7606,12 @@
   function hitSel(p) {
     if (!sel || !p) return null;
     const g = selGeom(sel), l = g.toLocal(p), reach = selTouch ? 16 : 8;
+    if (selEdit !== 'box') {
+      let best = null, d = reach * 1.5 / state.zoom;
+      meshHandles().forEach(h => { const k = Math.hypot(h.x - p.x, h.y - p.y); if (k < d) { d = k; best = h; } });
+      if (best) return { mode: 'mesh', h: best };
+      return scratchCtx.isPointInPath(meshBorder(meshNow(), g), p.x, p.y) ? { mode: 'move' } : null;
+    }
     const ax = state.zoom * Math.abs(sel.T.sx || 0.0001), ay = state.zoom * Math.abs(sel.T.sy || 0.0001);
     const sx = l.x * ax, sy = l.y * ay, hw = g.hw * ax, hh = g.hh * ay; // in screen pixels from the centre
     if (Math.hypot(sx, sy + hh + ROT_HANDLE) < reach * 1.5) return { mode: 'rotate' };
@@ -7445,6 +7632,7 @@
       return b.kind === 'rotate' ? 'grab' : b.kind === 'inside' ? 'move' : b.kind === 'corner' ? (b.hx * b.hy > 0 ? 'nwse-resize' : 'nesw-resize') : b.hx ? 'ew-resize' : 'ns-resize';
     }
     if (h.mode === 'rotate') return 'grab';
+    if (h.mode === 'mesh') return 'pointer';
     if (h.mode === 'move') return selSet.op === 'new' ? 'move' : 'crosshair';
     const a = Math.atan2(h.hy * Math.sign(sel.T.sy || 1), h.hx * Math.sign(sel.T.sx || 1)) * 180 / Math.PI + sel.T.rot;
     return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][((Math.round(a / 45) % 4) + 4) % 4];
@@ -7466,13 +7654,14 @@
       if (copy) duplicateSelection(0); // Ctrl+Alt+drag: move a copy
       if (sel && h && (h.mode !== 'move' || op === 'new' || copy)) {
         selStep();
-        selDrag = { ...h, p0: p, T0: { ...sel.T }, B0: selBounds() };
+        selDrag = { ...h, p0: p, T0: { ...sel.T }, B0: selBounds(), M0: selEdit === 'box' ? null : meshNow() };
         hold();
         return;
       }
       if (op === 'new') dropSelection(); // clicked outside: put it down, then start a new selection
     } else if (vecSelOn()) {
-      const hit = hitVBox(p);
+      if (vecEdit !== 'box' && op === 'new') { ftMode = vecEdit === 'warp' ? 'envelope' : 'distort'; startFree(e, p, curLayer()); if (ftDrag) return; }
+      const hit = vecEdit === 'box' ? hitVBox(p) : null;
       if (hit && (hit.kind !== 'inside' || op === 'new')) {
         const c = vsel.cel;
         vdrag = { mode: 'box', kind: hit.kind, hx: hit.hx, hy: hit.hy, B: hit.B, box0: hit.B, list: vPicked(), layer: curLayer(), f: state.frame, cel: c, p0: p, before: cloneVec(c.vec), moved: false, keep: selSet.keep, center: selSet.center };
@@ -7539,6 +7728,13 @@
       if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
       T.x = T0.x + Math.round(dx);
       T.y = T0.y + Math.round(dy);
+    } else if (mode === 'mesh') { // a point of the grid, a corner, or a side (Shift: straight)
+      let wx = p.x - p0.x, wy = p.y - p0.y;
+      if (e.shiftKey) { if (Math.abs(wx) > Math.abs(wy)) wy = 0; else wx = 0; }
+      const M = selDrag.M0, n = M.n, H = selDrag.h, dx = (wx * cos + wy * sin) / T0.sx, dy = (-wx * sin + wy * cos) / T0.sy;
+      const near = (a, t) => (a === 0.5 ? 1 : a ? t : 1 - t); // a corner pulls everything towards it evenly; a side moves as one
+      sel.mesh = { n, P: M.P.map(([x, y], i) => { const k = H.i !== undefined ? +(i === H.i) : near(H.u, (i % n) / (n - 1)) * near(H.v, Math.floor(i / n) / (n - 1)); return [x + dx * k, y + dy * k]; }) };
+      if (['Move selection', 'Distort', 'Warp'].includes(sel.label)) sel.label = selEdit === 'warp' ? 'Warp' : 'Distort';
     } else if (mode === 'scale') { // the opposite corner or side stays where it is (Alt or "From the centre": the middle does)
       const mid = selSet.center !== e.altKey, keep = hx && hy && selSet.keep !== e.shiftKey, w = sel.box.w, h = sel.box.h, k2 = mid ? 2 : 1;
       const dx = ((p.x - p0.x) * cos + (p.y - p0.y) * sin) * k2, dy = (-(p.x - p0.x) * sin + (p.y - p0.y) * cos) * k2;
@@ -7576,7 +7772,7 @@
   function cancelMarquee() { marquee = null; updateSelPanel(); drawOverlay(); }
   // A second finger came down (pinch) or the system took the pointer: nothing half-done stays
   function cancelSelectDrag() {
-    if (selDrag) { sel.T = selDrag.T0; sel.hist.pop(); selDrag = null; refresh(); return true; }
+    if (selDrag) { selBack(sel.hist.pop()); selDrag = null; refresh(); return true; }
     if (!marquee) return false;
     if (marquee.mode === 'poly' && marquee.pts.length > 1) { marquee.pts.pop(); drawOverlay(); } else cancelMarquee();
     return true;
@@ -7703,7 +7899,7 @@
   }
 
   function endSelect() {
-    if (selDrag) { selDrag = null; if (sel && sel.hist.length && sameT(sel.hist[sel.hist.length - 1], sel.T)) sel.hist.pop(); refresh(); return; }
+    if (selDrag) { selDrag = null; if (sel && sel.hist.length && sameStep(sel.hist[sel.hist.length - 1])) sel.hist.pop(); refresh(); return; }
     if (marquee && marquee.mode === 'poly' && !marquee.done) return; // still adding corners
     const m = marquee, z = state.zoom, W = state.w, H = state.h;
     marquee = null;
@@ -7712,7 +7908,7 @@
       const B = marqueeBox(m);
       if (B.w * z >= 3 && B.h * z >= 3) {
         if (m.mode === 'ellipse') a = shapeArea(g => g.ellipse(B.x + B.w / 2, B.y + B.h / 2, B.w / 2, B.h / 2, 0, 0, Math.PI * 2));
-        else { const x = Math.floor(B.x), y = Math.floor(B.y); a = shapeArea(g => g.rect(x, y, Math.ceil(B.x + B.w) - x, Math.ceil(B.y + B.h) - y)); }
+        else { const x = Math.floor(B.x + 0.02), y = Math.floor(B.y + 0.02); a = shapeArea(g => g.rect(x, y, Math.ceil(B.x + B.w - 0.02) - x, Math.ceil(B.y + B.h - 0.02) - y)); }
       }
     } else {
       let pts = m.pts;
@@ -7835,6 +8031,11 @@
 
   // The selection as it looks now (moved/scaled/rotated), as a separate picture.
   function renderSelection(s) {
+    if (s.mesh) {
+      const m = meshCanvas(s), B = contentBox(m.canvas) || { x: 0, y: 0, w: 1, h: 1 }, c = makeCanvas(B.w, B.h);
+      c.getContext('2d').drawImage(m.canvas, -B.x, -B.y);
+      return { canvas: c, x: m.x + B.x, y: m.y + B.y };
+    }
     const g = selGeom(s);
     const pts = [[-g.hw, -g.hh], [g.hw, -g.hh], [g.hw, g.hh], [-g.hw, g.hh]].map(([x, y]) => g.toWorld(x, y));
     const x0 = Math.floor(Math.min(...pts.map(q => q.x)) + 1e-6), y0 = Math.floor(Math.min(...pts.map(q => q.y)) + 1e-6);
@@ -7870,6 +8071,7 @@
     if (vecSelOn()) { deleteVecShape(); return; }
     if (!sel) return;
     sel.float = makeCanvas(1, 1);
+    sel.mesh = null;
     sel.box = { x: sel.box.x, y: sel.box.y, w: 1, h: 1 };
     sel.changed = true;
     sel.label = label;
@@ -7893,6 +8095,8 @@
       layer, frame: f, box: { x, y, w: src.width, h: src.height }, float, hist: [],
       T: { ...identSel(), sx: fit, sy: fit }, before: celData(layer, f), label: 'Paste', changed: true,
     };
+    selEdit = 'box';
+    sel.first = selNow();
     refresh();
     setStatus('Pasted. Drag it into place, then press Enter.');
   }
@@ -7991,7 +8195,18 @@
       octx.lineDashOffset = 0;
     };
     if (sel || marquee) marchAnts();
-    if (sel && sel.frame === state.frame && sel.layer === curLayer()) {
+    if (sel && sel.frame === state.frame && sel.layer === curLayer() && selEdit !== 'box') {
+      const M = meshNow(), g = selGeom(sel), r = (selTouch ? 7 : 4.5) / z;
+      if (selEdit === 'warp') { octx.lineWidth = 1 / z; octx.strokeStyle = 'rgba(79,140,255,.6)'; octx.stroke(meshBorder(M, g, true)); }
+      ants(meshBorder(M, g));
+      octx.lineWidth = 1.4 / z; octx.strokeStyle = '#4f8cff';
+      meshHandles().forEach(h => {
+        octx.fillStyle = h.edge ? '#fff' : '#bcd4ff';
+        octx.beginPath();
+        if (selEdit === 'warp') octx.arc(h.x, h.y, r, 0, Math.PI * 2); else octx.rect(h.x - r, h.y - r, 2 * r, 2 * r);
+        octx.fill(); octx.stroke();
+      });
+    } else if (sel && sel.frame === state.frame && sel.layer === curLayer()) {
       const g = selGeom(sel), world = new Path2D();
       world.addPath(selOutline(sel), new DOMMatrix([g.cos * sel.T.sx, g.sin * sel.T.sx, -g.sin * sel.T.sy, g.cos * sel.T.sy, g.ox, g.oy]));
       const at = (x, y) => g.toWorld(x * g.hw, y * g.hh), box = [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)];
@@ -8006,7 +8221,8 @@
       octx.beginPath(); octx.arc(rot.x, rot.y, (selTouch ? 7 : 5) / z, 0, Math.PI * 2); octx.fill(); octx.stroke();
       const room = selTouch ? 64 : 32; // side handles only where there is room for them
       [...box, ...(sw > room ? [at(0, -1), at(0, 1)] : []), ...(sh > room ? [at(-1, 0), at(1, 0)] : [])].forEach(q => { octx.fillRect(q.x - hs / 2, q.y - hs / 2, hs, hs); octx.strokeRect(q.x - hs / 2, q.y - hs / 2, hs, hs); });
-    } else if (!sel && vecPicks().length) { if (vBoxOn()) drawVBoxOverlay(); else drawPointsOverlay(); }
+    } else if (!sel && vecPicks().length) { if (vecEdit !== 'box') drawFreeOverlay(); else if (vBoxOn()) drawVBoxOverlay(); else drawPointsOverlay(); }
+    placeSelPop();
     if (!marquee) return;
     const m = marquee, path = new Path2D(), boxy = m.mode === 'rect' || m.mode === 'ellipse';
     if (boxy) {
@@ -8038,10 +8254,12 @@
     const panel = $('selPanel'), on = state.tool === 'select' || !!sel, vec = vecSelOn(), any = !!sel || vec;
     panel.hidden = !on;
     $('selBar').hidden = state.tool !== 'select';
+    placeSelPop();
     if (!on) return;
     const mark = (b, x) => { b.classList.toggle('active', x); b.setAttribute('aria-pressed', x); };
     document.querySelectorAll('[data-selmode]').forEach(b => mark(b, b.dataset.selmode === selSet.mode));
     document.querySelectorAll('[data-selop]').forEach(b => mark(b, b.dataset.selop === selSet.op));
+    document.querySelectorAll('[data-seledit]').forEach(b => { mark(b, any && b.dataset.seledit === (vec ? vecEdit : selEdit)); b.disabled = !any || !!(sel && sel.empty); });
     const onVec = isVector(curLayer());
     panel.querySelectorAll('[data-for], [data-vec]').forEach(r => { r.hidden = !!(r.dataset.for && !r.dataset.for.split(' ').includes(selSet.mode)) || !!(r.dataset.vec && (r.dataset.vec === 'only') !== onVec); });
     const T = sel && sel.T, list = vec ? vPicked() : [], r1 = v => Math.round(v * 10) / 10;
@@ -8066,6 +8284,34 @@
     } else ['selX', 'selY', 'selW', 'selH', 'selRot'].forEach(id => put(id, ''));
     $('selPaste').disabled = !clipboard;
   }
+  // The buttons beside a selection: delete, transform, distort, warp and more. They sit under it (or
+  // above, when there is no room) and step aside while you drag.
+  function placeSelPop() {
+    const el = $('selPop');
+    if (!(sel || vecSelOn()) || state.tool !== 'select' || marquee || selDrag || vdrag || ftDrag || state.playing || (dockOpen() && overStage())) { if (!el.hidden) el.hidden = true; return; }
+    let B;
+    if (sel) B = selBounds(); else { const b = shapesBox(vsel.cel.vec, vPicked()); B = { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 }; }
+    const C = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, b]) => clientOf(B.x + a * B.w, B.y + b * B.h)), A = $('stageArea').getBoundingClientRect();
+    const x0 = Math.min(...C.map(q => q.x)), x1 = Math.max(...C.map(q => q.x)), y0 = Math.min(...C.map(q => q.y)), y1 = Math.max(...C.map(q => q.y));
+    el.hidden = false;
+    const w = el.offsetWidth, h = el.offsetHeight, rail = simpleOn ? $('ssRail').getBoundingClientRect().right : A.left, floor = simpleOn && !$('selBar').hidden ? $('selBar').getBoundingClientRect().top : A.bottom;
+    const left = Math.max(rail, A.left) + 6, right = Math.max(left + w, A.right - 6);
+    let y = y1 + 16;
+    if (y + h > floor - 6) { y = y0 - h - ROT_HANDLE - 18; if (y < A.top + 6) y = floor - h - 6; }
+    const pos = [Math.round(Math.max(left, Math.min(right - w, (x0 + x1) / 2 - w / 2))) + 'px', Math.round(Math.max(A.top + 6, y)) + 'px'];
+    if (el.style.left !== pos[0]) el.style.left = pos[0];
+    if (el.style.top !== pos[1]) el.style.top = pos[1];
+  }
+  $('stageArea').addEventListener('scroll', () => { if (!$('selPop').hidden) placeSelPop(); });
+  function showSelMore() {
+    const r = $('spMore').getBoundingClientRect(), pix = !!sel;
+    showMenu(r.left, r.bottom + 4, [
+      ['Cut', 'Ctrl+X', cutSelection, true], ['Paste', 'Ctrl+V', pasteClip, !!clipboard], ['Flip upside down', '', () => flipSelection(false), true],
+      ['Outline along the edge', '', () => paintSelection(true), true], ['Select everything else', 'Ctrl+Shift+I', () => refineSelection('invert'), true], '-',
+      ['Copy to new layer', '', () => selectionToLayer(false), pix], ['Cut to new layer', '', () => selectionToLayer(true), pix],
+      ['Back to how it was', '', () => $('selReset').click(), pix], '-', ['All selection settings…', '', () => openToolSettings(), true],
+    ]);
+  }
   function markTool() {
     const t = state.tool === 'select' && isLasso() ? 'lasso' : state.tool;
     document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
@@ -8080,9 +8326,10 @@
   }
   const nextSelMode = () => { const L = isLasso() ? LASSO_MODES : SHAPE_MODES; setSelMode(L[(L.indexOf(selSet.mode) + 1) % L.length]); setStatus(SEL_HINT[selSet.mode]); };
   document.querySelectorAll('[data-selmode]').forEach(b => b.addEventListener('click', () => setSelMode(b.dataset.selmode)));
+  document.querySelectorAll('[data-seledit]').forEach(b => b.addEventListener('click', () => setSelEdit(b.dataset.seledit)));
   document.querySelectorAll('[data-selop]').forEach(b => b.addEventListener('click', () => { selSet.op = b.dataset.selop; updateSelPanel(); }));
   // settings: [element, name, and for numbers the range]
-  const SEL_FIELDS = [['selLassoSmooth', 'smooth', 0, 100], ['selFeatherPx', 'feather', 0, 200], ['selReach', 'reach', 2, 60], ['selContrast', 'contrast', 1, 100], ['selAmount', 'amount', 1, 200],
+  const SEL_FIELDS = [['selLassoSmooth', 'smooth', 0, 100], ['selFeatherPx', 'feather', 0, 200], ['selReach', 'reach', 2, 60], ['selContrast', 'contrast', 1, 100], ['selAmount', 'amount', 1, 200], ['selGrid', 'grid', 3, 5],
     ['selAA', 'aa'], ['selTight', 'tight'], ['selAuto', 'auto'], ['selAllLayers', 'allLayers'], ['selContig', 'contig'], ['selKeep', 'keep'], ['selCenter', 'center'], ['selCrisp', 'crisp'], ['selPick', 'pick']];
   function showSelSet() {
     SEL_FIELDS.forEach(([id, k]) => { const el = $(id); if (el.type === 'checkbox') el.checked = selSet[k]; else el.value = selSet[k]; if ($(id + 'Val')) $(id + 'Val').textContent = selSet[k]; });
@@ -8099,6 +8346,7 @@
       }
       if ($(id + 'Val')) $(id + 'Val').textContent = selSet[k];
       saveSelSet();
+      if (k === 'grid' && sel) { if (sel.mesh) { selStep(); sel.mesh = resampleMesh(sel.mesh, selSet.grid); } render(); drawOverlay(); }
       if (k === 'crisp' && sel) render();
     });
   });
@@ -8113,7 +8361,9 @@
 
   // the box around the selection as it is now (turned and scaled), on the stage
   function selBounds() {
-    const g = selGeom(sel), C = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => g.toWorld(a * g.hw, b * g.hh));
+    const g = selGeom(sel), C = [];
+    if (sel.mesh) for (let j = 0; j <= 12; j++) for (let i = 0; i <= 12; i++) { const [x, y] = meshAt(sel.mesh, i / 12, j / 12); C.push(g.toWorld(x, y)); }
+    else [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([a, b]) => C.push(g.toWorld(a * g.hw, b * g.hh)));
     const xs = C.map(q => q.x), ys = C.map(q => q.y), x = Math.min(...xs), y = Math.min(...ys);
     return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
   }
@@ -8178,13 +8428,13 @@
     selDup: () => duplicateSelection(), selDone: deselect, selFill: () => paintSelection(false), selEdge: () => paintSelection(true), selToLayer: () => selectionToLayer(false), selCutLayer: () => selectionToLayer(true),
     selGrow: () => refineSelection('grow'), selShrink: () => refineSelection('shrink'), selSmooth: () => refineSelection('smooth'), selFeather: () => refineSelection('feather'), selBorder: () => refineSelection('border'),
     selInvert: () => refineSelection('invert'), selAll: selectAll, selReselect: reselect,
-    selReset: () => { if (!sel) return; selStep(); Object.assign(sel.T, identSel()); render(); updateSelPanel(); },
-    sbCopy: copySelection, sbDup: () => duplicateSelection(), sbFlip: () => flipSelection(true), sbFill: () => paintSelection(false), sbDel: () => deleteSelection(), sbDone: deselect, sbMore: () => openSimpleSettings(),
+    selReset: () => { if (!sel) return; selStep(); selBack(sel.first); render(); drawOverlay(); updateSelPanel(); },
+    sbCopy: copySelection, sbDup: () => duplicateSelection(), sbFlip: () => flipSelection(true), sbFill: () => paintSelection(false), sbDel: () => deleteSelection(), sbDone: deselect, sbMore: () => openToolSettings(), spMore: showSelMore,
   }).forEach(([id, fn]) => { $(id).onclick = () => { fn(); }; });
 
   // Anything you click outside the canvas and the panels that work on a selection puts it down
   // first, so every other command sees the finished drawing.
-  const SEL_KEEP = '#selPanel, #selBar, #xfPanel, #brushPanel, #brushOptPanel, #shapeOptPanel, #fillOptPanel, #lineOptPanel, .tool, .dock-tabs, .dock-resize, #ssRail, #ssPop, #btnZoomIn, #btnZoomOut, #btnZoomFit, #btnRotL, #btnRotR, #viewRotVal';
+  const SEL_KEEP = '#selPanel, #selBar, #selPop, #frameMenu, .dock-tool, #dockHide, #xfPanel, #brushPanel, #brushOptPanel, #shapeOptPanel, #fillOptPanel, #lineOptPanel, .tool, .dock-tabs, .dock-resize, #ssRail, #ssPop, #btnZoomIn, #btnZoomOut, #btnZoomFit, #btnRotL, #btnRotR, #viewRotVal';
   document.addEventListener('pointerdown', e => {
     if (!sel || e.target === stage || (e.target.closest && e.target.closest(SEL_KEEP))) return;
     const area = $('stageArea'), r = area.getBoundingClientRect(); // (its scroll bars only move the view)
@@ -13506,7 +13756,10 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     drawOverlay();
     updateSelPanel();
     updateVecPanel();
+    if (toolSet && !toolSet.own) showToolPanels(TOOL_PANELS[t] || ['docPanel'], toolLabel());
+    if (SS_SHAPES.some(([k]) => k === t)) lastShape = t;
   }
+  var lastShape = 'rect';
   function setColor(c) { state.color = c; $('color').value = c; $('colorHex').value = c; $('colorHex').classList.remove('bad'); syncHSB(); }
   // Hue, saturation and brightness sliders for the current colour
   function rgb2hsb([r, g, b]) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; let h = 0; if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return [Math.round(((h * 60) + 360) % 360), mx ? Math.round(d / mx * 100) : 0, Math.round(mx * 100)]; }
@@ -13592,7 +13845,65 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('sizeVal').textContent = state.size;
   }
 
-  document.querySelectorAll('.tool').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+  // One tap on a tool picks it and puts open tool settings away; a double tap opens the settings of
+  // that tool: the Properties panel with only the sections that belong to it.
+  const TOOL_PANELS = {
+    brush: ['brushPanel', 'brushOptPanel', 'lineOptPanel'], pencil: ['brushPanel', 'brushOptPanel', 'fillOptPanel', 'lineOptPanel'], eraser: ['brushOptPanel'],
+    line: ['brushPanel', 'shapeOptPanel', 'brushOptPanel', 'lineOptPanel'], pen: ['brushPanel', 'shapeOptPanel', 'brushOptPanel', 'lineOptPanel'],
+    rect: ['shapeOptPanel', 'brushPanel', 'fillOptPanel', 'brushOptPanel'], ellipse: ['shapeOptPanel', 'brushPanel', 'fillOptPanel', 'brushOptPanel'], poly: ['shapeOptPanel', 'brushPanel', 'fillOptPanel', 'brushOptPanel'],
+    fill: ['brushPanel', 'fillOptPanel', 'brushOptPanel'], ink: ['brushPanel', 'brushOptPanel', 'lineOptPanel'], picker: ['brushPanel', 'infoPanel'],
+    move: ['xfPanel', 'instPanel', 'tweenPanel', 'infoPanel'], free: ['ftPanel', 'xfPanel', 'infoPanel'], select: ['selPanel', 'xfPanel'], points: ['vecPanel', 'xfPanel', 'infoPanel'],
+    width: ['vecPanel', 'lineOptPanel'], warp: ['warpPanel', 'infoPanel'], deco: ['decoPanel', 'brushPanel'], gradxf: ['gxPanel', 'fillOptPanel'], text: ['textPanel', 'brushPanel'],
+    bone: ['skinPanel', 'instPanel', 'infoPanel'], rot3d: ['instPanel', 'infoPanel'], move3d: ['instPanel', 'infoPanel'], camera: ['camPanel'], hand: ['docPanel'], zoom: ['docPanel'],
+  };
+  const overStage = () => simpleOn || window.matchMedia('(max-width: 900px)').matches; // there the panel covers the canvas
+  const dockOpen = () => (simpleOn ? document.body.classList.contains('ss-more') : !$('dock').hidden);
+  function showToolPanels(ids, title) {
+    const body = $('dockBody');
+    body.dataset.tool = '1';
+    body.querySelectorAll(':scope > .tween-panel').forEach(p => {
+      const k = ids.indexOf(p.id);
+      p.classList.toggle('for-tool', k >= 0);
+      p.style.order = k >= 0 ? k + 1 : '';
+      if (k >= 0 && p.classList.contains('folded')) setFolded(p, false);
+    });
+    $('dockToolHead').hidden = false;
+    $('dockToolName').textContent = title;
+  }
+  function clearToolPanels() {
+    toolSet = null;
+    const body = $('dockBody');
+    delete body.dataset.tool;
+    body.querySelectorAll('.for-tool').forEach(p => { p.classList.remove('for-tool'); p.style.order = ''; });
+    $('dockToolHead').hidden = true;
+  }
+  const toolLabel = () => { const b = document.querySelector(`.tool[data-tool="${state.tool === 'select' && isLasso() ? 'lasso' : state.tool}"] small`); return (b ? b.textContent : 'Tool') + ' settings'; };
+  function openToolSettings(ids, title) {
+    const opened = !dockOpen() || !!(toolSet && toolSet.opened);
+    if ($('ssPop')) $('ssPop').hidden = true;
+    if (!dockOpen()) togglePanel('dock', true);
+    showDockTab('props');
+    toolSet = { opened, own: !!ids };
+    showToolPanels(ids || TOOL_PANELS[state.tool] || ['docPanel'], title || toolLabel());
+    $('dockBody').scrollTop = 0;
+    placeSelPop();
+  }
+  function closeToolSettings() {
+    if ($('ssProps')) $('ssProps').hidden = true;
+    const shut = dockOpen() && (overStage() || (toolSet && toolSet.opened));
+    if (toolSet) clearToolPanels();
+    if (shut) togglePanel('dock', false);
+  }
+  $('dockToolAll').onclick = () => clearToolPanels();
+  let toolTap = { t: '', at: 0 };
+  function tapTool(t, pick, open = () => openToolSettings()) {
+    const now = performance.now(), twice = toolTap.t === t && now - toolTap.at < 400;
+    toolTap = { t: twice ? '' : t, at: now };
+    if (twice) { open(); return; }
+    closeToolSettings();
+    pick();
+  }
+  document.querySelectorAll('.tool').forEach(b => b.addEventListener('click', () => tapTool(b.dataset.tool, () => setTool(b.dataset.tool))));
   $('color').addEventListener('input', e => { state.color = e.target.value; $('colorHex').value = e.target.value; syncHSB(); });
   setTimeout(() => { syncHSB(); renderGradBar(); renderBrushLib(); }, 0);
   $('brushMode').addEventListener('change', e => { state.brushMode = e.target.value; });
@@ -13791,6 +14102,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       '-',
       [on(tlView2.short) + 'Short rows', '', () => { tlView2.short = !tlView2.short; tlView2.preview = false; saveTlPrefs(); renderTimeline(); }, true],
       [on(tlView2.preview) + 'Preview (pictures in the frames)', '', () => { tlView2.preview = !tlView2.preview; if (tlView2.preview) FW = TL_WIDTHS[TL_WIDTHS.length - 1]; saveTlPrefs(); renderTimeline(); }, true],
+      '-', ['Timeline settings…', 'double-tap the ruler', openTimelineSettings, true],
     ]);
   }
   $('btnFrameView').onclick = showFrameView;
@@ -15287,12 +15599,11 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     document.body.appendChild(home);
     // tools
     SS_TOOLS.forEach(([t]) => {
-      $('ssTool-' + t).onclick = () => {
-        if (t === 'shapes') { showPop($('ssTool-shapes'), SS_SHAPES.map(([k, n]) => [n, () => setTool(k)])); return; }
-        if (state.tool === t && ['brush', 'pencil', 'eraser'].includes(t)) { showBrushPanel(t); return; } // a second tap: its quick settings
-        if (state.tool === t && ['fill', 'text', 'select'].includes(t)) { openSimpleSettings(); return; }
+      $('ssTool-' + t).onclick = () => tapTool('ss-' + t, () => {
+        if (t === 'shapes') { setTool(lastShape); showPop($('ssTool-shapes'), SS_SHAPES.map(([k, n]) => [(k === lastShape ? '✓ ' : '') + n, () => setTool(k)])); return; }
+        $('ssPop').hidden = true;
         setTool(t === 'select' ? 'lasso' : t);
-      };
+      }, () => { if (['brush', 'pencil', 'eraser'].includes(t)) showBrushPanel(t); else openToolSettings(); }); // a double tap: its settings
     });
     $('ssColor').onclick = () => showColors();
     $('ssSize').addEventListener('input', () => { $('size').value = $('ssSize').value; $('size').dispatchEvent(new Event('input')); $('ssSizeVal').textContent = $('ssSize').value; });
@@ -15317,6 +15628,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssDel').onclick = () => simpleDeleteFrame();
     $('ssFrames').addEventListener('click', e => { if (longFired) { longFired = false; return; } const c = e.target.closest('.ss-frame'); if (c) goFrame(+c.dataset.f); });
     longPress($('ssFrames'), '.ss-frame', card => frameMenu(+card.dataset.f, card));
+    onDoubleTap($('ssFrames'), t => !!t.closest('.ss-frame'), e => { const c = e.target.closest('.ss-frame'); setTimeout(() => frameMenu(+c.dataset.f, c), 30); }); // the same menu
+    onDoubleTap($('ssStrip'), t => !t.closest('button'), () => openTimelineSettings());
     longPress($('ssLayerList'), '.ss-layer', (row, tg) => { const l = state.layers[+row.dataset.l]; if (l && tg && tg.closest && tg.closest('.ss-eye')) { toggleSee(l); refresh(); } else layerMenu(+row.dataset.l, row); });
     $('ssFps').onclick = () => showPop($('ssFps'), [6, 8, 10, 12, 15, 24, 30].map(v => [`${v} frames a second${v === state.fps ? '  ✓' : ''}`, () => { $('fps').value = v; $('fps').dispatchEvent(new Event('change')); queueSimple(); }]));
     $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Full interface', () => { hideHome(); setSimple(false); }]]);
@@ -15365,6 +15678,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     showPop(card, [
       ['Empty frame before', () => simpleInsertBlank(f)], ['Empty frame after', () => simpleNewFrame(false)], ['Copy frame', () => simpleNewFrame(true)],
       ['Move left', () => simpleMoveFrame(f, -1)], ['Move right', () => simpleMoveFrame(f, 1)], ['Delete frame', () => simpleDeleteFrame()],
+      ['Layer settings…', () => showLayerProps(curLayer())], ['Add a sound here…', () => $('btnAddSound').click()], ['Timeline settings…', () => openTimelineSettings()],
     ]);
   }
   function layerMenu(i, row) {
@@ -15423,7 +15737,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     };
     p.querySelectorAll('input[type=range]').forEach(r => r.addEventListener('input', () => { const t = $(r.dataset.for); t.value = r.value; t.dispatchEvent(new Event('input')); r.nextElementSibling.textContent = r.value; preview(); queueSimple(); }));
     p.querySelectorAll('.ss-chip[data-b]').forEach(b => { b.onclick = () => { useBrush(BRUSHES[+b.dataset.b]); if (tool !== 'brush') setTool(tool); showBrushPanel(tool); }; });
-    p.querySelector('.ss-more-btn').onclick = () => { p.hidden = true; openSimpleSettings(); };
+    p.querySelector('.ss-more-btn').onclick = () => { p.hidden = true; openToolSettings(); };
     placePop($('ssTool-' + tool));
     preview();
   }
@@ -15524,7 +15838,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     ssRecent = [c, ...ssRecent.filter(x => x.toLowerCase() !== c.toLowerCase())].slice(0, 8);
     queueSimple();
   }
-  function openSimpleSettings() { togglePanel('dock', true); }
+  function openSimpleSettings() { if (toolSet) clearToolPanels(); togglePanel('dock', true); }
   // The everyday settings in plain words; everything else is one tap away (All settings, or the Full interface)
   function showSimpleProps() {
     $('ssLayers').hidden = true; $('ssPop').hidden = true; document.body.classList.remove('ss-more');
