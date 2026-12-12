@@ -250,9 +250,17 @@
 
   const curLayer = () => state.layers[state.layer];
 
-  function getCel(layer, f, create) {
+  // The canvas of a frame. create: an empty frame gets one, and so does its whole blank run: what you
+  // draw on a blank keyframe shows on every frame up to the next keyframe. (range and canvas: an
+  // undo step putting back exactly what was there.)
+  function getCel(layer, f, create, range, canvas) {
     let c = layer.cels[f];
-    if (!c && create) { c = makeCanvas(); layer.cels[f] = c; }
+    if (!c && create) {
+      const [a, b] = range || emptyRun(layer, f);
+      c = canvas || makeCanvas();
+      while (layer.cels.length <= b) layer.cels.push(null);
+      for (let g = a; g <= b; g++) if (!layer.cels[g]) layer.cels[g] = c;
+    }
     return c;
   }
 
@@ -267,16 +275,12 @@
     return c ? c.getContext('2d').getImageData(0, 0, state.w, state.h) : null;
   }
 
-  function applyCel(layer, f, img) {
-    const c0 = layer.cels[f];
-    if (!img && c0 && (layer.cels[f - 1] === c0 || layer.cels[f + 1] === c0)) {
-      // a held drawing: empty it but keep the frames joined, so undo refills all of them
-      c0.getContext('2d').clearRect(0, 0, c0.width, c0.height);
-      c0._bbox = undefined; c0._blob = null;
+  function applyCel(layer, f, img, range, canvas) {
+    if (!img) { // nothing left: its frames are a blank keyframe again
+      if (layer.cels[f]) { const [a, b] = range || heldRun(layer, f); blankOut(layer, a, b); }
       return;
     }
-    if (!img) { layer.cels[f] = null; return; }
-    const c = getCel(layer, f, true);
+    const c = getCel(layer, f, true, range, canvas);
     c.getContext('2d').putImageData(img, 0, 0);
     c._bbox = undefined; // drawing changed: recompute its bounds when needed
     c._blob = null;      // ...and re-encode it at the next autosave
@@ -694,14 +698,14 @@
   }
 
   // Put shapes on a frame of a vector layer (null or [] empties it), like applyCel for pixels.
-  function applyVec(layer, f, vec) {
+  function applyVec(layer, f, vec, range, canvas) {
     const c0 = layer.cels[f];
     if (!vec || !vec.length) {
-      if (c0 && ((layer.cels[f - 1] === c0 || layer.cels[f + 1] === c0) || (c0.texts && c0.texts.length))) { c0.vec = []; rasterVec(c0); return; }
-      layer.cels[f] = null;
+      if (c0 && c0.texts && c0.texts.length) { c0.vec = []; rasterVec(c0); return; }
+      if (c0) { const [a, b] = range || heldRun(layer, f); blankOut(layer, a, b); }
       return;
     }
-    const c = getCel(layer, f, true);
+    const c = getCel(layer, f, true, range, canvas);
     c.vec = cloneVec(vec);
     rasterVec(c);
   }
@@ -711,11 +715,11 @@
       const i = state.layers.indexOf(layer);
       if (i >= 0) state.layer = i;
     };
-    const b = before && cloneVec(before), a = after && cloneVec(after);
+    const b = before && cloneVec(before), a = after && cloneVec(after), spot = celSpot(layer, f);
     return {
       label,
-      do() { applyVec(layer, f, a); focus(); },
-      undo() { applyVec(layer, f, b); focus(); },
+      do() { applyVec(layer, f, a, spot.range, spot.canvas); spot.seen(); focus(); },
+      undo() { applyVec(layer, f, b, spot.range, spot.canvas); spot.back(); focus(); },
     };
   }
 
@@ -1208,7 +1212,7 @@
   }
   function undoMemory() { let live = 0, packed = 0, n = 0; heldImgs.forEach(r => { const h = r.deref(); if (!h) { heldImgs.delete(r); return; } n++; if (h.img) live += h.img.data.byteLength; else if (h.rle) packed += h.rle.byteLength; }); return { copies: n, liveBytes: live, packedBytes: packed }; }
   function celAction(label, layer, f, before0, after0) {
-    const before = heldImg(before0), after = heldImg(after0);
+    const before = heldImg(before0), after = heldImg(after0), spot = celSpot(layer, f);
     const focus = () => {
       state.frame = f;
       const i = state.layers.indexOf(layer);
@@ -1216,9 +1220,20 @@
     };
     return {
       label,
-      do() { applyCel(layer, f, after()); focus(); },
-      undo() { applyCel(layer, f, before()); focus(); },
+      do() { applyCel(layer, f, after(), spot.range, spot.canvas); spot.seen(); focus(); },
+      undo() { applyCel(layer, f, before(), spot.range, spot.canvas); spot.back(); focus(); },
     };
+  }
+  // Where a drawing sits, for an undo step: its frames, its canvas (put back as the same one, since other
+  // undo steps know it) and the layer's blank keyframes as they were.
+  function celSpot(layer, f) {
+    const { bk, tail } = layer;
+    const s = {
+      range: layer.cels[f] ? heldRun(layer, f) : emptyRun(layer, f), canvas: layer.cels[f] || null,
+      seen() { if (!s.canvas && layer.cels[f]) { s.canvas = layer.cels[f]; } if (s.canvas) trackCanvas(s.canvas); },
+      back() { if (bk) layer.bk = bk; else delete layer.bk; if (tail == null) delete layer.tail; else layer.tail = tail; },
+    };
+    return s;
   }
 
   // ---------- Rendering ----------
@@ -5051,8 +5066,8 @@
         } else if (c) cls += ' filled';
         if (l.type === 'folder') cls += ' empty-span';
         else if (emptyAt(l, f)) { // empty frames, up to the end of the animation: one plain run, ○ … ▯
-          if (f === 0 || !emptyAt(l, f - 1)) cls += ' blank-key';
-          else cls += f === state.frameCount - 1 || !emptyAt(l, f + 1) ? ' empty-span empty-end' : ' empty-span';
+          if (f === 0 || !emptyAt(l, f - 1) || isBlankKey(l, f)) cls += ' blank-key';
+          else cls += f === state.frameCount - 1 || !emptyAt(l, f + 1) || isBlankKey(l, f + 1) ? ' empty-span empty-end' : ' empty-span';
         }
         if (tw) {
           cls += tw.shape ? ' tw tw-shape' : ' tw';
@@ -5280,7 +5295,7 @@
     ];
     if (inside) {
       items.push('-');
-      if (key || blank) items.push([key ? 'Remove keyframe (keep the frames)' : 'Remove blank keyframe (keep the frames)', 'Shift+F6', clearKeyframe, isKey(l, f) || isBlankKey(l, f)]);
+      if (key || blank) items.push([key ? 'Remove keyframe (keep the frames)' : 'Remove blank keyframe (keep the frames)', key ? 'Shift+F6' : 'Shift+F7', () => clearKeyframe(), isKey(l, f) || isBlankKey(l, f)]);
       items.push(['Remove frame', 'Shift+F5', removeFramesSel, true]);
     }
     const tw = inside ? tweenAt(l, f) : null;
@@ -5348,14 +5363,14 @@
   // shrink to meet it. It can't pass the keyframe before it or swallow the next one.
   function keyDragRange(l, k) {
     if (!l || l.type === 'folder' || l.inst || l.skin || isLocked(l) || k >= state.frameCount) return null;
-    const lEnd = state.frameCount - 1, at = f => l.cels[f] || null; // (empty frames after the last drawing are a run too)
+    const lEnd = state.frameCount - 1, starts = f => f === 0 || isKey(l, f) || isBlankKey(l, f);
     if (!(isKey(l, k) || isBlankKey(l, k))) return null; // (frame 1 counts only when it has a drawing)
-    let p = k - 1; // start of the run before
-    while (p > 0 && at(p - 1) === at(k - 1)) p--;
+    let p = Math.max(0, k - 1); // start of the run before
+    while (p > 0 && !starts(p)) p--;
     let e = k; // end of this run
-    while (e + 1 <= lEnd && at(e + 1) === at(k)) e++;
+    while (e + 1 <= lEnd && !starts(e + 1)) e++;
     let n = e + 1; // end of the next run
-    while (n + 1 <= lEnd && at(n + 1) === at(e + 1)) n++;
+    while (n + 1 <= lEnd && !starts(n + 1)) n++;
     for (let f = Math.max(0, p); f <= Math.min(lEnd, n); f++) if (tweenAt(l, f)) return null; // tweens move with their own handles
     const min = k === 0 ? 0 : p + 1;
     const max = e > k ? e : e + 1 <= lEnd ? n - 1 : k;
@@ -5367,6 +5382,8 @@
       grow(l, t + 1);
       if (t < k) for (let f = t; f < k; f++) l.cels[f] = C;
       else { for (let f = k; f < t; f++) l.cels[f] = P; l.cels[t] = C; }
+      for (let f = Math.min(k, t); f <= Math.max(k, t); f++) unmark(l, f);
+      if (!C && !P) markBlank(l, t);
       return 1;
     });
     if (ok) { state.frame = t; tlSel = { a: { row, f: t }, b: { row, f: t } }; setStatus(`${C ? 'Keyframe' : 'Blank keyframe'} moved to frame ${t + 1}`); }
@@ -5394,7 +5411,8 @@
       '-',
       ['Insert keyframe', 'F6', () => keyframesSel(false), true],
       ['Insert blank keyframe', 'F7', () => keyframesSel(true), true],
-      ['Clear keyframe', 'Shift+F6', clearKeyframe, !many && f < state.frameCount && (isKey(l, f) || isBlankKey(l, f))],
+      ['Remove keyframe', 'Shift+F6', () => clearKeyframe('key'), f < state.frameCount && (many || isKey(l, f))],
+      ['Remove blank keyframe', 'Shift+F7', () => clearKeyframe('blank'), f < state.frameCount && (many || isBlankKey(l, f))],
       ['Convert to keyframes', '', keyframesEachSel, f < state.frameCount],
       '-',
       ['Cut frames', 'Ctrl+Alt+X', () => copyFramesSel(true), f < state.frameCount],
@@ -5884,6 +5902,7 @@
     if (l.vector) n.vector = true;
     if (l.type === 'folder') n.open = l.open;
     if (l.tail != null) n.tail = l.tail;
+    if (l.bk) n.bk = l.bk;
     if (l.color) n.color = l.color;
     if (l.outline) n.outline = true;
     if (l.see) n.see = l.see;
@@ -6869,7 +6888,7 @@
     stroke = null;
     strokeCtx.clearRect(0, 0, state.w, state.h);
     const after = isEmpty(cel) ? null : ctx.getImageData(0, 0, state.w, state.h);
-    if (!before && !after) { layer.cels[frame] = null; refresh(); return; }
+    if (!before && !after) { const { bk, tail } = layer; applyCel(layer, frame, null); layer.bk = bk; layer.tail = tail; refresh(); return; }
     const labels = { deco: 'Symmetry brush', pencil: 'Pencil', brush: 'Brush', eraser: 'Erase', line: 'Line', rect: 'Rectangle', ellipse: 'Ellipse', poly: state.polyStar ? 'Star' : 'Polygon' };
     commit(celAction(labels[tool], layer, frame, before, after));
   }
@@ -7006,15 +7025,15 @@
     startText({ x: t.x, y: t.y }, d.layer, { cel: d.cel, i: d.i, f: d.f, layer: d.layer });
   }
   function textsAction(label, layer, f, before, after) {
-    const b = before.map(t => ({ ...t })), a = after.map(t => ({ ...t }));
+    const b = before.map(t => ({ ...t })), a = after.map(t => ({ ...t })), fresh = !layer.cels[f], spot = celSpot(layer, f);
     const put = list => {
       let c = layer.cels[f];
-      if (!c) { c = getCel(layer, f, true); c.vec = []; }
+      if (!c) { c = getCel(layer, f, true, spot.range, spot.canvas); c.vec = []; }
       if (!c.vec) c.vec = [];
       c.texts = list.map(t => ({ ...t }));
       rasterVec(c);
     };
-    return { label, do() { put(a); state.frame = f; const i = state.layers.indexOf(layer); if (i >= 0) state.layer = i; }, undo() { put(b); state.frame = f; } };
+    return { label, do() { put(a); spot.seen(); state.frame = f; const i = state.layers.indexOf(layer); if (i >= 0) state.layer = i; }, undo() { put(b); if (fresh) applyCel(layer, f, null, spot.range); spot.back(); state.frame = f; } };
   }
   function showTextProps() {
     $('txtFont').value = state.font; $('txtSize').value = state.fontSize; $('txtBold').checked = !!state.bold; $('txtItalic').checked = !!state.italic;
@@ -7092,7 +7111,7 @@
   $('stageArea').addEventListener('scroll', styleTextBox);
 
   // ---------- Selection tools ----------
-  // Two tools share this engine: Select (S: rectangle, ellipse, magic wand) and Lasso (Shift+S:
+  // Two tools share this engine: Select (S: rectangle, ellipse, magic wand) and Lasso (L:
   // freehand, polygon, magnetic). Each one makes an area: one alpha value (0-255) per stage pixel, so
   // soft edges, adding, subtracting, growing and inverting all work the same way. On a paint layer the
   // pixels in the area are lifted off the drawing into a floating piece, which can be moved, scaled,
@@ -8165,7 +8184,7 @@
     return false;
   }
   // Keys that only change the view or the selection tool: a floating piece stays up
-  const keepsSelection = e => !e.ctrlKey && !e.metaKey && (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', ' ', '+', '=', '-', '0'].includes(e.key) || /^(b|e|n|x|s)$/i.test(e.key));
+  const keepsSelection = e => !e.ctrlKey && !e.metaKey && (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', ' ', '+', '=', '-', '0'].includes(e.key) || /^(b|e|x|s|l)$/i.test(e.key) || e.key === 'N'); // (N: Shift+N, the pencil)
 
   // The outline moves ("marching ants") while something is selected, unless the device asks for less motion.
   let antsAt = 0, antsTimer = 0;
@@ -10372,12 +10391,41 @@
   // Keyframes and held frames: a layer's frames can share one drawing (the same canvas object).
   // The first frame of such a run is its keyframe; the frames after it hold that drawing,
   // so drawing on any of them changes the whole run. An empty frame right after a drawing
-  // is a blank keyframe.
+  // is a blank keyframe; one inside empty frames is marked in l.bk (frame numbers, in order).
+  // A blank keyframe owns the empty frames up to the next keyframe, like a drawing does.
   const isHeld = (l, f) => f > 0 && !!l.cels[f] && l.cels[f] === l.cels[f - 1];
   const isKey = (l, f) => !!l.cels[f] && !isHeld(l, f);
   // Nothing on this frame: no drawing, tween or symbol copy.
   const emptyAt = (l, f) => !l.cels[f] && !tweenAt(l, f) && !(l.inst && f >= l.inst.start && f <= l.inst.end);
-  const isBlankKey = (l, f) => !l.cels[f] && f > 0 && !!l.cels[f - 1] && !tweenAt(l, f);
+  const marked = (l, f) => !!l.bk && l.bk.includes(f);
+  const isBlankKey = (l, f) => !l.cels[f] && f > 0 && (!!l.cels[f - 1] || marked(l, f)) && !tweenAt(l, f);
+  const unmark = (l, f) => { if (marked(l, f)) l.bk = l.bk.filter(x => x !== f); };
+  function markBlank(l, f) {
+    if (f > 0 && !marked(l, f)) l.bk = (l.bk || []).concat(f).sort((a, b) => a - b);
+    l.tail = Math.max(l.tail == null ? -1 : l.tail, blankEnd(l, f)); // empty on purpose, not a layer that just ends
+  }
+  function heldRun(l, f) { // the frames showing the same drawing
+    let a = f, b = f;
+    while (a > 0 && l.cels[a - 1] === l.cels[f]) a--;
+    while (b + 1 < l.cels.length && l.cels[b + 1] === l.cels[f]) b++;
+    return [a, b];
+  }
+  function blankEnd(l, f) { let e = f; while (e + 1 < state.frameCount && emptyAt(l, e + 1) && !isBlankKey(l, e + 1)) e++; return e; }
+  // The frames a new drawing on empty frame f fills: the whole run of its blank keyframe. In Simple
+  // mode every picture of the strip is a frame of its own, so only that one.
+  function emptyRun(l, f) {
+    if (simpleOn || !emptyAt(l, f)) return [f, f];
+    let a = f;
+    while (a > 0 && !isBlankKey(l, a) && emptyAt(l, a - 1)) a--;
+    return [a, blankEnd(l, f)];
+  }
+  // Empty frames a to b: they become one blank keyframe, and a blank keyframe after them stays one.
+  function blankOut(l, a, b) {
+    const next = b + 1 < state.frameCount && isBlankKey(l, b + 1);
+    for (let f = a; f <= b; f++) { l.cels[f] = null; unmark(l, f); }
+    if (next) markBlank(l, b + 1);
+    if (a > 0 && emptyAt(l, a - 1)) markBlank(l, a); else l.tail = Math.max(l.tail == null ? -1 : l.tail, b);
+  }
   function spanEnd(l, f) {
     let e = f;
     while (l.cels[f] && e + 1 < state.frameCount && l.cels[e + 1] === l.cels[f]) e++;
@@ -10443,19 +10491,35 @@
     keyframesSel(true);
   }
 
-  // Shift+F6: remove this keyframe; its frames hold the drawing before it instead.
-  function clearKeyframe() {
-    const l = curLayer(), f = state.frame;
-    if (!isKey(l, f) && !isBlankKey(l, f)) { setStatus('This frame is not a keyframe'); return; }
-    if (f === 0) { setStatus('The first frame always starts a drawing. Erase it or delete the frame instead.'); return; }
-    const why = frameBlockReason(l, f);
-    if (why) { setStatus(why); return; }
-    let end = f;
-    if (l.cels[f]) end = spanEnd(l, f);
-    else { while (end + 1 < state.frameCount && !l.cels[end + 1] && !tweenAt(l, end + 1)) end++; }
-    const prev = l.cels[f - 1];
-    changeLayerCels('Clear keyframe', l, f, cels => { for (let g = f; g <= end; g++) cels[g] = prev; });
-    setStatus(prev ? `Frames ${f + 1}–${end + 1} now hold the drawing before them` : 'Keyframe cleared');
+  // Shift+F6 removes a keyframe and Shift+F7 a blank keyframe (kind; without it, either): the run before
+  // goes on over its frames, so the number of frames stays the same. Works on every selected frame.
+  function clearKeyframe(kind) {
+    const S = selInfo(), l0 = curLayer(), f0 = state.frame, what = kind === 'blank' ? 'blank keyframe' : 'keyframe', skipped = [];
+    const is = (l, f) => (kind !== 'blank' && isKey(l, f)) || (kind !== 'key' && isBlankKey(l, f));
+    let n = 0, first = null;
+    const ok = frameEdit('Remove ' + what, () => {
+      editableLayers(S.layers, skipped).forEach(l => {
+        if (l.inst || l.skin) return;
+        for (let f = Math.max(1, S.f0); f <= Math.min(S.f1, state.frameCount - 1); f++) {
+          if (!is(l, f) || tweenAt(l, f)) continue;
+          const end = l.cels[f] ? spanEnd(l, f) : blankEnd(l, f), prev = l.cels[f - 1] || null;
+          if (prev) for (let g = f; g <= end; g++) { l.cels[g] = prev; unmark(l, g); }
+          else { // empty before it too: those frames join that blank keyframe
+            blankOut(l, f, end);
+            unmark(l, f);
+          }
+          n++; first = first || [f, end, prev];
+        }
+      });
+      return n ? 1 : false;
+    });
+    if (ok) setStatus(n > 1 ? `${n} ${what}s removed. The number of frames is the same.` : `Frames ${first[0] + 1}–${first[1] + 1} now ${first[2] ? 'hold the drawing' : 'belong to the blank keyframe'} before them`);
+    else if (skipped.length) setStatus(skipped.join('; '));
+    else if (f0 === 0 && S.f1 === 0) setStatus('The first frame always starts a drawing. Erase it or delete the frame instead.');
+    else if (tweenAt(l0, f0)) setStatus(frameBlockReason(l0, f0));
+    else if (kind === 'blank' && isKey(l0, f0)) setStatus('This keyframe has a drawing: Shift+F6 removes it');
+    else if (kind === 'key' && isBlankKey(l0, f0)) setStatus('This is a blank keyframe: Shift+F7 removes it');
+    else setStatus(`This frame is not a ${what}`);
   }
 
   // Move to the previous/next keyframe on the current layer.
@@ -10559,15 +10623,16 @@
   function snapFrames() {
     return {
       count: state.frameCount, frame: state.frame, layer: state.layer,
-      layers: state.layers.map(l => ({ l, cels: l.cels.slice(), tail: l.tail, inst: l.inst ? [l.inst.start, l.inst.end, l.inst.keys] : null, poses: l.skin ? l.skin.poses : null })),
+      layers: state.layers.map(l => ({ l, cels: l.cels.slice(), tail: l.tail, bk: l.bk, inst: l.inst ? [l.inst.start, l.inst.end, l.inst.keys] : null, poses: l.skin ? l.skin.poses : null })),
       tweens: snapTweens(),
       labels: labelsOf().map(x => ({ ...x })), range: state.range ? { ...state.range } : null,
     };
   }
   function restoreFrames(sn) {
     state.frameCount = sn.count; state.frame = sn.frame; state.layer = sn.layer;
-    sn.layers.forEach(({ l, cels, tail, inst, poses }) => {
+    sn.layers.forEach(({ l, cels, tail, bk, inst, poses }) => {
       l.cels = cels.slice();
+      if (bk) l.bk = bk; else delete l.bk;
       if (tail == null) delete l.tail; else l.tail = tail;
       if (inst && l.inst) [l.inst.start, l.inst.end, l.inst.keys] = inst;
       if (poses && l.skin) l.skin.poses = poses;
@@ -10618,6 +10683,7 @@
   // Shift one layer's tweens, symbol keys and pose keys for frames inserted (by > 0) or removed
   // (by < 0, frames at..at-by-1) at `at`.
   function shiftLayer(l, at, by) {
+    if (l.bk) l.bk = by > 0 ? l.bk.map(f => (f > at ? f + by : f)) : l.bk.filter(f => f < at || f >= at - by).map(f => (f >= at ? f + by : f));
     if (l.tail != null) {
       if (by > 0) { if (l.tail >= at) l.tail += by; } else {
         const last = at - by - 1;
@@ -10690,7 +10756,8 @@
       if (all && list.length === real.length && list.some(l => f0 <= layerEnd(l))) shiftMarks(f0, k);
       list.forEach(l => {
         const end = layerEnd(l);
-        if (f0 > end) {
+        if (end < 0 && f0 < state.frameCount) l.tail = state.frameCount - 1; // nothing drawn yet: more empty frames
+        else if (f0 > end) {
           if (l.inst) { l.inst.end = f1; return; }
           const tw = l.tweens.find(t => t.end === end && !t.shape);
           grow(l, f1 + 1);
@@ -10718,8 +10785,12 @@
       if (!list.length && !all) return false;
       list.forEach(l => {
         if (l.inst) { shiftLayer(l, f0, -k); return; }
+        // what is left of a blank keyframe whose first frame goes stays a blank keyframe
+        let stay = f0 > 0 && f1 + 1 < state.frameCount && emptyAt(l, f1 + 1) && isBlankKey(l, f1 + 1);
+        for (let f = f0; f <= f1 && !stay && f0 > 0 && f1 + 1 < state.frameCount && emptyAt(l, f1 + 1); f++) stay = isKey(l, f) || isBlankKey(l, f);
         if (f0 < l.cels.length) l.cels.splice(f0, Math.min(k, l.cels.length - f0));
         shiftLayer(l, f0, -k);
+        if (stay && !l.cels[f0 - 1] && !marked(l, f0)) l.bk = (l.bk || []).concat(f0).sort((a, b) => a - b);
       });
       if (all) { state.camera = state.camera.filter(q => q.f < f0 || q.f > f1).map(q => (q.f > f1 ? { ...q, f: q.f - k } : q)); shiftMarks(f0, -k); }
       state.frame = Math.min(state.frame, f0);
@@ -10729,55 +10800,47 @@
     else if (!ok) setStatus('These frames are already empty; the longest layer sets the length of the animation');
     tlSel = null;
   }
-  // F6 / F7 on one layer at frame f: make a keyframe (a copy of the drawing before it) or a blank
-  // keyframe. single: the frame was clicked on its own (on an existing keyframe, the next frame
-  // gets it).
-  function keyOnLayer(l, f, blank, single) {
-    if (l.inst || l.skin || tweenAt(l, f)) return false;
-    const end = layerEnd(l);
-    if (f > end) { // past the end: the last drawing lasts until here
-      grow(l, f + 1);
-      const prev = end >= 0 ? l.cels[end] : null;
-      for (let g = end + 1; g < f; g++) l.cels[g] = prev;
-      l.cels[f] = blank ? null : copyCanvas(prev);
-      if (blank || !prev) l.tail = f;
-      return f + 1;
-    }
+  // F6 / F7 on one layer at frame f: from there to the end of its run, the frames become a keyframe (a
+  // copy of the drawing before) or a blank keyframe. The number of frames never changes: F5 adds frames.
+  function keyOnLayer(l, f, blank) {
+    if (l.inst || l.skin || f >= state.frameCount || tweenAt(l, f)) return false;
+    grow(l, state.frameCount);
     if (isHeld(l, f)) {
-      const e = spanEnd(l, f), c = blank ? null : copyCanvas(l.cels[f]);
-      for (let g = f; g <= e; g++) l.cels[g] = c;
+      const e = spanEnd(l, f);
+      if (blank) blankOut(l, f, e);
+      else { const c = copyCanvas(l.cels[f]); for (let g = f; g <= e; g++) l.cels[g] = c; }
       return true;
     }
-    if (!l.cels[f]) { // an empty frame after a drawing
-      if (blank || !f || !l.cels[f - 1]) return false;
-      l.cels[f] = copyCanvas(l.cels[f - 1]);
+    if (l.cels[f]) return false; // already a keyframe
+    if (blank) {
+      if (f === 0 || isBlankKey(l, f)) return false;
+      markBlank(l, f);
       return true;
     }
-    if (!single) return false; // already a keyframe
-    const n = f + 1, c = l.cels[f];
-    if (n > end) { grow(l, n + 1); l.cels[n] = blank ? null : copyCanvas(c); if (blank) l.tail = n; return n + 1; }
-    if (l.cels[n] === c) { const e = spanEnd(l, n), d = blank ? null : copyCanvas(c); for (let g = n; g <= e; g++) l.cels[g] = d; return true; }
-    if (tweenAt(l, n)) return false;
-    insertOnLayer(l, n, 1, blank ? null : copyCanvas(c));
+    let p = f; // the last drawing before it
+    while (p >= 0 && !l.cels[p]) p--;
+    if (p < 0) { if (f === 0 || isBlankKey(l, f)) return false; markBlank(l, f); return true; }
+    const e = blankEnd(l, f), c = copyCanvas(l.cels[p]);
+    if (f > layerEnd(l)) for (let g = p + 1; g < f; g++) if (!tweenAt(l, g)) l.cels[g] = l.cels[p]; // a layer that just ended there: its drawing lasts until here
+    for (let g = f; g <= e; g++) l.cels[g] = c;
     return true;
   }
   function keyframesSel(blank) {
-    const { layers, f0, f1 } = selInfo(), skipped = [], single = f0 === f1 && layers.length === 1;
-    const wasKey = single && isKey(layers[0], f0) && !tweenAt(layers[0], f0);
-    const ok = frameEdit(blank ? 'Insert blank keyframe' : 'Insert keyframe', () => {
-      let any = false, min = 1;
+    const { layers, f0, f1 } = selInfo(), skipped = [], single = f0 === f1 && layers.length === 1, l0 = layers[0], what = blank ? 'blank keyframe' : 'keyframe';
+    if (f0 >= state.frameCount) { setStatus(`The animation ends at frame ${state.frameCount}. Press F5 here to add frames first.`); return false; }
+    // on a keyframe, the next frame gets the new one (F6 on a blank keyframe fills it with the drawing before)
+    const starts = single && !tweenAt(l0, f0) && (isKey(l0, f0) || ((f0 === 0 || isBlankKey(l0, f0)) && !l0.cels[f0] && (blank || !l0.cels.slice(0, f0).some(Boolean))));
+    const at = starts ? f0 + 1 : f0;
+    if (starts && at >= state.frameCount) { setStatus('This is the last frame. Press F5 to add frames, then add the keyframe.'); return false; }
+    const ok = frameEdit('Insert ' + what, () => {
+      let any = false;
       editableLayers(layers, skipped).forEach(l => {
-        for (let f = f0; f <= f1; f++) {
-          const r = keyOnLayer(l, f, blank, single);
-          if (r === false) continue;
-          any = true;
-          if (typeof r === 'number') min = Math.max(min, r);
-        }
+        for (let f = at; f <= Math.max(at, Math.min(f1, state.frameCount - 1)); f++) if (keyOnLayer(l, f, blank)) any = true;
       });
-      return any ? min : false;
+      return any ? 1 : false;
     });
-    if (ok && wasKey) { state.frame = f0 + 1; tlSel = null; refresh(); } // on a keyframe, the new one is on the next frame
-    if (!ok && !skipped.length) setStatus(blank ? 'Nothing to change: these frames are already empty' : 'These frames are already keyframes');
+    if (ok && starts) { state.frame = at; tlSel = null; refresh(); }
+    if (!ok && !skipped.length) setStatus(starts ? `Frame ${at + 1} is already a keyframe. Press F5 to add frames between them.` : `There is already a keyframe here`);
     else if (skipped.length) setStatus(skipped.join('; '));
     return ok;
   }
@@ -10792,7 +10855,9 @@
       cels.push(c ? map.get(c) : null);
     }
     const tweens = l.tweens.filter(t => t.start >= f0 && (t.shape ? t.end + 1 : t.end) <= f1).map(t => cloneTween(t, -f0));
-    return { cels, tweens, vector: !!l.vector };
+    const bk = []; // blank keyframes in them (an empty first frame starts one)
+    for (let f = f0; f <= f1; f++) if (isBlankKey(l, f) || (f === f0 && emptyAt(l, f))) bk.push(f - f0);
+    return { cels, tweens, bk, vector: !!l.vector };
   }
   function cloneTween(t, by) {
     return {
@@ -10806,7 +10871,7 @@
     if (f0 <= layerEnd(l)) l.tail = Math.max(l.tail == null ? -1 : l.tail, Math.min(f1, layerEnd(l)));
     grow(l, f1 + 1);
     l.tweens = l.tweens.filter(t => t.start > f1 || tweenSpanEnd(t) < f0 || (t.shape && t.end < f0));
-    for (let f = f0; f <= f1; f++) l.cels[f] = null;
+    blankOut(l, f0, f1);
   }
   function pasteRange(l, at, row) {
     const n = row.cels.length, map = new Map();
@@ -10815,6 +10880,8 @@
       if (c && !map.has(c)) map.set(c, copyCanvas(c));
       l.cels[at + i] = c ? map.get(c) : null;
     });
+    const next = at + n, keep = (l.bk || []).filter(f => f < at || f >= next).concat((row.bk || []).map(f => f + at)).filter(f => f > 0);
+    l.bk = keep.sort((a, b) => a - b);
     row.tweens.forEach(t => l.tweens.push(cloneTween(t, at)));
     l.tail = Math.max(l.tail == null ? -1 : l.tail, at + n - 1);
     l.tweens.sort((a, b) => a.start - b.start);
@@ -11805,7 +11872,7 @@
   };
   const layerMeta = l => ({
     name: l.name, visible: l.visible, locked: l.locked, type: l.type || 'normal', vector: l.vector || undefined,
-    tail: l.tail != null ? l.tail : undefined,
+    tail: l.tail != null ? l.tail : undefined, blanks: l.bk && l.bk.length ? l.bk : undefined,
     color: l.color || undefined, outline: l.outline || undefined, see: l.see || undefined, rowH: l.rowH > 1 ? l.rowH : undefined, masked: l.masked || undefined, textLayer: l.textLayer || undefined,
     ref: l.ref || undefined, refAlpha: l.ref && l.refAlpha != null ? l.refAlpha : undefined,
     tweens: l.tweens.map(t => ({
@@ -11953,6 +12020,7 @@
         type: ['guide', 'mask', 'folder'].includes(ld.type) ? ld.type : 'normal',
         open: ld.open !== false, vector: !!ld.vector,
         ...(Number.isInteger(ld.tail) && ld.tail >= 0 ? { tail: Math.min(ld.tail, frameCount - 1) } : {}),
+        ...(Array.isArray(ld.blanks) ? { bk: [...new Set(ld.blanks)].filter(f => Number.isInteger(f) && f > 0 && f < frameCount).sort((a, b) => a - b) } : {}),
         ...(/^#[0-9a-f]{6}$/i.test(ld.color) ? { color: ld.color } : {}),
         ...(ld.outline ? { outline: true } : {}),
         ...(+ld.see >= 5 && +ld.see <= 95 ? { see: Math.round(+ld.see) } : {}),
@@ -14165,7 +14233,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     zoomAt(state.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX, e.clientY);
   }, { passive: false });
 
-  const TOOL_KEYS = { w: 'width', d: 'warp', x: 'deco', j: 'rot3d', m: 'move3d', q: 'free', f: 'gradxf', n: 'pencil', u: 'ink', z: 'zoom', h: 'hand', p: 'pen', y: 'poly', b: 'brush', e: 'eraser', l: 'line', r: 'rect', o: 'ellipse', g: 'fill', i: 'picker', v: 'move', a: 'points', k: 'bone', s: 'select', t: 'text', c: 'camera' };
+  const TOOL_KEYS = { w: 'width', d: 'warp', x: 'deco', j: 'rot3d', m: 'move3d', q: 'free', f: 'gradxf', n: 'line', u: 'ink', z: 'zoom', h: 'hand', p: 'pen', y: 'poly', b: 'brush', e: 'eraser', l: 'lasso', r: 'rect', o: 'ellipse', g: 'fill', i: 'picker', v: 'move', a: 'points', k: 'bone', s: 'select', t: 'text', c: 'camera' };
   document.addEventListener('keydown', e => {
     const typing = !!(e.target.matches && e.target.matches('input[type=number], input[type=text], textarea, select'));
     if ($('graphDialog').open && (e.ctrlKey || e.metaKey) && !typing && ['z', 'y'].includes(e.key.toLowerCase())) { // undo works in the graph editor
@@ -14209,8 +14277,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       e.preventDefault(); // F5 would reload the page
       stopPlay();
       if (e.key === 'F5') { if (e.shiftKey) removeFramesSel(); else insertFramesSel(); }
-      else if (e.key === 'F6') { if (e.shiftKey) clearKeyframe(); else insertKeyframe(); }
-      else if (!e.shiftKey) insertBlankKeyframe();
+      else if (e.key === 'F6') { if (e.shiftKey) clearKeyframe('key'); else insertKeyframe(); }
+      else if (e.shiftKey) clearKeyframe('blank'); else insertBlankKeyframe();
       return;
     }
     if (mod && e.shiftKey && e.key === 'Enter') { e.preventDefault(); testMovie(); return; }
@@ -14507,6 +14575,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
           if (vecs) ld.vecs = vecs;
           if (texts) ld.texts = texts;
           if (Number.isInteger(ld.tail)) ld.tail = Math.max(0, M(ld.tail + 1) - 1);
+          if (Array.isArray(ld.blanks)) ld.blanks = [...new Set(ld.blanks.map(M))];
           ld.tweens = (ld.tweens || []).map(t => ({
             ...t, start: Mc(t.start), end: Mc(t.end),
             mid: byF(t.mid || [], Mc).filter(m => m.f > Mc(t.start) && m.f < Mc(t.end)),
@@ -15135,7 +15204,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     ['delFrame', 'Timeline', 'Remove frame', 'Shift+F5', timelineEdit(() => removeFramesSel())],
     ['keyframe', 'Timeline', 'Insert keyframe', 'F6', timelineEdit(() => insertKeyframe())],
     ['keyframe2', 'Timeline', 'Insert keyframe (second key)', 'Ctrl+D', timelineEdit(() => insertKeyframe())],
-    ['clearKey', 'Timeline', 'Clear keyframe', 'Shift+F6', timelineEdit(() => clearKeyframe())],
+    ['clearKey', 'Timeline', 'Remove keyframe', 'Shift+F6', timelineEdit(() => clearKeyframe('key'))],
+    ['clearBlank', 'Timeline', 'Remove blank keyframe', 'Shift+F7', timelineEdit(() => clearKeyframe('blank'))],
     ['blankKey', 'Timeline', 'Insert blank keyframe', 'F7', timelineEdit(() => insertBlankKeyframe())],
     ['tween', 'Timeline', 'Motion tween…', 'Shift+T', () => openTweenDialog()],
     ['prevScene', 'Timeline', 'Previous scene', 'Shift+PageUp', () => switchScene(sceneIdx - 1)],
@@ -15161,10 +15231,10 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   Object.entries(TOOL_KEYS).forEach(([k, tool]) => {
     const b = document.querySelector(`.tool[data-tool="${tool}"]`);
     const label = b ? b.title.split(' (')[0] : tool;
-    KEY_CMDS.push({ id: 'tool-' + tool, group: 'Tools', label, def: k.toUpperCase(), run: () => (tool === 'select' && state.tool === 'select' && !isLasso() ? nextSelMode() : setTool(tool)), tool });
+    KEY_CMDS.push({ id: 'tool-' + tool, group: 'Tools', label, def: k.toUpperCase(), run: () => (state.tool === 'select' && tool === (isLasso() ? 'lasso' : 'select') ? nextSelMode() : setTool(tool)), tool });
   });
-  // pressing the key again goes to the next kind: freehand, polygon, magnetic (and box, oval, wand for S)
-  KEY_CMDS.push({ id: 'tool-lasso', group: 'Tools', label: 'Lasso', def: 'Shift+S', run: () => (state.tool === 'select' && isLasso() ? nextSelMode() : setTool('lasso')), tool: 'lasso' });
+  // (pressing S or L again goes to the next kind: box, oval, wand; freehand, polygon, magnetic)
+  KEY_CMDS.push({ id: 'tool-pencil', group: 'Tools', label: 'Pencil', def: 'Shift+N', run: () => setTool('pencil'), tool: 'pencil' });
   const KEY_DEFAULTS = new Set(KEY_CMDS.map(c => c.def));
   let keyOver = {};
   try { keyOver = JSON.parse(localStorage.getItem(KEYS_KEY) || '{}') || {}; } catch (e) { keyOver = {}; }
@@ -15699,7 +15769,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       tlSel = { a: { row: 0, f }, b: { row: tlOrder.length - 1, f } };
       insertFramesSel();
       tlSel = null; state.frame = f;
-      if (l && !l.inst && !l.skin && l.type !== 'folder' && !isLocked(l) && l.cels[f]) { applyCel(l, f, null); }
+      if (l && !l.inst && !l.skin && l.type !== 'folder' && !isLocked(l) && l.cels[f]) { frameEdit('Empty frame', () => { blankOut(l, f, f); return 1; }); }
     });
     state.frame = f; refresh();
   }
@@ -15897,7 +15967,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       insertFramesSel();
       tlSel = null;
       state.frame = f + 1;
-      if (!l.inst && !l.skin && !isLocked(l)) { if (copy) keyframesSel(false); else if (l.cels[f + 1]) keyframesSel(true); }
+      if (!l.inst && !l.skin && !isLocked(l)) { if (copy ? l.cels[f] : l.cels[f + 1]) keyframesSel(!copy); }
       state.frame = f + 1;
     });
     tlSel = null; refresh();
