@@ -12969,11 +12969,31 @@
       symbols: serSymbols(png),
     };
   }
+  // A project file carries a checksum of its own contents as its last entry ("sum": crc32 and length), so a
+  // file that was cut off while being copied, or changed by something else, is noticed when it is opened.
+  const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crcText(s) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < s.length; i++) { const u = s.charCodeAt(i); c = CRC_T[(c ^ u) & 255] ^ (c >>> 8); c = CRC_T[(c ^ (u >>> 8)) & 255] ^ (c >>> 8); }
+    return ((c ^ 0xFFFFFFFF) >>> 0).toString(16).padStart(8, '0');
+  }
+  function fileText(data) {
+    const body = JSON.stringify(data);
+    return `${body.slice(0, -1)},"sum":"crc32:${crcText(body)}:${body.length}"}`;
+  }
+  // The state of a project file's text: 'ok' (it matches its checksum), 'none' (a file from before checksums, or
+  // from another program: nothing to compare), 'cut' (it ends too early) or 'changed' (it does not match).
+  function checkFile(text) {
+    const t = String(text).replace(/\s+$/, ''), m = /,"sum":"crc32:([0-9a-f]{8}):(\d+)"\}$/.exec(t);
+    if (!m) return t.endsWith('}') ? 'none' : 'cut';
+    const body = t.slice(0, m.index) + '}';
+    return body.length === +m[2] && crcText(body) === m[1] ? 'ok' : 'changed';
+  }
   async function saveProject(saveAs = false) {
     const data = projectFileData();
     if (desk) {
       try {
-        const r = await desk.save(projectFile ? projectFile.name : 'animation.ffa', JSON.stringify(data), saveAs || !projectFile ? undefined : projectFile.path);
+        const r = await desk.save(projectFile ? projectFile.name : 'animation.ffa', fileText(data), saveAs || !projectFile ? undefined : projectFile.path);
         if (!r) return false; // cancelled
         projectFile = r;
         dirty = false;
@@ -12986,7 +13006,7 @@
       }
     }
     const token = projectToken, { file, replace } = ffaName();
-    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const blob = new Blob([fileText(data)], { type: 'application/json' });
     if (nativeApp && !publishCollect && !(window.FreeFrame && window.FreeFrame.captureDownloads)) {
       // on a phone the file is written by the device: "saved" is only said, and the unsaved mark only cleared, once that has worked
       const w = await saveOnDevice(blob, file, undefined, replace);
@@ -13315,7 +13335,12 @@
   // file: a File (browser), or { name, path, text } from the desktop app.
   async function openProject(file) {
     try {
-      const { broken } = await loadProjectData(JSON.parse(file.text instanceof Function ? await file.text() : file.text));
+      const text = file.text instanceof Function ? await file.text() : file.text, state = checkFile(text);
+      if (state === 'cut') { tell(`"${file.name}" is not complete: it ends too early, as if it was cut off while being saved or copied. It was not opened, and the animation on screen is unchanged. Look for another copy of the file, or for the animation in My animations and its earlier versions.`); return; }
+      if (state === 'changed' && !(await askYes(`"${file.name}" does not match its own checksum: it was damaged, or changed outside the app. Parts of it may be wrong or missing.`, { title: 'Open a damaged file?', yes: 'Open anyway' }))) return;
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') delete parsed.sum;
+      const { broken } = await loadProjectData(parsed);
       projectFile = file.path ? { name: file.name, path: file.path } : null;
       dirty = false;
       updateTitle();
@@ -18604,6 +18629,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, runAt, resizeRun, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, runAt, resizeRun, fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();
