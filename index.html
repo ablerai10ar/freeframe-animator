@@ -1339,6 +1339,25 @@
     </form>
   </dialog>
 
+  <dialog id="closeDialog" class="close-dialog" aria-labelledby="closeTitle">
+    <form method="dialog">
+      <div class="cd-top">
+        <img id="closeThumb" class="cd-thumb" alt="">
+        <div class="cd-what">
+          <h3 id="closeTitle">Save before closing?</h3>
+          <p id="closeName" class="cd-name"></p>
+          <p id="closeInfo" class="hint"></p>
+        </div>
+      </div>
+      <p id="closeNote" class="cd-note"></p>
+      <div class="cd-actions">
+        <button type="button" id="closeSave" class="primary"><b id="closeSaveLabel">Save and close</b><span id="closeSaveHint"></span></button>
+        <button type="button" id="closeDiscard"><b>Close without saving</b><span>The app keeps this work and offers it back next time</span></button>
+        <button type="button" id="closeCancel" class="cd-cancel">Keep working</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="proDialog" class="pro-dialog" aria-labelledby="proTitle">
     <form method="dialog">
       <img src="icons/logo.svg" alt="" width="56" height="56">

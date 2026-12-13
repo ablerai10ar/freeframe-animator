@@ -6944,8 +6944,26 @@
     // the slip is dropped: the line ends (and begins) where the finger really was before it slipped
     return P.slice(a, b + 1);
   }
+  // The finished line of a finger, evened out: each point moves towards the middle of its two neighbours, twice.
+  // Small wobbles go; the shape of the line, its ends, its corners (a sharp turn stays a turn) do not.
+  const FINGER_SMOOTH = 0.5;
+  function evenOut(P) {
+    if (!stroke.touch || P.length < 5) return P;
+    let Q = P;
+    for (let pass = 0; pass < 2; pass++) {
+      Q = Q.map((q, i) => {
+        if (i === 0 || i === Q.length - 1) return q;
+        const a = Q[i - 1], b = Q[i + 1];
+        const turn = Math.abs(Math.atan2((q.x - a.x) * (b.y - q.y) - (q.y - a.y) * (b.x - q.x), (q.x - a.x) * (b.x - q.x) + (q.y - a.y) * (b.y - q.y)));
+        // a real corner (a turn of more than about 70° between two stretches that are long enough to be meant) is left alone
+        if (turn > 1.2 && Math.min(Math.hypot(q.x - a.x, q.y - a.y), Math.hypot(b.x - q.x, b.y - q.y)) > Math.max(5 / Math.max(0.2, state.zoom), state.size * 0.5)) return q;
+        return { ...q, x: (a.x + 2 * q.x + b.x) / 4, y: (a.y + 2 * q.y + b.y) / 4, h: q.h != null && a.h != null && b.h != null ? (a.h + 2 * q.h + b.h) / 4 : q.h };
+      });
+    }
+    return Q;
+  }
   function redrawNatural() {
-    const P = trimLift(stroke.pts), at = [0], E = strokeEnds();
+    const P = evenOut(trimLift(stroke.pts)), at = [0], E = strokeEnds();
     for (let i = 1; i < P.length; i++) at.push(at[i - 1] + Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y));
     const total = at[at.length - 1];
     strokeCtx.clearRect(0, 0, state.w, state.h);
@@ -7360,9 +7378,13 @@
     const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     if (stroke.tool === 'brush' || stroke.tool === 'eraser' || stroke.tool === 'pencil' || stroke.tool === 'deco') {
       // Smoothing: the line follows the pointer a little behind, which evens out shaky hands.
-      const k = stroke.tool === 'pencil' ? 0 : state.smoothing;
+      // A finger is less steady than a pen or a mouse and the screen reports it in small jumps: its line is
+      // smoothed at least half-way (more if Smoothing is set higher), and jumps too small to be meant are skipped.
+      const k = stroke.tool === 'pencil' ? 0 : stroke.touch ? Math.max(state.smoothing, FINGER_SMOOTH) : state.smoothing;
+      const tiny = stroke.touch && stroke.tool !== 'pencil' ? 1.6 / Math.max(0.2, state.zoom) : 0;
       for (const ev of (events.length ? events : [e])) {
         const raw = toCanvas(ev);
+        if (tiny && stroke.raw && Math.hypot(raw.x - stroke.raw.x, raw.y - stroke.raw.y) < tiny) continue; // (the line still ends where the finger is: the last point is taken when it lifts)
         if (stroke.tool === 'pencil') raw.p = 1;
         if (stroke.byHand) { const h = handPressure(raw, ev); stroke.len += Math.hypot(raw.x - stroke.last.x, raw.y - stroke.last.y) * (1 - k); raw.p = h * runIn(stroke.len); raw.h = h; raw.t = ev.timeStamp; }
         const a = stroke.last;
@@ -15830,6 +15852,48 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     e.target.value = '';
   });
   $('btnSave').onclick = () => saveProject();
+  // Desktop: the window is being closed with changes not saved to a file. The app asks in its own dialog,
+  // showing which animation it is about. (If the page cannot answer, the desktop app asks in a plain box.)
+  function askClose() {
+    const d = $('closeDialog');
+    if (desk && desk.closeShown) desk.closeShown();
+    if (d.open) return;
+    const file = projectFile ? projectFile.name : '';
+    try {
+      const W = 248, H = Math.max(1, Math.round(W * state.h / state.w)), c = makeCanvas(W, H), g = c.getContext('2d');
+      g.fillStyle = state.bg; g.fillRect(0, 0, W, H); g.setTransform(W / state.w, 0, 0, H / state.h, 0, 0);
+      drawFrameLayers(g, state.frame, {});
+      $('closeThumb').src = c.toDataURL('image/jpeg', 0.85);
+    } catch (err) { $('closeThumb').removeAttribute('src'); }
+    $('closeName').textContent = file ? file.replace(/\.ffa$/i, '') : (galleryName || 'Untitled animation');
+    $('closeInfo').textContent = `${state.frameCount} frame${state.frameCount === 1 ? '' : 's'} · ${state.w}×${state.h} · ${state.fps} fps`;
+    $('closeNote').textContent = file ? 'You have changes that are not in the file yet.' : 'This animation has not been saved to a file yet.';
+    $('closeSaveLabel').textContent = file ? 'Save and close' : 'Save as… and close';
+    $('closeSaveHint').textContent = file ? `Updates ${file}` : 'Choose where to keep the file';
+    d.classList.remove('busy');
+    for (const b of d.querySelectorAll('button')) b.classList.remove('going');
+    d.showModal();
+    $('closeSave').focus();
+  }
+  (() => {
+    const d = $('closeDialog');
+    const go = async (btn, work) => {
+      if (d.classList.contains('busy')) return;
+      d.classList.add('busy'); btn.classList.add('going');
+      let ok = false;
+      try { ok = await work(); } catch (err) { tell('Could not save: ' + err.message); }
+      if (ok && desk) { keepSession(true); desk.closeNow(); return; }
+      d.classList.remove('busy'); btn.classList.remove('going'); // not saved (cancelled or failed): the window stays
+    };
+    $('closeSave').onclick = () => go($('closeSave'), () => saveProject());
+    // not saved to a file: the autosave is finished first (4 s at most), so the work is there at the next start
+    $('closeDiscard').onclick = () => go($('closeDiscard'), async () => {
+      await Promise.race([autosaveNow().catch(() => {}), new Promise(r => setTimeout(r, 4000))]);
+      return true;
+    });
+    $('closeCancel').onclick = () => d.close();
+    d.addEventListener('cancel', e => { if (d.classList.contains('busy')) e.preventDefault(); });
+  })();
   if (desk) {
     // Menu commands from the desktop app's menu bar
     const clickIt = id => () => { const b = $(id); if (b && !b.disabled) b.click(); };
@@ -15844,8 +15908,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       // closing without saving to a file: the autosave is finished first, so the work can be brought back at the next start
       'autosave-and-close': async () => { try { await autosaveNow(); } catch (err) { /* it closes anyway */ } keepSession(true); desk.closeNow(); },
     };
+    commands['ask-close'] = askClose;
     desk.onCommand((cmd, arg) => {
-      if (document.querySelector('dialog[open]') && cmd !== 'save-and-close' && cmd !== 'autosave-and-close') return;
+      if (document.querySelector('dialog[open]') && cmd !== 'save-and-close' && cmd !== 'autosave-and-close' && cmd !== 'ask-close') return;
       if (commands[cmd]) commands[cmd](arg);
     });
     desk.onOpen(async f => {
@@ -18553,6 +18618,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();
