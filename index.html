@@ -650,6 +650,7 @@
           <div class="sw-label">Brush library <button type="button" id="brushSave" title="Keep the current brush settings as a brush of your own. Right-click one of yours to remove it.">+ Save</button></div>
           <div class="brush-lib" id="brushLib"></div>
           <label class="check" title="Lines get thick and thin like a pen's, also with a finger or a mouse: thinner where you move fast, running out at both ends"><input type="checkbox" id="natural" checked> Natural lines (finger and mouse)</label>
+          <label title="How a natural line begins and ends. Automatic: softly for a finger, to a point for a mouse or a pen. Soft: it only narrows a little. Full width: no narrowing at all.">Line ends <select id="lineEnds"><option value="auto">Automatic (soft for a finger)</option><option value="pointed">Pointed</option><option value="soft">Soft</option><option value="blunt">Full width</option></select></label>
           <label title="Paint layers: a soft, blurred edge, like an airbrush"><span>Soft edge <span id="tipSoftVal">0</span>%</span><input type="range" id="tipSoft" min="0" max="100" value="0" step="5"></label>
           <label title="Paint layers: how round the brush tip is (lower makes a flat, calligraphy-like tip)"><span>Tip roundness <span id="tipRoundVal">100</span>%</span><input type="range" id="tipRound" min="10" max="100" value="100"></label>
           <label title="Paint layers: which way a flat tip points">Tip angle ° <input type="number" id="tipAngle" min="-180" max="180" step="15" value="0"></label>
@@ -659,7 +660,7 @@
           <label><span>Smoothing <span id="smoothVal">40</span>%</span>
             <input type="range" id="smoothing" min="0" max="90" value="40"
               title="Evens out shaky lines for the brush and eraser"></label>
-          <label class="check" title="With a drawing tablet or stylus, pressing harder makes the brush bigger">
+          <label class="check" title="With a drawing tablet or stylus, pressing harder makes the brush bigger. Off: the pen draws a line of one width, shaped like a finger's or a mouse's.">
             <input type="checkbox" id="pressure" checked> Pen pressure</label>
           <label title="Paint layers: Normal paints on top; Behind paints only where nothing is drawn yet (under the drawing); Inside paints only over what is already drawn. On vector layers, Behind puts new lines under the others.">Brush mode
             <select id="brushMode"><option value="normal">Normal</option><option value="behind">Paint behind</option><option value="inside">Paint inside (over the drawing only)</option></select></label>

@@ -110,6 +110,7 @@
     cap: 'round', join: 'round', // line ends and corners
     profile: '',      // new vector lines: how the width changes along them
     pencilMode: 'smooth', lockFill: false, wandTol: 24,
+    ends: 'auto', // how a natural line begins and ends: 'auto' (soft for a finger, pointed for a mouse or pen), 'pointed', 'soft', 'blunt'
     natural: true, tipSoft: 0, // brush: finger and mouse lines get thick and thin like a pen's; a soft edge
     tipRound: 1, tipAngle: 0, texture: 'none', // paint layers: the brush tip and paper texture
     decoMode: 'symmetry', decoCopies: 6, decoMirror: true, decoGap: 40, decoShape: 'square', decoLeaf: '#22c55e', decoLen: 600,
@@ -6891,13 +6892,26 @@
   // A finger and a mouse have no pressure. With "Natural lines" the line is thinner where the hand is fast,
   // and runs out at both ends. Curves are drawn through the points, not as straight bits between them.
   const naturalOn = () => !!(stroke && stroke.tool === 'brush' && state.natural);
-  function handPressure(raw, e) { // 0.45 (fast) to 1 (slow), changing gently
+  // How a natural line begins and ends. s0, e0: how wide it is at its very start and end (1 = full width).
+  // inLen, outLen: over how many brush widths it gets to full width, and runs out. thin: how thin a fast stroke gets.
+  //   pointed  a pen's line: it comes to a point at both ends (a mouse, and a pen with pressure off)
+  //   soft     a finger's line: it only narrows a little, over a short way, so the ends look rounded, not sharp
+  //   blunt    full width from end to end
+  const END_SHAPES = {
+    pointed: { s0: 0.22, inLen: 2.2, e0: 0.2, outLen: 3, thin: 0.45 },
+    soft: { s0: 0.78, inLen: 1, e0: 0.72, outLen: 1.2, thin: 0.7 },
+    blunt: { s0: 1, inLen: 1, e0: 1, outLen: 1, thin: 0.82 },
+  };
+  // Automatic: soft for a finger, pointed for a mouse or a pen
+  function endShape(pointerType) { return END_SHAPES[END_SHAPES[state.ends] ? state.ends : pointerType === 'touch' ? 'soft' : 'pointed']; }
+  const strokeEnds = () => (stroke && stroke.ends) || END_SHAPES.pointed;
+  function handPressure(raw, e) { // thin (fast) to 1 (slow), changing gently
     const S = stroke, d = Math.hypot(raw.x - S.handAt.x, raw.y - S.handAt.y) * state.zoom, dt = e.timeStamp - S.handT;
     if (dt > 0.5) { S.speed = S.speed * 0.7 + Math.min(8, d / dt) * 0.3; S.handT = e.timeStamp; S.handAt = raw; }
-    S.hand += (Math.max(0.45, 1.04 - S.speed * 0.2) - S.hand) * 0.22;
+    S.hand += (Math.max(strokeEnds().thin, 1.04 - S.speed * 0.2) - S.hand) * 0.22;
     return S.hand;
   }
-  const runIn = len => Math.min(1, 0.22 + 0.78 * len / Math.max(6, state.size * 2.2)); // how wide a natural line is so far from its end
+  const runIn = len => { const E = strokeEnds(); return Math.min(1, E.s0 + (1 - E.s0) * len / Math.max(6, state.size * E.inLen)); }; // how wide a natural line is so far from its start
   function curveTo(a, c, b) { // from a to b, bending towards c
     const L = Math.hypot(c.x - a.x, c.y - a.y) + Math.hypot(b.x - c.x, b.y - c.y), n = Math.max(1, Math.min(16, Math.ceil(L / Math.max(2, state.size * 0.25))));
     let q = a;
@@ -6914,14 +6928,31 @@
     stroke.mid = m; stroke.last = p; stroke.pts.push(p);
   }
   // The finished line once more, with its end running out too
+  // A finger leaves the screen with a small sideways slip, and lands with one: a few points in the last (and
+  // first) moments that go nowhere much but bend the end into a hook. Those points are left out.
+  function trimLift(P) {
+    if (!stroke.touch || P.length < 6) return P;
+    // far: how far such a slip goes at most (a few points on the screen, or a part of the brush width). Only a
+    // last moment in which the finger went less far than that is a slip: a line drawn quickly to its end is
+    // moving all the time, and is left exactly as it was drawn.
+    const far = Math.max(6 / Math.max(0.2, state.zoom), state.size * 0.4), span = (a, b) => { let d = 0; for (let i = a + 1; i <= b; i++) d += Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y); return d; };
+    const n = P.length, tEnd = P[n - 1].t, t0 = P[0].t;
+    let b = n - 1, a = 0;
+    if (tEnd != null) { let k = n - 1; while (k > 0 && P[k - 1].t != null && tEnd - P[k - 1].t < 45) k--; if (k >= 5 && k < n && span(k - 1, n - 1) < far) b = k - 1; } // k: the first point of the last moment
+    if (t0 != null) { let j = 0; while (j < b && P[j + 1].t != null && P[j + 1].t - t0 < 30) j++; if (j > 0 && b - j >= 4 && span(0, j + 1 <= b ? j + 1 : j) < far * 0.7) a = j; } // j: the last point of the first moment
+    if (b === n - 1 && a === 0) return P;
+    // the slip is dropped: the line ends (and begins) where the finger really was before it slipped
+    return P.slice(a, b + 1);
+  }
   function redrawNatural() {
-    const P = stroke.pts, at = [0];
+    const P = trimLift(stroke.pts), at = [0], E = strokeEnds();
     for (let i = 1; i < P.length; i++) at.push(at[i - 1] + Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y));
     const total = at[at.length - 1];
     strokeCtx.clearRect(0, 0, state.w, state.h);
     if (total < Math.max(2, state.size * 0.4)) { stroke.pts = [{ ...P[0], p: 1 }]; stroke.tap = true; dot(stroke.pts[0]); return; } // a tap: a full dot
-    const end = Math.min(Math.max(6, state.size * 3), total * 0.45);
-    const Q = P.map((q, i) => ({ ...q, p: q.p * Math.min(1, 0.2 + 0.8 * (total - at[i]) / end) }));
+    const end = Math.min(Math.max(6, state.size * E.outLen), total * 0.45);
+    // the start is shaped again too, over the whole line: while drawing it could only be guessed from the first points
+    const Q = P.map((q, i) => ({ ...q, p: Math.max(0.05, (q.h != null ? q.h : q.p) * Math.min(1, E.s0 + (1 - E.s0) * at[i] / Math.max(6, state.size * E.inLen)) * Math.min(1, E.e0 + (1 - E.e0) * (total - at[i]) / end)) }));
     const last = stroke.last, box = stroke.box;
     Object.assign(stroke, { pts: [Q[0]], last: Q[0], mid: null, acc: 0, br: null });
     dot(Q[0]);
@@ -7274,7 +7305,9 @@
     if (tool === 'pencil') stroke.pts[0] = { ...p, p: 1 };
     if (tool === 'brush' || tool === 'eraser') boxAdd(p);
     stroke.byHand = tool === 'brush' && state.natural && !(e.pointerType === 'pen' && state.pressure);
-    if (stroke.byHand) { Object.assign(stroke, { hand: 0.9, speed: 0, handT: e.timeStamp, handAt: p, len: 0 }); stroke.last = stroke.pts[0] = { ...p, p: runIn(0) }; }
+    stroke.touch = e.pointerType === 'touch';
+    stroke.ends = endShape(e.pointerType); // a finger's line begins and ends softly; a mouse's or pen's comes to a point (Line ends, in the brush settings)
+    if (stroke.byHand) { Object.assign(stroke, { hand: 0.9, speed: 0, handT: e.timeStamp, handAt: p, len: 0 }); stroke.last = stroke.pts[0] = { ...p, p: runIn(0), h: 0.9, t: e.timeStamp }; }
     if (tool === 'brush' || tool === 'eraser' || tool === 'pencil' || tool === 'deco') dot(stroke.pts[0]);
     scheduleRender();
   });
@@ -7331,9 +7364,10 @@
       for (const ev of (events.length ? events : [e])) {
         const raw = toCanvas(ev);
         if (stroke.tool === 'pencil') raw.p = 1;
-        if (stroke.byHand) { const h = handPressure(raw, ev); stroke.len += Math.hypot(raw.x - stroke.last.x, raw.y - stroke.last.y) * (1 - k); raw.p = h * runIn(stroke.len); }
+        if (stroke.byHand) { const h = handPressure(raw, ev); stroke.len += Math.hypot(raw.x - stroke.last.x, raw.y - stroke.last.y) * (1 - k); raw.p = h * runIn(stroke.len); raw.h = h; raw.t = ev.timeStamp; }
         const a = stroke.last;
         const p = k ? { x: a.x + (raw.x - a.x) * (1 - k), y: a.y + (raw.y - a.y) * (1 - k), p: a.p + (raw.p - a.p) * (1 - k) } : raw;
+        if (stroke.byHand && p !== raw) { p.h = a.h != null ? a.h + (raw.h - a.h) * (1 - k) : raw.h; p.t = raw.t; } // (the hand's own thick and thin, and when: the finished line is shaped from these)
         if (rulerFor(stroke.tool)) { Object.assign(raw, rulerSnap(raw)); if (p !== raw) Object.assign(p, rulerSnap(p)); } // and stays on it
         if (stroke.tool === 'brush' || stroke.tool === 'eraser') strokeTo(p); else { segment(a, p); stroke.last = p; stroke.pts.push(p); }
         stroke.raw = raw;
@@ -15666,6 +15700,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('smoothVal').textContent = e.target.value;
   });
   $('pressure').addEventListener('change', e => { state.pressure = e.target.checked; });
+  $('lineEnds').addEventListener('change', e => { state.ends = ['pointed', 'soft', 'blunt'].includes(e.target.value) ? e.target.value : 'auto'; });
   $('natural').addEventListener('change', e => { state.natural = e.target.checked; });
   $('tipSoft').addEventListener('input', e => { state.tipSoft = Math.max(0, Math.min(1, +e.target.value / 100)); $('tipSoftVal').textContent = e.target.value; });
   // The brush is as you left it the next time
@@ -15685,7 +15720,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   // open, the zoom, the turn of the canvas and where it was scrolled to. It is not part of any project.
   const SESSION_KEY = 'freeframe-session';
   const SESSION_IDS = ['shapeFill', 'cornerR', 'polySides', 'polyStar', 'starDepth', 'fillType', 'color2', 'gradAngle', 'lineStyle', 'brushMode', 'eraseMode', 'fillGap', 'fillTol',
-    'lineCap', 'lineJoin', 'lineProfile', 'pencilMode', 'lockFill', 'taperA', 'taperB', 'decoMode', 'decoCopies', 'decoMirror', 'decoGap', 'decoShape', 'decoLeaf', 'decoLen',
+    'lineCap', 'lineJoin', 'lineProfile', 'lineEnds', 'pencilMode', 'lockFill', 'taperA', 'taperB', 'decoMode', 'decoCopies', 'decoMirror', 'decoGap', 'decoShape', 'decoLeaf', 'decoLen',
     'txtFont', 'txtSize', 'txtBold', 'txtItalic', 'txtAlign', 'txtKind', 'onion', 'loop', 'soundOn'];
   function sessionSnapshot() {
     const ctl = {};
@@ -18066,7 +18101,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const isNow = b => b.size === +$('size').value && Math.round(b.alpha * 100) === +$('alpha').value && (b.texture || 'none') === state.texture && (b.tipSoft || 0) === state.tipSoft && (b.tipRound || 1) === state.tipRound && !!b.natural === !!state.natural && (b.profile || '') === (state.profile || '') && b.style === (state.lineStyle || 'solid');
     const all = BRUSHES.concat(myBrushes());
     const brushes = tool === 'eraser' ? '' : `<div class="ss-brushes">${all.map((b, i) => `<button type="button" class="ss-chip ss-brush${isNow(b) ? ' on' : ''}" data-b="${i}"><span>${escHtml(b.name)}</span></button>`).join('')}</div>`;
-    p.innerHTML = `<canvas class="ss-preview" width="260" height="64"></canvas>${brushes}` + slider('size', 'Size', 1, 80) + (tool === 'eraser' ? '' : slider('alpha', 'Opacity', 5, 100) + slider('smoothing', 'Smoothing', 0, 90) + (tool === 'brush' ? `<label class="ss-prop" title="Thick and thin like a pen, also with a finger or a mouse"><span>Natural lines</span><input type="checkbox" class="ss-switch" id="ssNatural"${state.natural ? ' checked' : ''}></label>` : '')) +
+    p.innerHTML = `<canvas class="ss-preview" width="260" height="64"></canvas>${brushes}` + slider('size', 'Size', 1, 80) + (tool === 'eraser' ? '' : slider('alpha', 'Opacity', 5, 100) + slider('smoothing', 'Smoothing', 0, 90) + (tool === 'brush' ? `<label class="ss-prop" title="Thick and thin like a pen, also with a finger or a mouse"><span>Natural lines</span><input type="checkbox" class="ss-switch" id="ssNatural"${state.natural ? ' checked' : ''}></label>` +
+        `<label class="ss-prop" title="How a line begins and ends: softly for a finger, to a point for a mouse or pen"><span>Line ends</span><select id="ssEnds">${[['auto', 'Automatic'], ['pointed', 'Pointed'], ['soft', 'Soft'], ['blunt', 'Full width']].map(([v, n]) => `<option value="${v}"${(state.ends || 'auto') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : '') +
+        `<label class="ss-prop" title="With a stylus, pressing harder makes the line thicker. Off: one width"><span>Pen pressure</span><input type="checkbox" class="ss-switch" id="ssPressure"${state.pressure ? ' checked' : ''}></label>`) +
       `<label class="ss-prop" title="A guide the stroke follows"><span>Ruler</span><select id="ssRuler">${[['', 'Off'], ['line', 'Line'], ['circle', 'Circle'], ['box', 'Box'], ['mirror', 'Mirror']].map(([v, n]) => `<option value="${v}"${(ruler.on ? ruler.mode : '') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` +
       (ruler.on ? `<label class="ss-prop"><span>Lock the ruler</span><input type="checkbox" class="ss-switch" id="ssRulerLock"${ruler.lock ? ' checked' : ''}></label>` : '') +
       '<button type="button" class="ss-more-btn">More settings…</button>';
@@ -18083,6 +18120,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     p.querySelectorAll('input[type=range]').forEach(r => r.addEventListener('input', () => { const t = $(r.dataset.for); t.value = r.value; t.dispatchEvent(new Event('input')); r.nextElementSibling.textContent = r.value; preview(); queueSimple(); }));
     p.querySelectorAll('.ss-chip[data-b]').forEach(b => { b.prepend(brushPreview(all[+b.dataset.b])); b.onclick = () => { const at = p.querySelector('.ss-brushes').scrollTop; buzz('tap'); useBrush(all[+b.dataset.b]); if (tool !== 'brush') setTool(tool); showBrushPanel(tool); p.querySelector('.ss-brushes').scrollTop = at; }; });
     const nat = p.querySelector('#ssNatural'); if (nat) nat.onchange = () => { $('natural').checked = nat.checked; $('natural').dispatchEvent(new Event('change')); };
+    const prs = p.querySelector('#ssPressure'); if (prs) prs.onchange = () => { $('pressure').checked = prs.checked; $('pressure').dispatchEvent(new Event('change')); toast(prs.checked ? 'Pen pressure is on: press harder for a thicker line' : 'Pen pressure is off: the pen draws one width', 2400); };
+    const ends = p.querySelector('#ssEnds'); if (ends) ends.onchange = () => { $('lineEnds').value = ends.value; $('lineEnds').dispatchEvent(new Event('change')); };
     p.querySelector('.ss-more-btn').onclick = () => { p.hidden = true; openToolSettings(); };
     placePop($('ssTool-' + tool));
     preview();
