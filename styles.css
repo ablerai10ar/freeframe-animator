@@ -1404,3 +1404,35 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
 .ss-brush canvas { width: 100%; height: auto; background: #fff; border-radius: 6px; }
 .ss-brush span { font-size: 11px; text-align: center; overflow: hidden; text-overflow: ellipsis; }
 #toolbar { overflow-x: hidden; }
+
+/* Simple mode on a low screen (a phone held sideways): every tool stays in sight without scrolling,
+   and the frames keep half of the bottom bar */
+.ss-tool-more { display: none; }
+@media (max-height: 480px) {
+  body.simple .ss-rail .ss-extra { display: none; }      /* move, text, shapes and pick colour are behind More */
+  body.simple .ss-rail .ss-tool-more { display: inline-flex; }
+  body.simple .ss-rail { display: grid; grid-template-columns: repeat(2, 38px); gap: 3px; justify-items: center; align-items: center; padding: 6px; left: 6px; border-radius: 14px; max-height: calc(100% - 12px); }
+  body.simple .ss-rail .ss-tool { width: 38px; height: 38px; border-radius: 10px; }
+  body.simple .ss-rail .ss-tool svg { width: 20px; height: 20px; }
+  body.simple .ss-rail .ss-color { width: 30px; height: 30px; margin: 0; }
+  body.simple .ss-rail .ss-size { display: none; } /* the size is in the brush's own panel (tap the brush twice) and in Settings */
+  body.simple #stageArea { margin-left: 0; }
+  body.simple .ss-strip { padding: 6px 8px; gap: 4px; }
+  body.simple .ss-top { padding-top: 4px; padding-bottom: 4px; }
+}
+/* Simple mode on a phone held upright: the tools lie in one bar above the canvas, so the canvas keeps the whole width */
+@media (max-width: 600px) and (orientation: portrait) {
+  body.simple .ss-rail .ss-extra, body.simple .ss-rail .ss-size { display: none; }
+  body.simple .ss-rail .ss-tool-more { display: inline-flex; }
+  body.simple .ss-rail { flex-direction: row; justify-content: space-between; top: 6px; left: 6px; right: 6px; transform: none; max-height: none; padding: 5px 6px; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  body.simple .ss-rail .ss-tool { flex: 1 1 0; min-width: 34px; max-width: 46px; }
+  body.simple .ss-rail .ss-color { flex: none; margin: 0 2px; }
+  body.simple #stageArea { margin-left: 0; }
+  body.simple .stage-wrap { margin: 66px 8px 16px; }
+}
+@media (max-height: 480px) and (min-width: 721px) {
+  .ss-strip .ss-frames { flex: 1 1 46%; min-width: 46%; }
+  .ss-bar { flex: 0 1 auto; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+  #ssBar .ss-ico { width: 36px; flex: none; }
+  #ssBar .ss-chip { padding: 5px 9px; }
+}

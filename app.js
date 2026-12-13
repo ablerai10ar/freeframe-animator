@@ -16939,6 +16939,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   var simpleOn = false, simpleBuilt = false, simpleTimer = 0, simpleSeq = -1, simpleCount = -1, simpleHeld = -1, shownFrame = -1;
   const SIMPLE_KEY = 'freeframe-simple';
   let lastSoft = 'smudge';
+  const SS_EXTRA = ['move', 'text', 'shapes', 'picker']; // on a phone held sideways these are behind the rail's More button, so the rail fits without scrolling
   const SS_TOOLS = [['brush', 'Brush'], ['pencil', 'Pencil'], ['eraser', 'Eraser'], ['soften', 'Smudge and blur'], ['fill', 'Fill'], ['select', 'Lasso'], ['move', 'Move'], ['text', 'Text'], ['shapes', 'Shapes'], ['picker', 'Pick colour']];
   const SS_SHAPES = [['line', 'Line'], ['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['poly', 'Polygon or star']];
   const SS_COLORS = ['#000000', '#ffffff', '#6b7280', '#ef4444', '#f97316', '#facc15', '#22c55e', '#14b8a6', '#3b82f6', '#6366f1', '#a855f7', '#ec4899', '#92400e', '#fcd9b6', '#1e3a8a', '#065f46'];
@@ -16953,7 +16954,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       ico('ssOnion', 'onion', 'Onion skin: see the frames before and after') + ico('ssOnionEnds', 'ends', 'Onion skin round the ends: at the first frame, also see the last frames') + ico('ssLayersBtn', 'layers', 'Layers') + ico('ssPropsBtn', 'sliders', 'Settings') + ico('ssShare', 'share', 'Export and share'));
     document.body.insertBefore(top, document.body.firstChild);
     const rail = el('div', { id: 'ssRail', class: 'ss-rail', role: 'toolbar', 'aria-label': 'Tools' },
-      SS_TOOLS.map(([t, n]) => ico('ssTool-' + t, t, n, 'ss-tool')).join('') +
+      SS_TOOLS.map(([t, n]) => ico('ssTool-' + t, t, n, 'ss-tool' + (SS_EXTRA.includes(t) ? ' ss-extra' : ''))).join('') +
+      ico('ssToolMore', 'more', 'More tools: move, text, shapes, pick a colour', 'ss-tool ss-tool-more') + // on a low screen the tools above marked extra are in here
       '<button type="button" id="ssColor" class="ss-color" title="Colour" aria-label="Colour"><span></span></button>' +
       '<label class="ss-size" title="Size"><input type="range" id="ssSize" min="1" max="80" aria-label="Size"><span id="ssSizeVal"></span></label>');
     document.querySelector('.main').appendChild(rail);
@@ -16982,12 +16984,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     // tools
     SS_TOOLS.forEach(([t]) => {
       $('ssTool-' + t).onclick = () => tapTool('ss-' + t, () => {
-        if (t === 'soften') { setTool(lastSoft); showPop($('ssTool-soften'), [['smudge', 'Smudge: smear the paint'], ['blur', 'Blur: soften the paint']].map(([k, n]) => [(k === lastSoft ? '✓ ' : '') + n, () => { lastSoft = k; setTool(k); }])); return; }
+        if (t === 'soften') { setTool(lastSoft); showPop($('ssTool-soften'), [['smudge', 'Smudge: smear the paint'], ['blur', 'Blur: soften the paint']].map(([k, n]) => [(k === lastSoft ? '✓ ' : '') + n, () => { lastSoft = k; setTool(k); queueSimple(); }])); return; }
         if (t === 'shapes') { setTool(lastShape); showPop($('ssTool-shapes'), SS_SHAPES.map(([k, n]) => [(k === lastShape ? '✓ ' : '') + n, () => setTool(k)])); return; }
         $('ssPop').hidden = true;
         setTool(t === 'select' ? 'lasso' : t);
       }, () => { if (['brush', 'pencil', 'eraser'].includes(t)) showBrushPanel(t); else openToolSettings(); }); // a double tap: its settings
     });
+    $('ssToolMore').onclick = () => showPop($('ssToolMore'), [['move', 'Move'], ['text', 'Text'], ...SS_SHAPES, ['picker', 'Pick colour']].map(([k, n]) => [(state.tool === k ? '✓ ' : '') + n, () => { setTool(k); queueSimple(); }]));
     $('ssColor').onclick = () => showColors();
     $('ssSize').addEventListener('input', () => { $('size').value = $('ssSize').value; $('size').dispatchEvent(new Event('input')); $('ssSizeVal').textContent = $('ssSize').value; });
     // top bar
@@ -17055,7 +17058,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       else state.layer = +row.dataset.l;
       refresh();
     });
-    document.addEventListener('pointerdown', e => { const p = $('ssPop'); if (p && !p.hidden && !p.contains(e.target) && !e.target.closest('#ssMenuBtn, #ssColor, #ssTool-shapes, #ssTool-soften')) { p.hidden = true; } }, true);
+    document.addEventListener('pointerdown', e => { const p = $('ssPop'); if (p && !p.hidden && !p.contains(e.target) && !e.target.closest('#ssMenuBtn, #ssColor, #ssTool-shapes, #ssTool-soften, #ssToolMore')) { p.hidden = true; } }, true);
     // thumbnails are drawn when their frame scrolls into view
     ssObserver = new IntersectionObserver(list => list.forEach(x => { if (x.isIntersecting) drawFrameThumb(x.target); }), { root: $('ssFrames'), rootMargin: '0px 200px' });
   }
@@ -17713,6 +17716,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!simpleOn || !simpleBuilt) return;
     // tools, colour, size, onion
     SS_TOOLS.forEach(([t]) => { const on = t === 'shapes' ? SS_SHAPES.some(([k]) => k === state.tool) : t === 'soften' ? softTool(state.tool) : state.tool === t; $('ssTool-' + t).classList.toggle('on', on); $('ssTool-' + t).setAttribute('aria-pressed', on); });
+    { const more = ['move', 'text', 'picker'].includes(state.tool) || SS_SHAPES.some(([k]) => k === state.tool); $('ssToolMore').classList.toggle('on', more); $('ssToolMore').setAttribute('aria-pressed', more); }
     $('ssColor').querySelector('span').style.background = state.color;
     $('ssSize').value = $('size').value; $('ssSizeVal').textContent = $('size').value;
     $('ssOnion').classList.toggle('on', $('onion').checked);
