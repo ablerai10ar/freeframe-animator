@@ -1417,6 +1417,13 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
 .ss-bar { overflow-x: auto; scrollbar-width: none; min-width: 0; }
 .ss-bar::-webkit-scrollbar { display: none; }
 body.simple .ss-strip .ss-frames { min-width: 34%; }
+/* More buttons than fit: the cut-off side fades, and an arrow beside the bar goes there */
+.ss-bar.more-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); }
+.ss-bar.more-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 30px); mask-image: linear-gradient(to right, transparent, #000 30px); }
+.ss-bar.more-l.more-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 30px, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(to right, transparent, #000 30px, #000 calc(100% - 30px), transparent); }
+.ss-bar-hint { flex: none; width: 24px; height: 44px; padding: 0; border: 0; border-radius: 9px; background: var(--panel2); color: var(--accent); font-size: 20px; line-height: 1; cursor: pointer; }
+.ss-bar-hint[hidden] { display: none; }
+.ss-strip.picking .ss-bar-hint { display: none; }
 /* The timeline pulled up in Simple mode: the full timeline, as a sheet above the frame bar */
 body.simple.ss-tl #timelinePanel { display: flex !important; position: fixed !important; left: 0 !important; right: 0; top: auto !important; bottom: var(--ss-strip-h, 70px); width: auto !important; max-width: none; z-index: 35;
   border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 28px rgba(0, 0, 0, .45); max-height: 62vh; overflow: hidden; resize: none; }

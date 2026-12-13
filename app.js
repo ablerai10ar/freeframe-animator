@@ -6295,6 +6295,7 @@
   function setZoom(z) {
     state.zoom = Math.max(0.1, Math.min(8, z));
     applyZoom();
+    keepSession();
     if (textEdit) styleTextBox();
   }
   // Zoom keeping the stage point under (cx, cy) on screen where it is
@@ -6423,6 +6424,7 @@
     viewRot = ((Math.round(deg) % 360) + 540) % 360 - 180;
     if (viewRot === -180) viewRot = 180;
     applyZoom();
+    keepSession();
     if (textEdit) styleTextBox();
     refresh();
     setStatus(viewRot ? `View turned ${viewRot}°. Only the view: the drawing and the export stay straight. Alt+0 sets it straight.` : 'View straight');
@@ -7269,6 +7271,7 @@
     if (mode) { ruler.mode = mode; if (ruler.placed !== `${mode} ${state.w}x${state.h}`) placeRuler(); }
     if ($('rulerMode')) { $('rulerMode').value = ruler.on ? ruler.mode : ''; $('rulerLock').checked = ruler.lock; $('rulerLock').disabled = !ruler.on; }
     drawOverlay();
+    keepSession();
     if (ruler.on) setStatus({ line: 'Ruler: the brush, pencil and eraser draw along the line. Drag its round ends to place it.', circle: 'Ruler: strokes follow the circle. Drag the middle to move it, the rim handle to size it.', box: 'Ruler: strokes follow the box. Drag its corners to place it.', mirror: 'Ruler: what you draw is repeated on the other side of the line (on paint layers). Drag its ends to place it.' }[ruler.mode]);
   }
   function rulerSnap(p) {
@@ -7457,7 +7460,7 @@
       if (hb === was) runButton(was.inst.action);
       return;
     }
-    if (rulerDrag) { rulerDrag = null; drawOverlay(); }
+    if (rulerDrag) { rulerDrag = null; drawOverlay(); keepSession(); }
     else if (fxDrag) endFx();
     else if (camDrag) endCamDrag();
     else if (instDrag) endInstDrag();
@@ -12569,9 +12572,9 @@
     if (onAndroid) await nativePlugin('FreeFrameNative').share({ uri: w.uri, mime: mimeOf(name), title: name }).catch(() => {});
     else { const Sh = nativePlugin('Share'); if (Sh) await Sh.share({ title: name, files: [w.uri] }).catch(() => {}); }
   }
-  async function saveOnDevice(blob, name, share) {
+  async function saveOnDevice(blob, name, share, replace) {
     try {
-      const w = await writeOnDevice(blob, name, { replace: /\.ffa$/i.test(name) });
+      const w = await writeOnDevice(blob, name, { replace: replace != null ? !!replace : /\.ffa$/i.test(name) });
       setStatus(w.gallery ? `Saved to your gallery (${w.folder})` : `Saved ${name} in ${w.folder}`);
       if (share !== false) toast(w.gallery ? 'Saved to your gallery' : `Saved in ${w.folder}`, 2600); // an export says it on its own screen
       if (share) await shareOnDevice(w, name);
@@ -12712,11 +12715,36 @@
         return false;
       }
     }
-    const file = galleryId && galleryName ? `${safeName(galleryName)}.ffa` : 'animation.ffa';
-    download(new Blob([JSON.stringify(data)], { type: 'application/json' }), file);
-    dirty = false;
+    const token = projectToken, { file, replace } = ffaName();
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    if (nativeApp && !publishCollect && !(window.FreeFrame && window.FreeFrame.captureDownloads)) {
+      // on a phone the file is written by the device: "saved" is only said, and the unsaved mark only cleared, once that has worked
+      const w = await saveOnDevice(blob, file, undefined, replace);
+      if (!w) return false;
+      if (projectToken === token) { dirty = false; updateTitle(); }
+      return true;
+    }
+    download(blob, file);
+    dirty = false; // (a browser download gives no answer: it can't be waited for)
     updateTitle();
     if (!nativeApp) setStatus(`Project saved as ${file} (check your Downloads folder)`);
+    return true;
+  }
+  // The name of the project's file. On a phone a file is only replaced by the animation that wrote it: two
+  // animations with the same name, or two that are in no list yet, never write over each other's file.
+  const FILES_KEY = 'freeframe-saved-files';
+  function ffaName() {
+    const base = galleryId && galleryName ? safeName(galleryName) : 'animation';
+    let file = `${base}.ffa`;
+    if (!nativeApp || !galleryId) return { file, replace: false };
+    let own = {};
+    try { own = JSON.parse(localStorage.getItem(FILES_KEY) || '{}') || {}; } catch (err) { own = {}; }
+    if (typeof own !== 'object' || Array.isArray(own)) own = {};
+    if (own[file] && own[file] !== galleryId) file = `${base} (${galleryId.slice(-4)}).ffa`;
+    const replace = own[file] === galleryId;
+    own[file] = galleryId;
+    try { localStorage.setItem(FILES_KEY, JSON.stringify(own)); } catch (err) { /* then it gets a number next time */ }
+    return { file, replace };
   }
 
   function loadImage(src) {
@@ -12732,9 +12760,28 @@
   // the current project is only replaced once that has worked.
   // Drawings may be PNG data URLs (.ffa) or Blobs (autosave); sounds base64 (.ffa) or bytes (autosave).
   let projectToken = Math.random(); // which project is open (changes with every new or opened one)
+  // Files of older versions. Each entry takes a project saved by the version before its number and returns
+  // it in that version's form; they run in order up to FILE_VERSION. Up to version 20 nothing needed changing
+  // (new fields have defaults and the loader fills them in), so the list is empty: it is where a change of
+  // the file's form goes when one is made.
+  const MIGRATIONS = {};
+  function migrateProject(data) {
+    const from = data.version | 0;
+    if (!(from > 0) || from >= FILE_VERSION) return data;
+    let d = data;
+    for (let v = from + 1; v <= FILE_VERSION; v++) if (MIGRATIONS[v]) d = MIGRATIONS[v](d);
+    return d;
+  }
   async function loadProjectData(data, opt = {}) {
     if (simpleOn && picking) setPicking(false);
-    if (galReady && !galOpening) setGalleryCurrent(null, ''); // opened from somewhere else: not one of My animations (yet)
+    // opt.same: the project on screen itself, built again (a new stage size): it stays the animation it is
+    if (!data || data.app !== APP_ID || !Array.isArray(data.layers) || !data.layers.length) throw new Error('Not an Animation project file (.ffa)'); // (checked first: a file that can't be opened must not change which animation is open)
+    data = migrateProject(data); // a file from an older version of the app is brought up to date first
+    if (!opt.parseOnly && !opt.same && (data.version | 0) > FILE_VERSION) setTimeout(() => tell('This animation was saved by a newer version of the app. It opens, but what this version does not know is left out.\n\nSave it under another name, so the original keeps everything.'), 400);
+    if (galReady && !galOpening && !opt.parseOnly && !opt.same) {
+      await parkCurrent(); // what is on screen is kept before something else takes its place
+      setGalleryCurrent(null, ''); // opened from somewhere else: not one of My animations (yet)
+    }
     if (!data || data.app !== APP_ID || !Array.isArray(data.layers) || !data.layers.length) {
       throw new Error('Not an Animation project file (.ffa)');
     }
@@ -12756,7 +12803,8 @@
         ...(['miter', 'bevel'].includes(sh.join) ? { join: sh.join } : {}),
         ...(['swell', 'pinch', 'start', 'end', 'wave'].includes(sh.profile) ? { profile: sh.profile } : {}),
         ...(Number.isInteger(sh.grp) && sh.grp > 0 ? { grp: sh.grp } : {}),
-        ...(sh.fill && sh.grad && GRAD_TYPES.includes(sh.grad.type)
+        // (a picture fill is kept too: it used to be dropped here, so a shape filled with a picture came back plain)
+        ...(sh.fill && sh.grad && (GRAD_TYPES.includes(sh.grad.type) || (sh.grad.type === 'bitmap' && typeof sh.grad.img === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/.test(sh.grad.img) && sh.grad.img.length < 8e6))
           ? { grad: { type: sh.grad.type, to: hex(sh.grad.to, '#000000'), angle: ((num(sh.grad.angle, 0) % 360) + 360) % 360, ...(sh.grad.lock ? { lock: true } : {}), ...(Number.isFinite(sh.grad.cx) && Number.isFinite(sh.grad.cy) ? { cx: sh.grad.cx, cy: sh.grad.cy } : {}), ...(sh.grad.len > 0 ? { len: +sh.grad.len } : {}), ...(Array.isArray(sh.grad.stops) && sh.grad.stops.length >= 2 ? { stops: sh.grad.stops.slice(0, 32).filter(q => Array.isArray(q) && Number.isFinite(+q[0]) && /^#[0-9a-f]{6}$/i.test(q[1])).map(q => [Math.max(0, Math.min(1, +q[0])), q[1]]) } : {}), ...(sh.grad.type === 'bitmap' && typeof sh.grad.img === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/.test(sh.grad.img) && sh.grad.img.length < 8e6 ? { img: sh.grad.img } : {}) } } : {}),
         ...(Array.isArray(sh.taper) && sh.taper.length === 2 && sh.taper.every(Number.isFinite) && (sh.taper[0] || sh.taper[1])
           ? { taper: sh.taper.map(x => Math.max(0, Math.min(0.5, x))) } : {}),
@@ -13072,30 +13120,112 @@
   const galList = () => dbRun('readonly', st => st.getAll(IDBKeyRange.bound('meta:', 'meta:\uffff')));
   const galRead = id => dbRun('readonly', st => st.get('proj:' + id));
   const galMeta = id => dbRun('readonly', st => st.get('meta:' + id));
-  const galDelete = id => dbRun('readwrite', st => { st.delete('proj:' + id); st.delete('strip:' + id); return st.delete('meta:' + id); });
+  // Deleting does not destroy: the animation moves to "Recently deleted" ('bin-meta:<id>', 'bin-proj:<id>') and
+  // stays there for 30 days. Work that was turned down at the start, or could not be opened, goes there as well.
+  const BIN_DAYS = 30;
+  const galDelete = id => dbRun('readwrite', st => {
+    const m = st.get('meta:' + id), p = st.get('proj:' + id);
+    p.onsuccess = () => {
+      if (p.result) { st.put(p.result, 'bin-proj:' + id); st.put({ ...(m.result || { id, name: 'Animation' }), deletedAt: Date.now() }, 'bin-meta:' + id); }
+      st.delete('proj:' + id); st.delete('strip:' + id); st.delete('meta:' + id);
+    };
+    return p;
+  });
+  const galBinList = () => dbRun('readonly', st => st.getAll(IDBKeyRange.bound('bin-meta:', 'bin-meta:￿')));
+  const galBinRestore = id => dbRun('readwrite', st => { // back into My animations, as it was
+    const m = st.get('bin-meta:' + id), p = st.get('bin-proj:' + id);
+    p.onsuccess = () => {
+      if (!p.result || !m.result) return;
+      const meta = { ...m.result }; delete meta.deletedAt;
+      st.put(p.result, 'proj:' + id); st.put(meta, 'meta:' + id);
+      st.delete('bin-proj:' + id); st.delete('bin-meta:' + id);
+    };
+    return p;
+  });
+  const galBinPurge = id => dbRun('readwrite', st => { st.delete('bin-proj:' + id); st.delete(IDBKeyRange.bound(`ver:${id}:`, `ver:${id}:￿`)); return st.delete('bin-meta:' + id); });
+  async function galBinSweep() { // what has been in the bin longer than 30 days goes for good
+    const now = Date.now();
+    for (const m of await galBinList().catch(() => [])) if (now - (m.deletedAt || 0) > BIN_DAYS * 864e5) await galBinPurge(m.id).catch(() => {});
+  }
+  // Saved work (an autosave record) put in the bin under a name, so turning it down or failing to open it never destroys it
+  async function stashToBin(rec, name) {
+    const d = rec && rec.data;
+    if (!d) return null;
+    const id = newGalleryId();
+    await dbRun('readwrite', st => { st.put({ data: d }, 'bin-proj:' + id); return st.put({ id, name, savedAt: rec.savedAt || Date.now(), deletedAt: Date.now(), frames: d.frameCount | 0, w: d.width | 0, h: d.height | 0, fps: d.fps | 0 }, 'bin-meta:' + id); });
+    return id;
+  }
+  // Earlier versions: when an animation is saved and its last kept version is older than 10 minutes, the copy
+  // being replaced is kept as 'ver:<id>:<time>'. The newest 3 are kept for each animation.
+  const VERSION_EVERY = 10 * 60000, VERSIONS_KEPT = 3;
+  const verRange = id => IDBKeyRange.bound(`ver:${id}:`, `ver:${id}:￿`);
+  const galVersions = id => dbRun('readonly', st => st.getAll(verRange(id)));
+  async function pruneVersions(id) {
+    const keys = await dbRun('readonly', st => st.getAllKeys(verRange(id)));
+    if (keys.length > VERSIONS_KEPT) await dbRun('readwrite', st => { keys.slice(0, keys.length - VERSIONS_KEPT).forEach(k => st.delete(k)); });
+  }
+  const dropAllVersions = () => dbRun('readwrite', st => st.delete(IDBKeyRange.bound('ver:', 'ver:￿'))); // when the device is full: versions go first
   function projectThumb() {
     const W = 320, H = Math.max(1, Math.round(W * state.h / state.w)), c = makeCanvas(W, H), g = c.getContext('2d');
     g.fillStyle = state.bg; g.fillRect(0, 0, W, H); g.setTransform(W / state.w, 0, 0, H / state.h, 0, 0);
     try { drawFrameLayers(g, 0, {}); } catch (err) { /* a picture still loading */ }
     return c.toDataURL('image/jpeg', 0.82);
   }
-  async function galWrite(id, name, data) {
-    const meta = { id, name, savedAt: Date.now(), thumb: projectThumb(), frames: state.frameCount, w: state.w, h: state.h, fps: state.fps };
-    await dbRun('readwrite', st => { st.put({ data }, 'proj:' + id); return st.put(meta, 'meta:' + id); });
+  // What My animations shows of the project on screen. Taken at once, together with the data, so a save that
+  // finishes after another animation was opened still describes the animation it belongs to.
+  function galMetaNow(id, name) { return { id, name, savedAt: Date.now(), thumb: projectThumb(), frames: state.frameCount, w: state.w, h: state.h, fps: state.fps }; }
+  // One transaction: the revision counts up, the copy being replaced is kept as an earlier version when it is time, then the new one goes in.
+  async function galPut(id, meta, data) {
+    const now = Date.now();
+    await dbRun('readwrite', st => {
+      const g = st.get('meta:' + id);
+      g.onsuccess = () => {
+        const old = g.result;
+        meta.rev = ((old && old.rev) || 0) + 1;
+        meta.made = (old && old.made) || now;
+        meta.verAt = (old && old.verAt) || (old ? 0 : now);
+        if (old && now - (old.verAt || 0) >= VERSION_EVERY) {
+          meta.verAt = now;
+          const p = st.get('proj:' + id);
+          p.onsuccess = () => {
+            if (p.result && p.result.data) st.put({ data: p.result.data, savedAt: old.savedAt || now, name: old.name, frames: old.frames, rev: old.rev || 0 }, `ver:${id}:${String(old.savedAt || now).padStart(15, '0')}`);
+            st.put({ data }, 'proj:' + id);
+          };
+        } else st.put({ data }, 'proj:' + id);
+        st.put(meta, 'meta:' + id);
+      };
+      return g;
+    });
+    pruneVersions(id).catch(() => {});
   }
+  async function galWrite(id, name, data, meta) { await galPut(id, meta || galMetaNow(id, name), data); }
   const hasWork = () => state.frameCount > 1 || state.sounds.length || state.layers.some(l => l.inst || (l.cels || []).some(c => c && (c.vec ? c.vec.length || (c.texts || []).length : contentBox(c))));
   const newGalleryId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   async function galNextName() { const all = await galList().catch(() => []); for (let n = all.length + 1; ; n++) { const nm = `Animation ${n}`; if (!all.some(m => m.name === nm)) return nm; } }
   // keep what's on screen in My animations (a new entry if it isn't one yet and has something in it)
   async function galKeepCurrent() {
     if (!galleryId) { if (!hasWork()) return; setGalleryCurrent(newGalleryId(), await galNextName()); }
-    const key = galleryId + ':' + changeSeq;
+    const id = galleryId, key = id + ':' + changeSeq;
     if (galKept === key) return; // kept already, nothing has changed since
-    await galWrite(galleryId, galleryName, await autosaveData());
-    galKept = key;
-    try { await dbRun('readwrite', st => st.put(projectStrip(), 'strip:' + galleryId)); } catch (err) { /* the tile just doesn't play */ }
+    const meta = galMetaNow(id, galleryName), strip = projectStrip(), reading = autosaveData(); // all read now: they belong to this animation whatever is opened meanwhile
+    await galPut(id, meta, await reading);
+    if (galleryId === id) galKept = key;
+    try { await dbRun('readwrite', st => st.put(strip, 'strip:' + id)); } catch (err) { /* the tile just doesn't play */ }
   }
   let galKept = '';
+  // Before another project takes the place of the one on screen (New, Open, a template, a sample): the pending
+  // autosave is finished, and work that is in no file and not yet one of My animations becomes one. Nothing is
+  // asked and nothing is lost: the work is in My animations afterwards.
+  var parkOn = !/[?&]selftest\b/.test(location.search); // (the self-test opens hundreds of projects: it turns this on where it tests it)
+  async function parkCurrent() {
+    if (!autosaveOn || !parkOn) return;
+    try {
+      await autosaveNow();
+      const wasNew = !galleryId && hasWork();
+      await galKeepCurrent();
+      if (wasNew && galleryId) { const n = galleryName; setTimeout(() => toast(`Your earlier work is kept as "${n}" in My animations`, 3600), 600); }
+    } catch (err) { noteError('park: ' + (err && err.message || err)); }
+  }
   // Up to 12 small pictures of the animation side by side: its tile in My animations plays them
   function projectStrip() {
     const all = state.frameCount, n = Math.min(12, all), W = 200, H = Math.max(1, Math.round(W * state.h / state.w)), c = makeCanvas(W * n, H), g = c.getContext('2d');
@@ -13294,22 +13424,48 @@
     return { ...meta, ...sc, symbols };
   }
 
+  // A save belongs to the project that was on screen when it began. Which project that is (its place in
+  // My animations, and the token that changes whenever another project is opened) is noted before anything
+  // waits, with the data and the picture for its tile. So a save that finishes after another animation was
+  // opened still goes to its own animation, and never into the one now on screen.
+  let savingNow = null, freedSpace = false;
   async function autosaveNow() {
     clearTimeout(autosaveTimer);
-    if (!autosaveOn || autosaving || changeSeq === savedSeq) return;
+    if (!autosaveOn) return;
+    if (autosaving) { // one is running: wait for it, then save what changed meanwhile (callers that await really get a finished save)
+      try { await savingNow; } catch (err) { /* it has said so itself */ }
+      if (autosaving || changeSeq === savedSeq) return;
+      return autosaveNow();
+    }
+    if (changeSeq === savedSeq) return;
     if (busy()) { autosaveTimer = setTimeout(autosaveNow, 1000); return; } // mid-stroke: wait
     autosaving = true;
-    const seq = changeSeq;
+    savingNow = autosaveRun();
+    return savingNow;
+  }
+  async function autosaveRun() {
+    const seq = changeSeq, token = projectToken, gid = galleryId, gname = galleryName;
     showAutosave('saving');
     try {
-      const data = await autosaveData();
-      await writeAutosave({ savedAt: Date.now(), data });
-      if (galleryId) { const id = galleryId; await galWrite(id, galleryName, data); galKept = id + ':' + seq; } // and in My animations
+      const meta = gid ? galMetaNow(gid, gname) : null, data = await autosaveData();
+      const write = async () => {
+        // the work on screen, with the animation it belongs to: at the next start the two can't be mixed up
+        if (projectToken === token) await writeAutosave({ savedAt: Date.now(), data, gid: gid || null, gname: gid ? gname : '' });
+        if (gid) { await galPut(gid, meta, data); if (galleryId === gid && projectToken === token) galKept = gid + ':' + seq; } // and in My animations
+      };
+      try { await write(); } catch (err) {
+        if (freedSpace || !/quota/i.test(`${err && err.name} ${err && err.message}`)) throw err;
+        freedSpace = true; // the device is full: the earlier versions make room, once, and the save is tried again
+        await dropAllVersions();
+        await write();
+      }
+      if (projectToken !== token) return; // another project is on screen now: its own saves keep the count
       savedSeq = seq;
       pendingSince = changeSeq === seq ? 0 : Date.now();
       showAutosave(changeSeq === seq ? 'saved' : 'pending');
       autosaveErrorShown = false;
     } catch (err) {
+      if (projectToken !== token) { noteError('autosave (project left): ' + (err && err.message || err)); return; }
       showAutosave('error', err);
       if (!autosaveErrorShown) {
         autosaveErrorShown = true;
@@ -13324,6 +13480,19 @@
     }
   }
 
+  // Nearly out of room: said once, while there is still time to export or delete something
+  let storageWarned = false;
+  async function storageCheck() {
+    try {
+      if (storageWarned || !navigator.storage || !navigator.storage.estimate) return;
+      const e = await navigator.storage.estimate();
+      if (e && e.quota > 0 && e.usage / e.quota > 0.9) {
+        storageWarned = true;
+        const say = `The app's storage on this device is ${Math.round(e.usage / e.quota * 100)}% full. Export or back up your animations, then delete what you no longer need.`;
+        setStatus(say); if (simpleOn) toast(say, 5000);
+      }
+    } catch (err) { /* the device doesn't say */ }
+  }
   function showAutosave(kind, err) {
     const el = $('autosaveState');
     el.className = 'autosave ' + kind;
@@ -13382,8 +13551,21 @@
     const d = rec && rec.data;
     const hasWork = d && Array.isArray(d.layers) &&
       (d.frameCount > 1 || (d.sounds && d.sounds.length) || d.layers.some(l => (l.cels || []).some(Boolean)));
+    // Which of My animations the stored work belongs to is written with it (gid). It decides, not the separate
+    // note of "the animation last open": the two are written at different moments and can disagree after the
+    // app was closed in between. (Work stored by an older version has no gid: then the note is all there is.)
+    const tagged = !!rec && Object.prototype.hasOwnProperty.call(rec, 'gid');
+    const belongs = () => { if (tagged) setGalleryCurrent(rec.gid || null, rec.gid ? rec.gname || galleryName || 'Animation' : ''); };
+    // Work that is turned down or can't be opened is not destroyed: it goes to Recently deleted
+    const setAside = async (name) => { try { if (!(tagged && rec.gid)) await stashToBin(rec, name); await clearAutosave(); } catch (e) { noteError('set aside: ' + (e && e.message || e)); } setGalleryCurrent(null, ''); };
     if (hasWork && (simpleWanted() || updatedReload)) { // the simple layout, or back from an update: bring the work back quietly; it is (or becomes) one of My animations
-      try { galOpening = true; await loadProjectData(d); } catch (err) { /* left in storage */ } finally { galOpening = false; }
+      let failed = null;
+      try { galOpening = true; await loadProjectData(d); } catch (err) { failed = err; } finally { galOpening = false; }
+      if (failed) { // the blank canvas must not take this work's place: it is put aside, and the canvas belongs to no animation
+        noteError('restore: ' + (failed && failed.message || failed));
+        await setAside(`Could not be opened (${new Date(rec.savedAt || Date.now()).toLocaleDateString()})`);
+        tell('Your last work could not be opened: ' + (failed && failed.message || failed) + '\n\nIt has not been thrown away: it is kept in My animations → ⋯ → Recently deleted.');
+      } else belongs();
       dirty = !!(updatedReload && updatedReload.dirty);
       if (updatedReload) {
         const fr = updatedReload.frame | 0, ly = updatedReload.layer | 0;
@@ -13399,23 +13581,28 @@
       if (await askRestore(info)) {
         try {
           const { broken } = await loadProjectData(d);
+          belongs();
           dirty = true; // not saved to a file yet
           updateTitle();
           if (broken.length) tell(`These sounds could not be restored: ${broken.join(', ')}`);
           setStatus('Restored your autosaved work. Use Save to keep it as a file too.');
         } catch (err) {
+          await setAside(`Could not be opened (${new Date(rec.savedAt || Date.now()).toLocaleDateString()})`);
           tell('Could not restore the autosaved work: ' + err.message +
-            '\nIt has been kept in storage. Make any change to replace it with the current project.');
+            '\n\nIt has not been thrown away: it is kept in Recently deleted (Simple mode: My animations → ⋯).');
         }
       } else {
-        try { await clearAutosave(); } catch (e) { /* nothing to remove */ }
+        // Starting fresh: the blank canvas is a new, separate project. The work turned down is in My animations
+        // if it was one of them, and otherwise in Recently deleted for 30 days.
+        await setAside(`Work not brought back (${new Date(rec.savedAt || Date.now()).toLocaleDateString()})`);
       }
-    }
+    } else if (galleryId) setGalleryCurrent(null, ''); // nothing was brought back: the blank canvas is not the animation that was open last time
     savedSeq = changeSeq; // what's stored now matches the screen (or there's nothing worth storing)
     autosaveOn = true;
     galReady = true;
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // asks the browser not to clear the animations when space runs low
     setTimeout(autoBackup, 6000);
+    setTimeout(() => { galBinSweep().catch(() => {}); storageCheck(); }, 9000);
     showAutosave('idle');
     if (simpleWanted() && !updatedReload) setTimeout(() => { if (simpleOn) showHome(); }, 50);
     if (updatedReload) toast('The app was updated to the newest version');
@@ -14849,9 +15036,10 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     updateVecPanel();
     if (toolSet && !toolSet.own) showToolPanels(TOOL_PANELS[t] || ['docPanel'], toolLabel());
     if (SS_SHAPES.some(([k]) => k === t)) lastShape = t;
+    keepSession();
   }
   var lastShape = 'rect';
-  function setColor(c) { state.color = c; $('color').value = c; $('colorHex').value = c; $('colorHex').classList.remove('bad'); syncHSB(); }
+  function setColor(c) { state.color = c; $('color').value = c; $('colorHex').value = c; $('colorHex').classList.remove('bad'); syncHSB(); keepSession(); }
   // Hue, saturation and brightness sliders for the current colour
   function rgb2hsb([r, g, b]) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; let h = 0; if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return [Math.round(((h * 60) + 360) % 360), mx ? Math.round(d / mx * 100) : 0, Math.round(mx * 100)]; }
   function hsb2hex(h, s2, v) { s2 /= 100; v /= 100; const f = n => { const k = (n + h / 60) % 6; return v - v * s2 * Math.max(0, Math.min(k, 4 - k, 1)); }; return '#' + [f(5), f(3), f(1)].map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join(''); }
@@ -15175,6 +15363,79 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       if (was) NOW_IDS.forEach(id => { if (was[id] == null) return; const e = $(id); if (e.type === 'checkbox') e.checked = !!was[id]; else e.value = was[id]; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); });
     }, 0);
   }
+  // ---------- As you left it: the tool, its settings and the view come back at the next start ----------
+  // One record in this device's storage ('freeframe-session'): the tool and colour, every tool setting that
+  // has a control, the drawing ruler, the onion skin, loop and sound switches, and for the animation that was
+  // open, the zoom, the turn of the canvas and where it was scrolled to. It is not part of any project.
+  const SESSION_KEY = 'freeframe-session';
+  const SESSION_IDS = ['shapeFill', 'cornerR', 'polySides', 'polyStar', 'starDepth', 'fillType', 'color2', 'gradAngle', 'lineStyle', 'brushMode', 'eraseMode', 'fillGap', 'fillTol',
+    'lineCap', 'lineJoin', 'lineProfile', 'pencilMode', 'lockFill', 'taperA', 'taperB', 'decoMode', 'decoCopies', 'decoMirror', 'decoGap', 'decoShape', 'decoLeaf', 'decoLen',
+    'txtFont', 'txtSize', 'txtBold', 'txtItalic', 'txtAlign', 'txtKind', 'onion', 'loop', 'soundOn'];
+  function sessionSnapshot() {
+    const ctl = {};
+    SESSION_IDS.forEach(id => { const e = $(id); if (e) ctl[id] = e.type === 'checkbox' ? e.checked : e.value; });
+    const area = $('stageArea');
+    return {
+      v: 1, ctl, tool: state.tool === 'select' && isLasso() ? 'lasso' : state.tool, color: state.color,
+      ruler: { on: ruler.on, mode: ruler.mode, lock: ruler.lock, a: { ...ruler.a }, b: { ...ruler.b }, placed: ruler.placed },
+      view: { id: galleryId || '', w: state.w, h: state.h, zoom: state.zoom, rot: viewRot, sx: area ? area.scrollLeft : 0, sy: area ? area.scrollTop : 0 },
+    };
+  }
+  // Puts a record back. Everything is checked: a value that is not one of a control's choices, or not a
+  // number where one belongs, is left out, so a damaged record can't stop the app or set nonsense.
+  function sessionApply(s, withView = true) {
+    if (!s || typeof s !== 'object' || s.v !== 1) return false;
+    const ctl = s.ctl && typeof s.ctl === 'object' ? s.ctl : {};
+    SESSION_IDS.forEach(id => {
+      const e = $(id), v = ctl[id];
+      if (!e || v == null) return;
+      if (e.type === 'checkbox') { if (typeof v !== 'boolean' || e.checked === v) return; e.checked = v; }
+      else if (e.tagName === 'SELECT') { if (![...e.options].some(o => o.value === String(v)) || e.value === String(v)) return; e.value = String(v); }
+      else if (e.type === 'range' || e.type === 'number') { if (!Number.isFinite(+v) || e.value === String(v)) return; e.value = v; }
+      else if (e.type === 'color') { if (!/^#[0-9a-f]{6}$/i.test(v) || e.value === v) return; e.value = v; }
+      else return;
+      e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change'));
+    });
+    if (typeof s.color === 'string' && /^#[0-9a-f]{6}$/i.test(s.color)) setColor(s.color);
+    const R = s.ruler, pt = q => q && Number.isFinite(q.x) && Number.isFinite(q.y) && Math.abs(q.x) < 1e5 && Math.abs(q.y) < 1e5;
+    if (R && ['line', 'circle', 'box', 'mirror'].includes(R.mode) && pt(R.a) && pt(R.b)) {
+      Object.assign(ruler, { mode: R.mode, lock: !!R.lock, a: { x: R.a.x, y: R.a.y }, b: { x: R.b.x, y: R.b.y }, placed: typeof R.placed === 'string' ? R.placed : '' });
+      setRuler(R.on ? R.mode : '');
+    }
+    if (typeof s.tool === 'string' && s.tool !== 'camera' && s.tool !== 'bone' && document.querySelector(`.tool[data-tool="${s.tool.replace(/[^a-z0-9]/gi, '')}"]`)) setTool(s.tool);
+    const V = s.view;
+    if (withView && V && (V.id || '') === (galleryId || '') && V.w === state.w && V.h === state.h) { // the view belongs to one animation: only that one gets it back
+      if (Number.isFinite(V.rot) && Math.abs(V.rot) <= 360) setViewRot(V.rot);
+      if (Number.isFinite(V.zoom) && V.zoom >= 0.05 && V.zoom <= 64) setZoom(V.zoom);
+      const area = $('stageArea');
+      if (area && Number.isFinite(V.sx) && Number.isFinite(V.sy)) requestAnimationFrame(() => { area.scrollLeft = V.sx; area.scrollTop = V.sy; });
+    }
+    if (simpleOn) queueSimple();
+    return true;
+  }
+  var sessionTimer = 0, sessionLive = false; // (var: setTool and setColor call keepSession before this line is reached)
+  function keepSession(now) { // called after anything in the record may have changed; written a moment later, or at once when the app is being left
+    if (!sessionLive) return;
+    clearTimeout(sessionTimer);
+    const write = () => { try { localStorage.setItem(SESSION_KEY, JSON.stringify(sessionSnapshot())); } catch (err) { /* private mode or full: the next start uses the defaults */ } };
+    if (now) write(); else sessionTimer = setTimeout(write, 500);
+  }
+  if (!/[?&]selftest\b/.test(location.search)) {
+    SESSION_IDS.forEach(id => { const e = $(id); if (e) { e.addEventListener('input', () => keepSession()); e.addEventListener('change', () => keepSession()); } });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keepSession(true); });
+    window.addEventListener('pagehide', () => keepSession(true));
+    $('stageArea').addEventListener('scroll', () => keepSession(), { passive: true });
+    $('rulerLock').addEventListener('change', () => keepSession());
+    // put back once the stored work is on screen again (the view only fits the animation it was saved for)
+    const start = () => {
+      let was = null;
+      try { was = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch (err) { was = null; }
+      try { if (was) sessionApply(was); } catch (err) { noteError('session: ' + (err && err.message || err)); }
+      sessionLive = true;
+    };
+    const wait = (n = 0) => { if (galReady || n > 100) setTimeout(start, 120); else setTimeout(() => wait(n + 1), 100); };
+    setTimeout(wait, 0);
+  }
   $('txtFont').addEventListener('change', e => { state.font = e.target.value; styleTextBox(); });
   $('txtSize').addEventListener('input', e => { state.fontSize = Math.max(6, Math.min(400, +e.target.value || 36)); styleTextBox(); });
   $('txtBold').addEventListener('change', e => { state.bold = e.target.checked; styleTextBox(); });
@@ -15198,6 +15459,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (await newFromTemplate()) return;
     const clamp = (v, lo, hi, def) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : def);
     stopPlay();
+    await parkCurrent();
     newProject(clamp(+$('newW').value, 16, 4096, 960), clamp(+$('newH').value, 16, 4096, 540),
                $('newBg').value, clamp(+$('newFps').value, 1, 60, 12));
     projectFile = null;
@@ -15227,10 +15489,12 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       find: () => openFind(), 'publish-settings': () => openPublish(), publish: () => publishNow(), 'test-movie': () => testMovie(), 'copy-layers': () => copyLayers(), 'paste-layers': () => pasteLayers(), 'save-template': () => { fillNewDefaults(); $('newDialog').showModal(); $('newSaveTpl').click(); },
       'export-png': () => openExport('png'), 'export-frames': () => openExport('frames'),
       'toggle-panels': () => toggleDock(), 'toggle-tools': () => togglePanel('tools'), 'toggle-timeline': () => togglePanel('timeline'), 'toggle-all-panels': toggleAllPanels, undo, redo, 'zoom-in': () => setZoom(state.zoom * 1.25), 'zoom-out': () => setZoom(state.zoom / 1.25), 'zoom-fit': zoomFit,
-      'save-and-close': async () => { if (await saveProject()) desk.closeNow(); },
+      'save-and-close': async () => { if (await saveProject()) { keepSession(true); desk.closeNow(); } },
+      // closing without saving to a file: the autosave is finished first, so the work can be brought back at the next start
+      'autosave-and-close': async () => { try { await autosaveNow(); } catch (err) { /* it closes anyway */ } keepSession(true); desk.closeNow(); },
     };
     desk.onCommand((cmd, arg) => {
-      if (document.querySelector('dialog[open]') && cmd !== 'save-and-close') return;
+      if (document.querySelector('dialog[open]') && cmd !== 'save-and-close' && cmd !== 'autosave-and-close') return;
       if (commands[cmd]) commands[cmd](arg);
     });
     desk.onOpen(async f => {
@@ -15631,7 +15895,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     try {
       const old = projectFileData(), next = await reshapeProject(JSON.parse(JSON.stringify(old)), o);
       const load = async (data, undoList, redoList) => {
-        await loadProjectData(data);
+        await loadProjectData(data, { same: true });
         undoStack = undoList; redoStack = redoList;
         markDirty();
         refresh();
@@ -16171,7 +16435,11 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   // PRO lists. What an animation already has always keeps working, so nothing made elsewhere is ever locked.
   // The Android app has the limits until it is unlocked, and the web version is a demo with the same limits
   // and smaller exports. The computer app, and the page opened as a file or from this computer, have everything.
-  const DEMO = !desk && !nativeApp && /^https?:$/.test(location.protocol) && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  // The app is free: every feature for everyone, on computers, phones and the web. Nothing below asks for
+  // money or a key while PAID is false. (true would bring back the licence key on computers, the one-time
+  // purchase on Android and the limits of the web demo; the Android purchase code was taken out with it.)
+  const PAID = false;
+  const DEMO = PAID && !desk && !nativeApp && /^https?:$/.test(location.protocol) && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
   const STORE_URL = ''; // the app's page on Google Play, once it is there; until then the demo says it is coming
   const FREE_LAYERS = 4, FREE_SIZE = DEMO ? 1280 : 1920, freeName = DEMO ? 'demo' : 'free version';
   const PRO = {
@@ -16189,7 +16457,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   let deskLic = { ok: false, name: '' };
   const readLicence = () => { try { deskLic = (desk && desk.license && desk.license()) || { ok: false, name: '' }; } catch (err) { deskLic = { ok: false, name: '' }; } return deskLic; };
   readLicence();
-  const full = () => !DEMO && (desk ? deskLic.ok : !onAndroid || shop.owned);
+  const full = () => !PAID || (!DEMO && (desk ? deskLic.ok : !onAndroid || shop.owned));
   const store = () => nativePlugin('AnimationStore');
   function takeShop(r) {
     if (!r) return;
@@ -16269,13 +16537,14 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   $('proKey').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); deskUnlock(); } });
   function openLicence() {
     if (document.querySelector('dialog[open]')) return;
-    if (full()) sayBox(`You have the full version${deskLic.name ? ', licensed to ' + deskLic.name : ''}. Thank you!`); else askPro();
+    if (!PAID) sayBox('Animation is free: every feature is included, and no key is needed.');
+    else if (full()) sayBox(`You have the full version${deskLic.name ? ', licensed to ' + deskLic.name : ''}. Thank you!`); else askPro();
   }
   $('proBuy').onclick = () => (desk ? deskUnlock() : DEMO ? openLink(STORE_URL) : shopDo(() => store().buy(), 'Opening Google Play…'));
   $('proRestore').onclick = async () => { if (desk) { openLink(BUY_URL); return; } await shopDo(() => store().status({}), 'Asking Google Play…'); if (!shop.owned && !shop.error && !shop.pending) showShop('This Google account has not bought the full version. If you used another account, switch to it in the Google Play app.'); };
   $('proAlt').onclick = () => proDone && proDone('alt');
   $('proDialog').addEventListener('close', () => { if (proDone && !$('proDialog').open) proDone(null); }); // (the event comes late: it may be open again)
-  if (onAndroid) {
+  if (PAID && onAndroid) {
     const S = store();
     try { S.addListener('change', r => { if (r && r.event && SHOP_SAYS[r.event] != null) r = { ...r, error: r.event }; takeShop(r); }); } catch (err) { noteError('store: ' + err.message); }
     S.status({}).then(takeShop).catch(() => {});
@@ -16292,7 +16561,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     document.querySelector('header .brand').after(tag());
     demoTag = tag;
   }
-  const fullItem = () => (desk ? [[deskLic.ok ? 'Licence ✓' : 'Enter a licence key…', () => openLicence()]] : DEMO ? [['The full version…', () => askPro()]] : !onAndroid ? [] : shop.owned ? [['Full version ✓', () => toast('You have the full version. Thank you!', 2400)]] : [['Get the full version…', () => askPro()]]);
+  const fullItem = () => (!PAID ? [] : desk ? [[deskLic.ok ? 'Licence ✓' : 'Enter a licence key…', () => openLicence()]] : DEMO ? [['The full version…', () => askPro()]] : !onAndroid ? [] : shop.owned ? [['Full version ✓', () => toast('You have the full version. Thank you!', 2400)]] : [['Get the full version…', () => askPro()]]);
 
   // ---------- Privacy, and reporting a problem ----------
   function openPrivacy() {
@@ -16304,7 +16573,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   const SUPPORT_EMAIL = ''; // fill in the address for problem reports: the Email button then shows
   const SUPPORT_PAGE = 'https://github.com/ablerai10ar/freeframe-animator/issues/new';
   function reportDetails() {
-    const mem = memoryUse(), where = desk ? 'computer app' + (deskLic.ok ? ', full version' : ', free version') : onAndroid ? 'Android app' + (shop.owned ? ', full version' : ', free version') : nativeApp ? 'iOS app' : DEMO ? 'web demo' : 'web page';
+    const mem = memoryUse(), where = desk ? 'computer app' + (!PAID ? '' : deskLic.ok ? ', full version' : ', free version') : onAndroid ? 'Android app' + (!PAID ? '' : shop.owned ? ', full version' : ', free version') : nativeApp ? 'iOS app' : DEMO ? 'web demo' : 'web page';
     return [`App: Animation ${APP_VERSION} (${where}${simpleOn ? ', Simple mode' : ''})`, `Device: ${navigator.userAgent}`,
       `Screen: ${innerWidth}×${innerHeight} at ${devicePixelRatio}×`, `Project: ${state.w}×${state.h}, ${state.fps} fps, ${state.frameCount} frames, ${state.layers.length} layers, ${state.sounds.length} sounds`,
       `Memory for drawings: ${Math.round((mem.liveBytes || 0) / 1048576)} MB`, `Recent errors: ${recentErrors.length ? '\n  ' + recentErrors.join('\n  ') : 'none'}`].join('\n');
@@ -16452,6 +16721,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   $('pfKeys').onclick = () => { $('prefsDialog').close(); openKeys(); };
   onDialogOk('prefsDialog', () => {
     prefs = {
+      ...prefs, // what this box doesn't show stays as it is (it used to switch the start screen back on)
       theme: ['light', 'auto'].includes($('pfTheme').value) ? $('pfTheme').value : 'dark', ui: +$('pfUi').value || 1, bigText: $('pfBigText').checked,
       finger: ['auto', 'on', 'off'].includes($('pfFinger').value) ? $('pfFinger').value : 'auto', awake: $('pfAwake').checked, backup: $('pfBackup').checked, buzz: $('pfBuzz').checked, orient: ['any', 'portrait', 'landscape'].includes($('pfOrient').value) ? $('pfOrient').value : 'any',
       undo: clampN($('pfUndo').value, 10, 500, 40), autosave: clampN($('pfAutosave').value, 1, 60, 2),
@@ -16846,6 +17116,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     }
     const clamp = (v, lo, hi, def) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : def);
     stopPlay();
+    await parkCurrent();
     newProject(clamp(+$('stW').value, 16, 4096, 960), clamp(+$('stH').value, 16, 4096, 540), $('stBg').value, clamp(+$('stFps').value, 1, 60, 12));
     projectFile = null;
     updateTitle();
@@ -16970,6 +17241,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       lab('ssTlPull', 'up', 'Timeline: pull up every layer as a row of frames, with all the timeline tools. Again: put it away.', 'Timeline') +
       lab('ssPick', 'pick', 'Pick several frames', 'Pick') + lab('ssMore', 'more', 'All choices for frames and playing', 'More') +
       '<button type="button" id="ssFps" class="ss-chip" title="Speed: frames per second, and how long each picture stays" aria-label="Speed"></button></div>' +
+      '<button type="button" id="ssBarHint" class="ss-bar-hint" hidden></button>' + // shows when the bar has more buttons than fit: tap it to go to them
+
       '<div class="ss-bar ss-pickbar" id="ssPickBar" hidden>' + ico('ssPkDone', 'close', 'Done picking') + '<b id="ssPkCount" role="status"></b>' + ico('ssPkAll', 'all', 'Pick all, or none') + ico('ssPkCopy', 'copy', 'Copy the picked frames, to paste them somewhere') + ico('ssPkPaste', 'paste', 'Paste after the picked frames') +
       ico('ssPkDup', 'dup', 'Duplicate the picked frames') + ico('ssPkLeft', 'left', 'Move the picked frames left') + ico('ssPkRight', 'right', 'Move the picked frames right') + ico('ssPkDel', 'del', 'Delete the picked frames') + ico('ssPkMore', 'more', 'More for the picked frames') + '</div>');
     document.body.insertBefore(strip, $('status'));
@@ -17022,6 +17295,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     barButton('ssAdd', () => simpleNewFrame(false), addMenu);
     barButton('ssDup', () => simpleNewFrame(true), copyMenu);
     barButton('ssDel', () => simpleDeleteFrame(), deleteMenu);
+    $('ssBar').addEventListener('scroll', barHint, { passive: true });
+    window.addEventListener('resize', () => setTimeout(barHint, 80));
+    $('ssBarHint').onclick = () => { // on to the next buttons; from the end, all the way back to the first
+      const b = $('ssBar');
+      if ($('ssBarHint').dataset.dir === '-1') b.scrollTo({ left: 0, behavior: 'smooth' });
+      else b.scrollBy({ left: Math.max(120, b.clientWidth * 0.8), behavior: 'smooth' });
+    };
     $('ssUndoB').onclick = () => undo();
     $('ssRedoB').onclick = () => redo();
     $('ssCopy').onclick = () => { stopPlay(); copyPicked([state.frame]); queueSimple(); };
@@ -17044,7 +17324,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     onDoubleTap($('ssStrip'), t => !t.closest('button'), () => openTimelineSettings());
     longPress($('ssLayerList'), '.ss-layer', (row, tg) => { const l = state.layers[+row.dataset.l]; if (l && tg && tg.closest && tg.closest('.ss-eye')) { toggleSee(l); refresh(); } else layerMenu(+row.dataset.l, row); });
     $('ssFps').onclick = () => speedMenu($('ssFps'));
-    $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Back up all animations', () => backUpAll()], ['Restore from a backup…', () => $('backupInput').click()], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Preferences…', () => $('btnPrefs').click()], ...fullItem(), ['Report a problem…', () => openReport()], ['Privacy', () => openPrivacy()], ['Full interface', () => { hideHome(); setSimple(false); }]]);
+    $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Back up all animations', () => backUpAll()], ['Restore from a backup…', () => $('backupInput').click()], ['Recently deleted…', () => showBin()], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Preferences…', () => $('btnPrefs').click()], ...fullItem(), ['Report a problem…', () => openReport()], ['Privacy', () => openPrivacy()], ['Full interface', () => { hideHome(); setSimple(false); }]]);
     $('ssHomeGrid').addEventListener('click', e => {
       if (longFired) { longFired = false; return; }
       const more = e.target.closest('.ss-tile-more'); if (more) { tileMenu(more.closest('.ss-tile').dataset.id, more); return; }
@@ -17594,12 +17874,39 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     p.hidden = false;
     p.style.left = Math.max(8, (innerWidth - p.offsetWidth) / 2) + 'px'; p.style.top = Math.max(8, (innerHeight - p.offsetHeight) / 2) + 'px';
   }
+  // Recently deleted: what was deleted, turned down at the start or could not be opened, for 30 days
+  async function showBin(anchor = $('ssHomeMenu')) {
+    const list = (await galBinList().catch(() => [])).sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+    if (!list.length) { toast(`Nothing was deleted in the last ${BIN_DAYS} days`, 2600); return; }
+    barPop(anchor, 'Recently deleted', [
+      { label: `Kept for ${BIN_DAYS} days. Tap one to bring it back.`, items: list.map(m => [`${m.name} · deleted ${timeAgo(m.deletedAt)}`, async () => { await galBinRestore(m.id); showHome(); toast(`"${m.name}" is back in My animations`, 2800); }]) },
+      { items: [['Empty Recently deleted…', async () => {
+        if (!(await askYes(`Remove ${list.length === 1 ? 'this animation' : `these ${list.length} animations`} for good? This can't be undone.`, { yes: 'Remove', danger: true }))) return;
+        for (const m of list) await galBinPurge(m.id).catch(() => {});
+        toast('Recently deleted is empty', 2200);
+      }]] },
+    ]);
+  }
+  // Earlier versions of one animation (kept about every 10 minutes while it changes). Opening one makes a copy.
+  async function showVersions(id, anchor) {
+    const list = (await galVersions(id).catch(() => [])).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+    if (!list.length) { toast('No earlier version yet. One is kept about every 10 minutes while you work on it.', 3600); return; }
+    const m = await galMeta(id);
+    barPop(anchor, 'Earlier versions', [{ label: 'Opens as a copy: the animation itself stays as it is.', items: list.map(v => [
+      `${new Date(v.savedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${v.frames || '?'} frame${v.frames === 1 ? '' : 's'}`,
+      async () => {
+        const nid = newGalleryId(), now = Date.now(), name = `${(m && m.name) || v.name || 'Animation'} (earlier)`;
+        await dbRun('readwrite', st => { st.put({ data: v.data }, 'proj:' + nid); return st.put({ ...(m || {}), id: nid, name, savedAt: now, frames: v.frames, rev: 1, verAt: now, made: now }, 'meta:' + nid); });
+        showHome(); toast(`"${name}" is in My animations`, 2800);
+      }]) }]);
+  }
   function tileMenu(id, anchor) {
     showPop(anchor, [
       ['Open', () => openGallery(id)],
+      ['Earlier versions…', () => showVersions(id, anchor)],
       ['Rename…', async () => { const m = await galMeta(id); const n = await askText('Rename the animation', m ? m.name : ''); if (!n || !n.trim() || !m) return; m.name = n.trim(); await dbRun('readwrite', st => st.put(m, 'meta:' + id)); if (id === galleryId) setGalleryCurrent(id, m.name); showHome(); }],
       ['Duplicate', async () => { const [rec, m] = await Promise.all([galRead(id), galMeta(id)]); if (!rec || !m) return; const nid = newGalleryId(); await dbRun('readwrite', st => { st.put(rec, 'proj:' + nid); return st.put({ ...m, id: nid, name: m.name + ' copy', savedAt: Date.now() }, 'meta:' + nid); }); showHome(); }],
-      ['Delete', async () => { const m = await galMeta(id); if (!(await askYes(`Delete "${m ? m.name : 'this animation'}"? This can't be undone.${onAndroid && backSet.files[id] ? ' Its backup copy stays in Documents/Animation/Backups.' : ''}`, { yes: 'Delete', danger: true }))) return; await galDelete(id); delete backSet.files[id]; saveBackSet(); if (id === galleryId) { galOpening = true; try { newProject(state.w, state.h, state.bg, state.fps); } finally { galOpening = false; } setGalleryCurrent(null, ''); } showHome(); }], // the one that was open: its canvas is cleared too, so it isn't kept again
+      ['Delete', async () => { const m = await galMeta(id); if (!(await askYes(`Delete "${m ? m.name : 'this animation'}"? It stays in Recently deleted for ${BIN_DAYS} days, where you can bring it back.${onAndroid && backSet.files[id] ? ' Its backup copy stays in Documents/Animation/Backups.' : ''}`, { yes: 'Delete', danger: true }))) return; await galDelete(id); delete backSet.files[id]; saveBackSet(); if (id === galleryId) { galOpening = true; try { newProject(state.w, state.h, state.bg, state.fps); } finally { galOpening = false; } setGalleryCurrent(null, ''); } showHome(); }], // the one that was open: its canvas is cleared too, so it isn't kept again
     ]);
   }
   function showPop(anchor, items) {
@@ -17717,6 +18024,22 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     g.setTransform(k, 0, 0, k, 0, 0);
     try { drawFrameLayers(g, f, {}); } catch (err) { /* a picture still loading */ }
   }
+  // The frame bar can be wider than the screen (a phone). Then its cut-off side fades out, and a small arrow
+  // beside it says there is more: a tap goes there (and at the end, back).
+  function barHint() {
+    const b = $('ssBar'), h = $('ssBarHint');
+    if (!b || !h) return;
+    const over = b.scrollWidth - b.clientWidth, can = !b.hidden && over > 4;
+    if (h.hidden === can) h.hidden = !can;
+    if (!can) { b.classList.remove('more-l', 'more-r'); return; }
+    const atEnd = b.scrollLeft >= b.scrollWidth - b.clientWidth - 4;
+    b.classList.toggle('more-r', !atEnd);
+    b.classList.toggle('more-l', b.scrollLeft > 4);
+    h.textContent = atEnd ? '‹' : '›';
+    h.dataset.dir = atEnd ? '-1' : '1';
+    const say = atEnd ? 'Back to the first buttons' : 'More buttons: swipe the bar, or tap here';
+    h.title = say; h.setAttribute('aria-label', say);
+  }
   function queueSimple() {
     if (!simpleOn || (state.playing && simpleTimer)) return; // while playing, every frame asks: the one that is waiting must get its turn
     clearTimeout(simpleTimer);
@@ -17737,6 +18060,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssFps').textContent = `${state.fps} fps`;
     $('ssUndo').disabled = $('ssUndoB').disabled = !undoStack.length; $('ssRedo').disabled = $('ssRedoB').disabled = !redoStack.length;
     $('ssPaste').disabled = !frameClip;
+    barHint();
     { const up = document.body.classList.contains('ss-tl'); $('ssTlPull').classList.toggle('on', up); $('ssTlPull').setAttribute('aria-pressed', up); }
     // frame strip: one card per frame, the pictures drawn as they come into view
     const box = $('ssFrames');
@@ -17866,5 +18190,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+      get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();
