@@ -3807,6 +3807,7 @@
     const l = curLayer();
     if (!l || !l.inst) return;
     if (!state.sounds.length) { setStatus('Add a sound first (the ♪ Sound button under the timeline), then lip sync to it'); return; }
+    if (!full() && !l.inst.keys.some(k => k.sf != null)) { askPro('lip').then(v => { if (v) $('ipLip').click(); }); return; }
     const n = symFrames(l.inst.sym);
     $('lipSound').innerHTML = '';
     state.sounds.forEach((snd, i) => { const o = document.createElement('option'); o.value = i; o.textContent = `${snd.name} (from frame ${snd.start + 1})`; $('lipSound').appendChild(o); });
@@ -5679,6 +5680,7 @@
       setStatus(`Pasted "${fresh[0] ? fresh[0].name : ''}" into the Library${fresh.length > 1 ? ` (with ${fresh.length - 1} symbol${fresh.length > 2 ? 's' : ''} inside it)` : ''}`);
       return;
     }
+    if (!layerRoom(parsed.scenes[0].d.layers.filter(l => l.type !== 'folder').length)) return;
     const layers = parsed.scenes[0].d.layers, { fresh, fix } = clipSymbols(clip, parsed, true);
     fresh.forEach(x => { x.id = symSeq++; });
     fix(layers);
@@ -5936,6 +5938,7 @@
     if (!l) return;
     const inside = x => { for (let p = x; p; p = p.folder) if (p === l) return true; return false; };
     const group = state.layers.filter(inside); // in list order: a folder comes after its layers
+    if (!layerRoom(group.filter(x => x.type !== 'folder').length)) return;
     const copies = group.map(x => cloneLayer(x, x === l ? `${l.name} copy` : x.name));
     layerEdit(l.type === 'folder' ? 'Duplicate folder' : 'Duplicate layer', () => {
       const at = state.layers.indexOf(l) + 1;
@@ -10313,7 +10316,7 @@
   }
 
   function addVectorLayer() {
-    addLayer();
+    if (!addLayer()) return;
     const l = curLayer();
     l.vector = true;
     l.name = `Vector ${state.layers.filter(isVector).length}`;
@@ -11430,7 +11433,8 @@
     return [bottom, top];
   }
 
-  function addLayer() {
+  function addLayer() { // false: the free version has no room for more
+    if (!layerRoom()) return false;
     const layer = makeLayer();
     layerEdit('New layer', () => {
       const cur = curLayer();
@@ -11444,6 +11448,7 @@
       }
       if (layer.folder) layer.folder.open = true;
     });
+    return true;
   }
 
   function addFolder() {
@@ -12955,6 +12960,9 @@
     let scale = S.size === 'w' ? (+S.width || P.cw) / P.cw : (+S.size || 1);
     const max = P.fmt === 'video' ? 4096 : 8192;
     P.fitted = scale > Math.min(max / P.cw, max / P.ch);
+    const free = FREE_SIZE / Math.max(P.cw, P.ch);
+    P.limited = !full() && scale > free * 1.0001 && !/^(svg|svgframes|lottie)$/.test(P.fmt); // the free version: up to Full HD
+    if (P.limited) scale = free;
     scale = Math.max(0.01, Math.min(scale, max / P.cw, max / P.ch));
     P.scale = scale;
     P.w = Math.max(1, Math.round(P.cw * scale));
@@ -14056,7 +14064,12 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   async function runExport() {
     if (exporting) return;
     readExportForm();
-    const P = exportPlan();
+    let P = exportPlan();
+    if (P.limited) {
+      const v = await askPro('size', `Export at ${P.w}×${P.h}, free`);
+      if (!v) return;
+      P = exportPlan();
+    }
     exporting = true;
     $('btnExport').disabled = true;
     try {
@@ -14104,6 +14117,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (fmt === 'sheet') t += ' All frames in one PNG, and a JSON file saying where each frame is (for games).';
     if ((P.sym || P.layer) && (fmt === 'video' || fmt === 'html')) t += ' Sound is only added when exporting whole scenes.';
     if (P.parts.length > 1) t += ` The ${P.parts.length} scenes play one after another.`;
+    if (P.limited) t += ` The full version makes bigger files, up to 4K.`;
     const info = $('exInfo'), seq = ++infoSeq;
     info.textContent = t;
     if (fmt !== 'video') return;
@@ -14146,11 +14160,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   onDialogOk('exportDialog', runExport);
 
   // ---------- Controls ----------
+  const hasBones = () => [state.layers, ...state.symbols.map(s => s.layers)].some(L => L.some(l => l.skin || (l.inst && (l.inst.parent || l.inst.bone))));
   function setTool(t) {
     if (t === 'lasso') { if (!isLasso()) setSelMode(selSet.lasso); t = 'select'; }
     else if (t === 'select' && isLasso()) setSelMode(selSet.shape);
     if (pen && t !== 'pen') finishPen(false);
     if (t === 'camera' && editing) { setStatus('The camera belongs to the main timeline. Click Done to leave the symbol first.'); return; }
+    if (((t === 'camera' && !state.camera.length) || (t === 'bone' && !hasBones())) && !full()) { askPro(t).then(v => { if (v) setTool(t); }); return; }
     const painting = ['brush', 'eraser', 'pencil', 'deco'].includes(t);
     if (t !== 'select') {
       if (sel) { // switching from a selection to a brush or the eraser: they only paint inside it
@@ -15388,6 +15404,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     item('Manual (F1)', openManual);
     item('Keyboard shortcuts…', openKeys);
     SAMPLES.forEach(S => item(`Sample: ${S.name}`, () => openSample(S.id)));
+    fullItem().forEach(([t, fn]) => item(t, fn));
     item('Report a problem…', openReport);
     item('Privacy', openPrivacy);
     document.body.appendChild(pop);
@@ -15405,6 +15422,79 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!seen && !simpleWanted() && !/[?&]selftest\b/.test(location.search) && !document.querySelector('dialog[open]')) startTour();
   }, 900);
 
+  // ---------- The full version (Android): one purchase through Google Play ----------
+  // Free: every drawing tool, sound, all export formats, no watermark and no ads. The full version adds what
+  // PRO lists. What an animation already has always keeps working, so nothing made elsewhere is ever locked.
+  // Only the Android app has the limits; the web and computer versions have everything.
+  const FREE_LAYERS = 4, FREE_SIZE = 1920;
+  const PRO = {
+    layers: ['Unlimited layers', `The free version has up to ${FREE_LAYERS} layers.`],
+    camera: ['Camera: pan, zoom and turn the view', 'The camera is part of the full version.'],
+    bone: ['Bones to pose characters', 'Bones are part of the full version.'],
+    lip: ['Automatic lip sync', 'Lip sync is part of the full version.'],
+    size: ['Export up to 4K', `The free version exports up to ${FREE_SIZE} pixels (Full HD), without a watermark.`],
+  };
+  const FULL_KEY = 'freeframe-full'; // Google Play's last answer, so the app starts right away with the full version
+  const shop = { owned: false, pending: false, price: '', error: '' };
+  try { shop.owned = localStorage.getItem(FULL_KEY) === '1'; } catch (err) { /* asked again below */ }
+  const full = () => !onAndroid || shop.owned;
+  const store = () => nativePlugin('AnimationStore');
+  function takeShop(r) {
+    if (!r) return;
+    const was = shop.owned;
+    shop.owned = !!r.owned; shop.pending = !!r.pending; shop.price = r.price || shop.price; shop.error = r.error || '';
+    try { localStorage.setItem(FULL_KEY, shop.owned ? '1' : '0'); } catch (err) { /* asked again next time */ }
+    if (shop.owned && !was) { toast('Full version unlocked. Thank you!', 3000); setStatus('The full version is unlocked. Thank you!'); }
+    showShop();
+    if (shop.owned && proDone) proDone('full');
+  }
+  const SHOP_SAYS = {
+    offline: 'Google Play can\'t be reached. Check your connection and try again.', noplay: 'Buying needs Google Play, and this device has none or is not signed in to it.',
+    noproduct: 'The full version can\'t be bought here yet. Please try again later.', failed: 'Google Play could not finish this. You can try again.', cancelled: '',
+  };
+  let proDone = null, shopBusy = false;
+  function showShop(text) {
+    $('proState').textContent = text != null ? text : shop.pending ? 'Your payment is on its way. The full version unlocks by itself when Google Play has received it.' : SHOP_SAYS[shop.error] || '';
+    $('proBuy').disabled = shopBusy || shop.pending;
+    $('proBuy').textContent = shop.pending ? 'Waiting for the payment…' : shop.price ? `Unlock for ${shop.price}` : 'Unlock the full version';
+    $('proRestore').disabled = shopBusy;
+  }
+  // Shows what the full version has. Resolves to 'full' (unlocked), 'alt' (the free way, if there is one) or null.
+  function askPro(why, alt) {
+    if (full()) return Promise.resolve('full');
+    if (proDone) proDone(null);
+    $('proWhy').textContent = why ? PRO[why][1] : 'You have the free version.';
+    $('proList').innerHTML = Object.keys(PRO).map(k => `<li${k === why ? ' class="on"' : ''}>${escHtml(PRO[k][0])}</li>`).join('');
+    $('proAlt').hidden = !alt; $('proAlt').textContent = alt || '';
+    shop.error = ''; shopBusy = false; showShop();
+    $('proDialog').showModal();
+    store().status({}).then(takeShop).catch(() => {}); // the price, and whether it was bought on another device
+    return new Promise(res => { proDone = v => { proDone = null; if ($('proDialog').open) $('proDialog').close(); res(v); }; });
+  }
+  async function shopDo(fn, text) {
+    shopBusy = true; showShop(text);
+    let r = null;
+    try { r = await fn(); } catch (err) { noteError('store: ' + (err && err.message || err)); r = { ...shop, error: 'failed' }; }
+    shopBusy = false; takeShop(r);
+    return r;
+  }
+  $('proBuy').onclick = () => shopDo(() => store().buy(), 'Opening Google Play…');
+  $('proRestore').onclick = async () => { await shopDo(() => store().status({}), 'Asking Google Play…'); if (!shop.owned && !shop.error && !shop.pending) showShop('This Google account has not bought the full version. If you used another account, switch to it in the Google Play app.'); };
+  $('proAlt').onclick = () => proDone && proDone('alt');
+  $('proDialog').addEventListener('close', () => { if (proDone && !$('proDialog').open) proDone(null); }); // (the event comes late: it may be open again)
+  if (onAndroid) {
+    const S = store();
+    try { S.addListener('change', r => { if (r && r.event && SHOP_SAYS[r.event] != null) r = { ...r, error: r.event }; takeShop(r); }); } catch (err) { noteError('store: ' + err.message); }
+    S.status({}).then(takeShop).catch(() => {});
+  }
+  // Room for n more layers? Folders don't count, and layers inside a symbol don't either.
+  function layerRoom(n = 1) {
+    if (full() || editing || state.layers.filter(l => l.type !== 'folder').length + n <= FREE_LAYERS) return true;
+    askPro('layers');
+    return false;
+  }
+  const fullItem = () => (!onAndroid ? [] : shop.owned ? [['Full version ✓', () => toast('You have the full version. Thank you!', 2400)]] : [['Get the full version…', () => askPro()]]);
+
   // ---------- Privacy, and reporting a problem ----------
   function openPrivacy() {
     if (document.querySelector('dialog[open]')) return;
@@ -15415,7 +15505,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   const SUPPORT_EMAIL = ''; // fill in the address for problem reports: the Email button then shows
   const SUPPORT_PAGE = 'https://github.com/ablerai10ar/freeframe-animator/issues/new';
   function reportDetails() {
-    const mem = memoryUse(), where = desk ? 'computer app' : onAndroid ? 'Android app' : nativeApp ? 'iOS app' : 'web app';
+    const mem = memoryUse(), where = desk ? 'computer app' : onAndroid ? 'Android app' + (shop.owned ? ', full version' : ', free version') : nativeApp ? 'iOS app' : 'web app';
     return [`App: Animation ${APP_VERSION} (${where}${simpleOn ? ', Simple mode' : ''})`, `Device: ${navigator.userAgent}`,
       `Screen: ${innerWidth}×${innerHeight} at ${devicePixelRatio}×`, `Project: ${state.w}×${state.h}, ${state.fps} fps, ${state.frameCount} frames, ${state.layers.length} layers, ${state.sounds.length} sounds`,
       `Memory for drawings: ${Math.round((mem.liveBytes || 0) / 1048576)} MB`, `Recent errors: ${recentErrors.length ? '\n  ' + recentErrors.join('\n  ') : 'none'}`].join('\n');
@@ -16093,7 +16183,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssMenuBtn').onclick = () => showPop($('ssMenuBtn'), [
       ['My animations', () => showHome()], ['New animation…', () => showNewSheet()], ['Open…', () => $('btnOpen').click()], ['Save', () => $('btnSave').click()], ['Import…', () => $('btnImport').click()],
       ['Export…', () => $('btnExport').click()], ['Settings', () => showSimpleProps()], ['All settings (Properties)', () => openSimpleSettings()],
-      ['Help and samples', () => $('btnHelp').click()], ['Full interface', () => setSimple(false)],
+      ['Help and samples', () => $('btnHelp').click()], ...fullItem(), ['Full interface', () => setSimple(false)],
     ]);
     $('ssUndo').onclick = () => undo();
     $('ssRedo').onclick = () => redo();
@@ -16126,7 +16216,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     onDoubleTap($('ssStrip'), t => !t.closest('button'), () => openTimelineSettings());
     longPress($('ssLayerList'), '.ss-layer', (row, tg) => { const l = state.layers[+row.dataset.l]; if (l && tg && tg.closest && tg.closest('.ss-eye')) { toggleSee(l); refresh(); } else layerMenu(+row.dataset.l, row); });
     $('ssFps').onclick = () => speedMenu($('ssFps'));
-    $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Back up all animations', () => backUpAll()], ['Restore from a backup…', () => $('backupInput').click()], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Preferences…', () => $('btnPrefs').click()], ['Report a problem…', () => openReport()], ['Privacy', () => openPrivacy()], ['Full interface', () => { hideHome(); setSimple(false); }]]);
+    $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Back up all animations', () => backUpAll()], ['Restore from a backup…', () => $('backupInput').click()], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Preferences…', () => $('btnPrefs').click()], ...fullItem(), ['Report a problem…', () => openReport()], ['Privacy', () => openPrivacy()], ['Full interface', () => { hideHome(); setSimple(false); }]]);
     $('ssHomeGrid').addEventListener('click', e => {
       if (longFired) { longFired = false; return; }
       const more = e.target.closest('.ss-tile-more'); if (more) { tileMenu(more.closest('.ss-tile').dataset.id, more); return; }
@@ -16839,5 +16929,5 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();

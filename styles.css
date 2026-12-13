@@ -1298,3 +1298,19 @@ body.light .tl-ico.del-drawing { color: #dc2626; }
   .ss-strip.picking .ss-play { display: none; }
   .ss-pickbar .ss-ico { flex: 1 1 0; min-width: 28px; width: auto; }
 }
+
+/* ---------- The full version ---------- */
+.pro-dialog { width: min(380px, 92vw); text-align: center; }
+.pro-dialog form { align-items: center; }
+.pro-dialog h3 { margin: 4px 0 0; font-size: 19px; }
+.pro-dialog p { margin: 0; color: var(--muted); }
+.pro-dialog ul { align-self: stretch; margin: 6px 0; padding: 12px 14px; list-style: none; text-align: left; display: grid; gap: 8px; background: var(--panel2); border-radius: 12px; }
+.pro-dialog li { padding-left: 26px; position: relative; }
+.pro-dialog li::before { content: "\2713"; position: absolute; left: 2px; color: var(--accent); font-weight: 700; }
+.pro-dialog li.on { font-weight: 600; }
+.pro-dialog #proBuy, .pro-dialog #proAlt:not([hidden]) { align-self: stretch; min-height: 48px; font-size: 16px; font-weight: 600; border-radius: 12px; }
+.pro-dialog #proAlt[hidden] { display: none; }
+.pro-dialog #proState:empty { display: none; }
+.pro-dialog #proState { color: var(--text); font-size: 13px; }
+.pro-dialog .pro-once { font-size: 13px; }
+.pro-dialog menu { align-self: stretch; justify-content: space-between; }
