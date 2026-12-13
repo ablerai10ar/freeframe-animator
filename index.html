@@ -30,6 +30,8 @@
       <span class="sep"></span>
       <button id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
       <button id="btnRedo" title="Redo (Ctrl+Y)">Redo</button>
+    <button id="btnPressure" class="mode-chip" aria-pressed="true" title="Pen pressure. On: pressing harder with a pen draws a thicker line, exactly as the pen reports it. Off: the pen draws the brush size. A mouse and a finger have no pressure."><span>Pen pressure</span><b>On</b></button>
+    <button id="btnObjDraw" class="mode-chip" aria-pressed="false" title="Object drawing. On: each stroke of the brush, pencil, line and shape tools is its own object (on a layer of objects), which the Object tool can pick, move, resize, warp and delete. Off: strokes are paint."><span>Object drawing</span><b>Off</b></button>
     </div>
     <button id="btnView" class="view-menu" title="Rulers, grid, guides and snapping">View ▾</button>
     <button id="btnHelp" class="view-menu" title="Help: getting-started tour, sample animation, keyboard shortcuts" aria-label="Help">?</button>
@@ -52,6 +54,7 @@
       <button class="tool active" data-tool="brush" title="Brush (B)">✎<small>Brush</small></button>
       <button class="tool" data-tool="pencil" title="Pencil (Shift+N): lines of one width. Pencil mode (Properties): Straighten makes lines, rectangles and ellipses; Smooth evens out curves; Ink keeps exactly what you draw.">✏<small>Pencil</small></button>
       <button class="tool" data-tool="eraser" title="Eraser (E)">⌫<small>Eraser</small></button>
+      <button class="tool" data-tool="object" title="Object: click an object to pick it, Shift+click for more, or drag a box round several. Drag to move, use the box to resize and turn, Delete removes. Picks objects on any layer, and symbol copies.">⬈<small>Object</small></button>
       <button class="tool" data-tool="smudge" title="Smudge: drag over the paint to smear it, like a finger on wet ink. Brush size and Opacity set how wide and how strongly.">☝<small>Smudge</small></button>
       <button class="tool" data-tool="blur" title="Blur: rub over the paint to soften edges and details. Brush size and Opacity set how wide and how strongly.">◌<small>Blur</small></button>
       <button class="tool" data-tool="line" title="Line (N)">／<small>Line</small></button>
@@ -415,7 +418,17 @@
           </div>
         </div>
 
-        <div class="tween-panel vec-panel" id="vecPanel" hidden>
+        <div class="tween-panel obj-panel" id="objPanel" hidden>
+        <div class="tp-title">Objects</div>
+        <p class="hint" id="objInfo"></p>
+        <div class="obj-actions">
+          <button type="button" id="objFree" title="Free transform: scale, turn, distort or bend (warp) what is picked">Transform / warp…</button>
+          <button type="button" id="objDup" title="A copy of the picked objects, a little to the side">Duplicate</button>
+          <button type="button" id="objSymbol" title="The picked objects become a symbol in the Library, and a copy of it takes their place">Convert to symbol…</button>
+          <button type="button" id="objDelete" title="Delete what is picked (Delete)">Delete</button>
+        </div>
+      </div>
+      <div class="tween-panel vec-panel" id="vecPanel" hidden>
           <div class="tp-title">Vector line</div>
           <div class="tp-info" id="vpInfo"></div>
           <div class="tp-fields">

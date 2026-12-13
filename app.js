@@ -52,6 +52,7 @@
   // Icons, 24×24, drawn in the text colour
   const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const SS_ICONS = {
+    object: '<path d="M5 3l12 9-5.200.800 3 6.200-2.300 1.100-3-6.200L5 18z"/><rect x="14.500" y="3" width="6.500" height="6.500" rx="1" stroke-dasharray="2 1.5"/>',
     brush: '<path d="M14.5 5.5l4 4L10 18l-4-4z"/><path d="M6 14c-2 0-3 1.5-3 3.5V20h2.5C7.5 20 9 19 9 17"/>',
     pencil: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>',
     eraser: '<path d="M8 19l-4-4 9-9 7 7-6 6z"/><path d="M8 19h12"/>',
@@ -3488,6 +3489,7 @@
       row.onclick = () => { libSel = sym; renderLibrary(); };
       row.ondblclick = () => editSymbol(sym);
       row.ondragstart = e => { libSel = sym; e.dataTransfer.setData('text/x-freeframe-symbol', String(sym.id)); e.dataTransfer.effectAllowed = 'copy'; };
+      libPointerDrag(row, () => sym);
       row.oncontextmenu = e => {
         e.preventDefault(); e.stopPropagation();
         libSel = sym; renderLibrary();
@@ -3523,6 +3525,155 @@
     const sym = state.symbols.find(x => String(x.id) === id);
     if (sym) { const p = toCanvas(e); placeSymbol(sym, { x: Math.round(p.x), y: Math.round(p.y) }); }
   }, true);
+
+  // ---------- Objects: drawing them, picking them, and bringing symbols in ----------
+  // Object drawing: strokes made on a vector layer are objects of their own (the brush, pencil, line and shape
+  // tools all make them there). The Object tool picks whole objects, on any layer, and symbol copies too.
+  function ptsTool() { return state.tool === 'points' || state.tool === 'object'; }
+  function objHit(l, p) {
+    if (!l || l.type === 'folder' || !shown(l) || isLocked(l)) return false;
+    if (l.inst) {
+      const x = Math.floor(p.x), y = Math.floor(p.y);
+      if (!instShownAt(l, state.frame) || x < 0 || y < 0 || x >= state.w || y >= state.h) return false;
+      scratchCtx.clearRect(0, 0, state.w, state.h);
+      drawLayer(scratchCtx, l, state.frame, { layers: state.layers });
+      return scratchCtx.getImageData(x, y, 1, 1).data[3] > 16;
+    }
+    if (!isVector(l) || l.skin || tweenAt(l, state.frame)) return false;
+    const c = l.cels[state.frame], v = c && c.vec, tol = 7 / state.zoom;
+    return !!v && v.some(s => shapeDist(s, p, scratchCtx) <= tol + (s.line !== false ? s.size / 2 : 0));
+  }
+  // The Object tool was pressed at p: the layer of the object there becomes the current one (the top one first).
+  function objectPickLayer(p) {
+    const cur = curLayer();
+    if ((vBoxOn() && hitVBox(p)) || objHit(cur, p)) return;
+    for (let i = state.layers.length - 1; i >= 0; i--) {
+      if (state.layers[i] !== cur && objHit(state.layers[i], p)) { state.layer = i; vsel = null; refresh(); return; }
+    }
+  }
+  // Object drawing on: the current layer is (or becomes) a layer of objects. Off: back to a paint layer.
+  function setObjectDrawing(on) {
+    const cur = curLayer(), free = l => l && l.type !== 'folder' && !l.inst && !l.skin && shown(l) && !isLocked(l);
+    if (!!on === isVector(cur)) { syncModeChips(); return; }
+    stopPlay();
+    if (on) {
+      const up = state.layers[state.layer + 1];
+      if (free(up) && isVector(up)) { state.layer += 1; refresh(); } // the object layer already above this one
+      else {
+        addVectorLayer();
+        if (isVector(curLayer())) { curLayer().name = `Objects ${state.layers.filter(isVector).length}`; markDirty(); refresh(); }
+      }
+      if (isVector(curLayer())) setStatus(`Object drawing is on: each stroke is its own object, on the layer "${curLayer().name}". Pick, move and resize them with the Object tool.`);
+    } else {
+      let at = -1;
+      for (let i = state.layer - 1; i >= 0 && at < 0; i--) if (free(state.layers[i]) && !isVector(state.layers[i])) at = i;
+      for (let i = state.layer + 1; i < state.layers.length && at < 0; i++) if (free(state.layers[i]) && !isVector(state.layers[i])) at = i;
+      if (at >= 0) { state.layer = at; refresh(); } else addLayer();
+      if (!isVector(curLayer())) setStatus(`Object drawing is off: strokes are paint, on the layer "${curLayer().name}".`);
+    }
+    syncModeChips();
+  }
+  function syncModeChips() {
+    const p = $('btnPressure'), o = $('btnObjDraw'), l = state.layers[state.layer];
+    if (!p || !o) return;
+    const on = !!state.pressure, obj = isVector(l);
+    if (p.getAttribute('aria-pressed') !== String(on)) { p.setAttribute('aria-pressed', String(on)); p.lastElementChild.textContent = on ? 'On' : 'Off'; }
+    if (o.getAttribute('aria-pressed') !== String(obj)) { o.setAttribute('aria-pressed', String(obj)); o.lastElementChild.textContent = obj ? 'On' : 'Off'; }
+  }
+  $('btnPressure').onclick = () => {
+    $('pressure').checked = !state.pressure; $('pressure').dispatchEvent(new Event('change'));
+    setStatus(state.pressure ? 'Pen pressure is on: pressing harder with a pen draws a thicker line' : 'Pen pressure is off: a pen draws the brush size, however hard it presses');
+  };
+  $('btnObjDraw').onclick = () => setObjectDrawing(!isVector(curLayer()));
+  // The Object tool's panel: what is picked, and what can be done with it
+  function updateObjPanel() {
+    const panel = $('objPanel');
+    if (!panel) return;
+    const on = state.tool === 'object';
+    if (panel.hidden !== !on) panel.hidden = !on;
+    if (!on) { objBar(0, false); return; }
+    let n = 0;
+    try { n = vselShape() ? vPicked().length : 0; } catch (err) { /* while the app is still starting */ }
+    const l = state.layers[state.layer], copy = !!(l && l.inst);
+    const text = copy ? `The symbol copy "${l.name}" is picked. Drag it to move it; Shift+drag resizes, Alt+drag turns it.` : n ? `${n} object${n === 1 ? '' : 's'} picked.` : 'Nothing is picked. Click an object, or drag a box round several.';
+    if ($('objInfo').textContent !== text) $('objInfo').textContent = text;
+    $('objFree').disabled = !n && !copy; $('objDup').disabled = !n; $('objDelete').disabled = !n && !copy; $('objSymbol').disabled = !n;
+    objBar(n, copy);
+  }
+  // Simple mode has no Properties panel on screen and often no keyboard: while something is picked with the
+  // Object tool, the same four actions float over the canvas.
+  function objBar(n, copy) {
+    let bar = $('ssObjBar');
+    if (!bar && !(n > 0 || copy)) return; // (nothing to show, and nothing shown: also while the app is still starting)
+    const show = simpleOn && state.tool === 'object' && (n > 0 || copy);
+    if (!bar) {
+      if (!show) return;
+      bar = document.createElement('div'); bar.id = 'ssObjBar'; bar.className = 'ss-obj-bar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'What is picked');
+      bar.innerHTML = '<span id="ssObjCount"></span><button type="button" data-do="objDup">Duplicate</button><button type="button" data-do="objFree">Transform</button><button type="button" data-do="objSymbol">To symbol</button><button type="button" data-do="objDelete" class="danger">Delete</button>';
+      bar.addEventListener('click', e => { const b = e.target.closest('button[data-do]'); if (b && !b.disabled) $(b.dataset.do).click(); });
+      document.body.appendChild(bar);
+    }
+    if (bar.hidden !== !show) bar.hidden = !show;
+    if (!show) return;
+    const text = copy ? 'Symbol copy' : `${n} picked`;
+    if ($('ssObjCount').textContent !== text) $('ssObjCount').textContent = text;
+    bar.querySelectorAll('button[data-do]').forEach(b => { b.disabled = $(b.dataset.do).disabled; });
+  }
+  $('objFree').onclick = () => setTool('free');
+  $('objDelete').onclick = () => deletePicked();
+  $('objDup').onclick = () => { if (vselShape()) { const v = vsel.cel.vec; pasteLines(vPicked().map(i => v[i]), 12, 'Duplicate objects'); } };
+  // Picked objects become a symbol: they move to a layer of their own first (the rest of the drawing stays), and
+  // that layer's drawing is converted. With everything on the frame picked, the frame itself is converted.
+  $('objSymbol').onclick = async () => {
+    if (!vselShape()) return;
+    const list = vPicked(), v = vsel.cel.vec, f = state.frame;
+    if (list.length < v.length) {
+      const shapes = cloneVec(list.map(i => v[i]));
+      groupUndo('Objects to their own layer', () => { deleteVecShape(); addVectorShapes('Objects to their own layer', 'Objects for the symbol', shapes, f); });
+      refresh();
+    }
+    await convertToSymbol();
+  };
+  // Dragging a symbol out of the Library with a finger (a mouse or a pen drags it the usual way): a small picture
+  // follows the finger, and letting go over the stage places a copy there. Moving up or down scrolls the list.
+  function libPointerDrag(el, getSym) {
+    el.style.touchAction = 'pan-y';
+    el.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' || e.button) return;
+      const sym = getSym();
+      if (!sym) return;
+      const x0 = e.clientX, y0 = e.clientY;
+      let ghost = null;
+      const move = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        if (!ghost) {
+          const dx = Math.abs(ev.clientX - x0), dy = Math.abs(ev.clientY - y0);
+          if (Math.hypot(dx, dy) < 12 || dy > dx * 1.5) return;
+          ghost = document.createElement('img'); ghost.className = 'lib-ghost'; ghost.alt = ''; ghost.src = symThumb(sym, 96);
+          document.body.appendChild(ghost);
+          libSel = sym;
+        }
+        ghost.style.left = ev.clientX + 'px'; ghost.style.top = ev.clientY + 'px';
+      };
+      const done = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        window.removeEventListener('pointermove', move, true); window.removeEventListener('pointerup', done, true); window.removeEventListener('pointercancel', done, true);
+        if (!ghost) return;
+        ghost.remove();
+        const r = $('stageArea').getBoundingClientRect();
+        if (ev.type !== 'pointerup') return;
+        if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) { const q = toCanvas(ev); placeSymbol(sym, { x: Math.round(q.x), y: Math.round(q.y) }); }
+        else setStatus('Let go over the stage to place a copy of the symbol there');
+      };
+      window.addEventListener('pointermove', move, true); window.addEventListener('pointerup', done, true); window.addEventListener('pointercancel', done, true);
+    });
+  }
+  { // the Library's preview picture can be dragged onto the stage like a row of the list
+    const im = $('libPrevImg');
+    im.draggable = true;
+    im.addEventListener('dragstart', e => { if (!libSel) { e.preventDefault(); return; } e.dataTransfer.setData('text/x-freeframe-symbol', String(libSel.id)); e.dataTransfer.effectAllowed = 'copy'; });
+    libPointerDrag(im, () => libSel);
+  }
 
   // Instance keys (Move tool on an instance layer): drag to move, Shift+drag to scale, Alt+drag to rotate.
   // Classic tween on or off between a symbol key and the next one (off: the copy jumps at the next key)
@@ -4890,7 +5041,7 @@
     drawHints();
     drawTail();
     if (state.tool === 'select') { drawSelectionOverlay(); return; }
-    if (state.tool === 'points') { drawPointsOverlay(); return; }
+    if (ptsTool()) { drawPointsOverlay(); return; }
     if (state.tool === 'pen') { drawPenOverlay(); return; }
     if (state.tool === 'bone') { drawBonesOverlay(); drawSkinOverlay(); return; }
     if (state.tool === 'move') {
@@ -6327,6 +6478,7 @@
   // ---------- UI refresh ----------
   function refresh() {
     schedulePack();
+    syncModeChips(); updateObjPanel();
     syncOnionEnds();
     if (simpleOn) queueSimple(); // Simple mode: its frame strip and layers follow // big projects: pack drawings not used for a while, once things are quiet
     // A floating selection belongs to one layer and frame: leaving them puts it down.
@@ -7309,7 +7461,7 @@
       const h = rulerHit(p);
       if (h) { rulerDrag = { h, at: { x: p.x, y: p.y }, a: { ...ruler.a }, b: { ...ruler.b } }; try { stage.setPointerCapture(e.pointerId); } catch (err) { /* keep going without capture */ } return; }
     }
-    if (['move', 'points', 'select'].includes(tool)) {
+    if (['move', 'points', 'object', 'select'].includes(tool)) {
       const g = guideNear(p);
       if (g) { startGuideDrag(g.axis, g.index, e); return; }
     }
@@ -7319,18 +7471,19 @@
     if (tool === 'camera') { startCamDrag(e, p); return; }
     if (tool === 'bone') { startBone(e, p); return; }
     if (tool === 'picker') { pickColor(p); return; }
+    if (tool === 'object') objectPickLayer(p); // the object under the pointer, on whichever layer it is
     const layer = curLayer();
     if (layer.type === 'folder') { setStatus(`"${layer.name}" is a folder. Click a layer inside it to draw.`); return; }
     if (!shown(layer)) { setStatus(`"${layer.name}" is hidden: show it to draw on it`); return; }
     if (isLocked(layer)) { setStatus(`"${layer.name}" is locked: unlock it to draw on it`); return; }
     if (layer.inst) {
-      if (['move', 'free', 'rot3d', 'move3d'].includes(tool)) { startInstDrag(e, p, layer); if (instDrag && (tool === 'rot3d' || tool === 'move3d')) instDrag.mode = tool; }
+      if (['move', 'object', 'free', 'rot3d', 'move3d'].includes(tool)) { startInstDrag(e, p, layer); if (instDrag && (tool === 'rot3d' || tool === 'move3d')) instDrag.mode = tool; }
       else setStatus(`"${layer.name}" shows the symbol "${layer.inst.sym.name}". Use Move (V) to place it, or double-click it to edit its drawing.`);
       return;
     }
     if (layer.skin) { setStatus('This drawing has bones: pose it with the Bone tool (K). To change the drawing itself, click Remove bones in the Bones panel.'); return; }
     if (tool === 'move') { startMove(e, p, layer); return; }
-    if (tool === 'points') { startPoints(e, p, layer); return; }
+    if (tool === 'points' || tool === 'object') { startPoints(e, p, layer); return; }
     const tw = tweenAt(layer, state.frame);
     if (tw && (state.frame !== tw.start || !isIdentity(tw.from))) {
       setStatus(state.frame === tw.start
@@ -7385,7 +7538,7 @@
       if (hb || btnPress) return;
     }
     if (viewSet.rulers) drawRulers();
-    if (!stroke && !vdrag && !pen && ['move', 'points', 'select'].includes(state.tool) && guideNear(lastPointer)) {
+    if (!stroke && !vdrag && !pen && ['move', 'points', 'object', 'select'].includes(state.tool) && guideNear(lastPointer)) {
       stage.style.cursor = guideNear(lastPointer).axis === 'x' ? 'col-resize' : 'row-resize';
     }
     if (rulerDrag) { dragRuler(lastPointer); return; }
@@ -7407,7 +7560,7 @@
     if (moving) { dragMove(e); return; }
     if (vdrag) { dragPoints(e); return; }
     if (state.tool === 'pen') { penMove(e); return; }
-    if (state.tool === 'points' && vBoxOn()) {
+    if (ptsTool() && vBoxOn()) {
       const h = hitVBox(lastPointer);
       stage.style.cursor = !h ? 'default' : h.kind === 'rotate' ? 'alias' : h.kind === 'inside' ? 'move' : h.kind === 'corner' ? 'nwse-resize' : h.hx ? 'ew-resize' : 'ns-resize';
     }
@@ -8290,7 +8443,7 @@
       if (s.grp) { if (!grp.has(s.grp)) grp.set(s.grp, ++lastGrp); s.grp = grp.get(s.grp); }
       if (by) transformShape(s, [1, 0, 0, 1, by, by], 0);
     });
-    if (state.tool !== 'select' && state.tool !== 'points') setTool('select');
+    if (state.tool !== 'select' && !ptsTool()) setTool('select');
     commit(vecAction(label, layer, f, before, before.concat(add)));
     const cel = layer.cels[f], idxs = add.map((_, i) => before.length + i);
     vsel = { cel, idx: idxs[idxs.length - 1], pt: -1, idxs: idxs.length > 1 ? idxs : undefined, box: true };
@@ -8889,7 +9042,7 @@
     if (busy() || textEdit || pen) return;
     const l = curLayer(), f = state.frame, say = d => setStatus(d + ': arrow keys move it by 1 pixel, with Shift by 10');
     if (soundPicked && selSound) { if (dx) setSoundStart(selSound, Math.max(0, selSound.start + dx)); return; }
-    if (state.tool === 'points' && vselShape()) { // the picked point, or the picked lines
+    if (ptsTool() && vselShape()) { // the picked point, or the picked lines
       const pt = vBoxOn() ? -1 : vsel.pt;
       nudgeStep('lines' + pt, () => {
         if (pt < 0) transformPicked('Nudge lines', [1, 0, 0, 1, dx, dy], 0);
@@ -9607,7 +9760,8 @@
     return c.vec[vsel.idx];
   }
   function startPoints(e, p, layer) {
-    if (!isVector(layer)) { setStatus('The Points tool reshapes the lines on vector layers. Add one with + Vector.'); return; }
+    const obj = state.tool === 'object'; // whole objects only: no points, always the box
+    if (!isVector(layer)) { setStatus(obj ? 'Nothing to pick here. The Object tool picks objects (drawn with Object drawing on) and symbol copies. For painted pixels use Select or Lasso.' : 'The Points tool reshapes the lines on vector layers. Add one with + Vector.'); return; }
     const f = state.frame, c = layer.cels[f], tw = tweenAt(layer, f);
     if (tw && f !== tw.start) { setStatus('This frame is made by the tween. Reshape the drawing on its first frame or on the keyframe after it.'); return; }
     const v = vecOf(c);
@@ -9633,7 +9787,7 @@
         return;
       }
     }
-    if (cur && vsel.pt >= 0 && cur.pts[vsel.pt] && cur.pts[vsel.pt].length > 4) { // drag a handle end (Alt: split it)
+    if (!obj && cur && vsel.pt >= 0 && cur.pts[vsel.pt] && cur.pts[vsel.pt].length > 4) { // drag a handle end (Alt: split it)
       const q = cur.pts[vsel.pt], o = hOut(q), n2 = hIn(q);
       const sign = Math.hypot(o[0] - p.x, o[1] - p.y) <= tol ? 1 : Math.hypot(n2[0] - p.x, n2[1] - p.y) <= tol ? -1 : 0;
       if (sign) {
@@ -9642,7 +9796,7 @@
         return;
       }
     }
-    if (cur) {
+    if (cur && !obj) {
       pi = cur.pts.findIndex(q => Math.hypot(q[0] - p.x, q[1] - p.y) <= tol);
       if (pi >= 0 && e.ctrlKey) { // pull a curve handle out of this point
         const before = cloneVec(v), sh = cloneVec([cur])[0];
@@ -9697,7 +9851,7 @@
         refresh();
         return;
       }
-      if (v[idx].grp) { // a group: pick it all and move it with the box
+      if (v[idx].grp || obj) { // a group (or, with the Object tool, any object): pick it all and move it with the box
         const list = groupOf(v, idx);
         vsel = { cel: c, idx: list[list.length - 1], pt: -1, idxs: list.length > 1 ? list : undefined };
         const hit2 = hitVBox(p) || { kind: 'inside', B: shapesBox(v, list) };
@@ -9820,7 +9974,7 @@
     fill: $('vpFill'), fillColor: $('vpFillColor'), closed: $('vpClosed'), smooth: $('vpSmooth'),
   };
   function updateVecPanel() {
-    const sh = state.tool === 'points' ? vselShape() : null;
+    const sh = ptsTool() ? vselShape() : null;
     vp.panel.hidden = !sh;
     if (!sh) return;
     const n = vsel.cel.vec.length, many = vPicked().length;
@@ -10819,7 +10973,7 @@
     return vsel.idxs && vsel.idxs.length > 1 ? vsel.idxs.filter(i => vsel.cel.vec[i]) : [vsel.idx];
   };
   const vMulti = () => vPicked().length > 1;
-  const vBoxOn = () => !!vselShape() && (vMulti() || !!vsel.box);
+  const vBoxOn = () => !!vselShape() && (vMulti() || !!vsel.box || state.tool === 'object');
   function shapesBox(vec, list) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     list.forEach(i => vec[i].pts.forEach(q => { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }));
@@ -10836,9 +10990,13 @@
     const sy = Math.abs(p.y - B.y0) <= tol ? -1 : Math.abs(p.y - B.y1) <= tol ? 1 : 0;
     if (sx && sy) return { kind: 'corner', hx: sx, hy: sy, B };
     const cy = (B.y0 + B.y1) / 2;
-    if (sx && Math.abs(p.y - cy) <= tol) return { kind: 'edge', hx: sx, hy: 0, B };
-    if (sy && Math.abs(p.x - cx) <= tol) return { kind: 'edge', hx: 0, hy: sy, B };
-    if (p.x >= B.x0 && p.x <= B.x1 && p.y >= B.y0 && p.y <= B.y1) return { kind: 'inside', B };
+    // A thin box (a straight stroke): its two long sides are on top of each other and of the object itself, so
+    // their middle handles would take every press meant to move it. Across the thin way, a press moves it.
+    const thinX = B.x1 - B.x0 < tol * 3, thinY = B.y1 - B.y0 < tol * 3;
+    if (sx && !thinX && Math.abs(p.y - cy) <= tol) return { kind: 'edge', hx: sx, hy: 0, B };
+    if (sy && !thinY && Math.abs(p.x - cx) <= tol) return { kind: 'edge', hx: 0, hy: sy, B };
+    const mx = thinX ? tol : 0, my = thinY ? tol : 0;
+    if (p.x >= B.x0 - mx && p.x <= B.x1 + mx && p.y >= B.y0 - my && p.y <= B.y1 + my) return { kind: 'inside', B };
     return null;
   }
   // The transform for a drag on the box: [a, b, c, d, e, f] (x' = a x + c y + e, y' = b x + d y + f).
@@ -11797,7 +11955,7 @@
     const l = curLayer();
     if (simpleOn && picking && picked.size && !sel && !vecSelOn()) { emptyDrawings(pickedList()); return; } // several frames picked: their drawings
     if (sel || vecSelOn()) { deleteSelection(); setStatus('Deleted what was selected'); }
-    else if (state.tool === 'points' && vselShape()) deleteVecShape();
+    else if (ptsTool() && vselShape()) deleteVecShape();
     else if (soundPicked && selSound) removeSound(selSound);
     else if (l.inst && !isLocked(l)) {
       if (state.frame < l.inst.start || state.frame > l.inst.end) { setStatus('The symbol copy is not on this frame'); return; }
@@ -15525,8 +15683,10 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     scheduleRender();
     renderTimeline(); // shows or hides the camera row
     markTool();
-    stage.style.cursor = t === 'picker' ? 'copy' : t === 'fill' ? 'cell' : t === 'move' || t === 'camera' ? 'move' : t === 'text' ? 'text' : t === 'points' || t === 'bone' ? 'default' : t === 'hand' ? 'grab' : t === 'zoom' ? 'zoom-in' : ringTool(t) ? '' : 'crosshair';
+    stage.style.cursor = t === 'picker' ? 'copy' : t === 'fill' ? 'cell' : t === 'move' || t === 'camera' ? 'move' : t === 'text' ? 'text' : t === 'points' || t === 'object' || t === 'bone' ? 'default' : t === 'hand' ? 'grab' : t === 'zoom' ? 'zoom-in' : ringTool(t) ? '' : 'crosshair';
     stage.classList.toggle('ring-cursor', ringTool(t));
+    if (t === 'object') setStatus('Object: click an object to pick it (Shift+click for more, or drag a box round several). Drag to move, use the box handles to resize and turn, Delete removes it.');
+    updateObjPanel();
     if (t === 'smudge') setStatus('Smudge: drag over the paint to smear it. The size is the brush size; Opacity sets how strongly.');
     if (t === 'blur') setStatus('Blur: rub over the paint to soften it. The size is the brush size; Opacity sets how strongly.'); // the size circle is the cursor, so no + on top of it
     if (t === 'hand') setStatus('Hand: drag to move the view (Shift+drag turns it). You can also hold Space, or drag with the middle mouse button, with any tool.');
@@ -15693,7 +15853,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     line: ['brushPanel', 'shapeOptPanel', 'brushOptPanel', 'lineOptPanel'], pen: ['brushPanel', 'shapeOptPanel', 'brushOptPanel', 'lineOptPanel'],
     rect: ['shapeOptPanel', 'brushPanel', 'fillOptPanel', 'brushOptPanel'], ellipse: ['shapeOptPanel', 'brushPanel', 'fillOptPanel', 'brushOptPanel'], poly: ['shapeOptPanel', 'brushPanel', 'fillOptPanel', 'brushOptPanel'],
     fill: ['brushPanel', 'fillOptPanel', 'brushOptPanel'], ink: ['brushPanel', 'brushOptPanel', 'lineOptPanel'], picker: ['brushPanel', 'infoPanel'],
-    move: ['xfPanel', 'instPanel', 'tweenPanel', 'infoPanel'], free: ['ftPanel', 'xfPanel', 'infoPanel'], select: ['selPanel', 'xfPanel'], points: ['vecPanel', 'xfPanel', 'infoPanel'],
+    move: ['xfPanel', 'instPanel', 'tweenPanel', 'infoPanel'], free: ['ftPanel', 'xfPanel', 'infoPanel'], select: ['selPanel', 'xfPanel'], points: ['vecPanel', 'xfPanel', 'infoPanel'], object: ['objPanel', 'vecPanel', 'xfPanel', 'instPanel', 'infoPanel'],
     width: ['vecPanel', 'lineOptPanel'], warp: ['warpPanel', 'infoPanel'], deco: ['decoPanel', 'brushPanel'], gradxf: ['gxPanel', 'fillOptPanel'], text: ['textPanel', 'brushPanel'],
     bone: ['skinPanel', 'instPanel', 'infoPanel'], rot3d: ['instPanel', 'infoPanel'], move3d: ['instPanel', 'infoPanel'], camera: ['camPanel'], hand: ['docPanel'], zoom: ['docPanel'],
   };
@@ -15855,7 +16015,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     state.smoothing = +e.target.value / 100;
     $('smoothVal').textContent = e.target.value;
   });
-  $('pressure').addEventListener('change', e => { state.pressure = e.target.checked; });
+  $('pressure').addEventListener('change', e => { state.pressure = e.target.checked; syncModeChips(); });
   $('lineEnds').addEventListener('change', e => { state.ends = ['pointed', 'soft', 'blunt'].includes(e.target.value) ? e.target.value : 'auto'; });
   // Simulated pressure used to be on for everyone and was remembered so. It is now off unless you switch it on:
   // what an earlier version remembered is not brought back (once; your own choice from now on is kept).
@@ -16190,7 +16350,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     }
     if (document.querySelector('dialog[open]')) return;
     if (!typing && state.tool === 'pen' && penKey(e)) return;
-    if (!typing && state.tool === 'points' && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') { e.preventDefault(); pickAllLines(); return; }
+    if (!typing && ptsTool() && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') { e.preventDefault(); pickAllLines(); return; }
     if (!typing && handleSelectionKey(e)) return;
     // any other key (play, next frame, save…) puts a floating selection down first
     if (sel && !typing && !keepsSelection(e)) dropSelection(); // (a brush key keeps it, to paint inside it)
@@ -16288,13 +16448,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!l) return null;
     if (sel && sel.layer === l && sel.frame === state.frame) return { kind: 'sel', what: 'the selection' };
     if (l.inst && state.frame >= l.inst.start && state.frame <= l.inst.end) return { kind: 'inst', layer: l, what: `the symbol copy "${l.name}"` };
-    if (['points', 'select'].includes(state.tool) && vsel && vsel.cel === l.cels[state.frame] && vPicked().length) return { kind: 'vec', layer: l, list: vPicked(), what: `${vPicked().length} picked line${vPicked().length === 1 ? '' : 's'}` };
+    if (['points', 'object', 'select'].includes(state.tool) && vsel && vsel.cel === l.cels[state.frame] && vPicked().length) return { kind: 'vec', layer: l, list: vPicked(), what: `${vPicked().length} picked line${vPicked().length === 1 ? '' : 's'}` };
     const T = l.type !== 'folder' && !l.skin && !tweenAt(l, state.frame) ? ftTarget(l, state.frame) : null;
     if (T) return { kind: T.kind === 'vec' ? 'vec' : 'pix', layer: l, list: T.list, T, what: T.kind === 'vec' ? 'every line on this frame' : 'the drawing on this frame' };
     return null;
   }
   function updateXfPanel() {
-    const t = ['points', 'select', 'move', 'free'].includes(state.tool) ? xfTarget() : null;
+    const t = ['points', 'object', 'select', 'move', 'free'].includes(state.tool) ? xfTarget() : null;
     $('xfPanel').hidden = !t;
     if (!t) return;
     $('xfWhat').textContent = `Changes ${t.what}.`;
@@ -17370,6 +17530,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     move3d: '<path d="M12 4l7 4v8l-7 4-7-4V8z"/><path d="M5 8l7 4 7-4M12 12v8"/>',
     free: '<path d="M6 6h12v12H6z" stroke-dasharray="2.500 2"/><path d="M4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z" fill="var(--panel2)"/>',
     gradxf: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>',
+    object: SS_ICONS.object,
     points: '<path d="M4 17C7 5 17 5 20 17"/><rect x="2.500" y="15.500" width="3.500" height="3.500"/><rect x="18" y="15.500" width="3.500" height="3.500"/><rect x="10.300" y="6" width="3.500" height="3.500"/>',
     bone: '<path d="M8 16L16 8"/><path d="M8.500 13.500a2.300 2.300 0 1 0-3.300 3.300 2.300 2.300 0 1 0 3.900 1.700L17 10.500a2.300 2.300 0 1 0 1.700-3.900 2.300 2.300 0 1 0-3.300-1.200z"/>',
     select: '<rect x="4" y="5" width="16" height="14" rx="1" stroke-dasharray="3 2.200"/>',
@@ -17636,8 +17797,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   var simpleOn = false, simpleBuilt = false, simpleTimer = 0, simpleSeq = -1, simpleCount = -1, simpleHeld = -1, shownFrame = -1;
   const SIMPLE_KEY = 'freeframe-simple';
   let lastSoft = 'smudge';
-  const SS_EXTRA = ['move', 'text', 'shapes', 'picker']; // on a phone held sideways these are behind the rail's More button, so the rail fits without scrolling
-  const SS_TOOLS = [['brush', 'Brush'], ['pencil', 'Pencil'], ['eraser', 'Eraser'], ['soften', 'Smudge and blur'], ['fill', 'Fill'], ['select', 'Lasso'], ['move', 'Move'], ['text', 'Text'], ['shapes', 'Shapes'], ['picker', 'Pick colour']];
+  const SS_EXTRA = ['object', 'move', 'text', 'shapes', 'picker']; // on a phone held sideways these are behind the rail's More button, so the rail fits without scrolling
+  const SS_TOOLS = [['brush', 'Brush'], ['pencil', 'Pencil'], ['eraser', 'Eraser'], ['soften', 'Smudge and blur'], ['fill', 'Fill'], ['select', 'Lasso'], ['object', 'Object: pick, move, resize and delete objects and symbol copies'], ['move', 'Move'], ['text', 'Text'], ['shapes', 'Shapes'], ['picker', 'Pick colour']];
   const SS_SHAPES = [['line', 'Line'], ['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['poly', 'Polygon or star']];
   const SS_COLORS = ['#000000', '#ffffff', '#6b7280', '#ef4444', '#f97316', '#facc15', '#22c55e', '#14b8a6', '#3b82f6', '#6366f1', '#a855f7', '#ec4899', '#92400e', '#fcd9b6', '#1e3a8a', '#065f46'];
   let ssRecent = [];
@@ -17653,7 +17814,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     document.body.insertBefore(top, document.body.firstChild);
     const rail = el('div', { id: 'ssRail', class: 'ss-rail', role: 'toolbar', 'aria-label': 'Tools' },
       SS_TOOLS.map(([t, n]) => ico('ssTool-' + t, t, n, 'ss-tool' + (SS_EXTRA.includes(t) ? ' ss-extra' : ''))).join('') +
-      ico('ssToolMore', 'more', 'More tools: move, text, shapes, pick a colour', 'ss-tool ss-tool-more') + // on a low screen the tools above marked extra are in here
+      ico('ssToolMore', 'more', 'More tools: object, move, text, shapes, pick a colour', 'ss-tool ss-tool-more') + // on a low screen the tools above marked extra are in here
       '<button type="button" id="ssColor" class="ss-color" title="Colour" aria-label="Colour"><span></span></button>' +
       '<label class="ss-size" title="Size"><input type="range" id="ssSize" min="1" max="80" aria-label="Size"><span id="ssSizeVal"></span></label>');
     document.querySelector('.main').appendChild(rail);
@@ -17693,7 +17854,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
         setTool(t === 'select' ? 'lasso' : t);
       }, () => { if (['brush', 'pencil', 'eraser'].includes(t)) showBrushPanel(t); else openToolSettings(); }); // a double tap: its settings
     });
-    $('ssToolMore').onclick = () => showPop($('ssToolMore'), [['move', 'Move'], ['text', 'Text'], ...SS_SHAPES, ['picker', 'Pick colour']].map(([k, n]) => [(state.tool === k ? '✓ ' : '') + n, () => { setTool(k); queueSimple(); }]));
+    $('ssToolMore').onclick = () => showPop($('ssToolMore'), [['object', 'Object: pick and move objects'], ['move', 'Move'], ['text', 'Text'], ...SS_SHAPES, ['picker', 'Pick colour']].map(([k, n]) => [(state.tool === k ? '✓ ' : '') + n, () => { setTool(k); queueSimple(); }]));
     $('ssColor').onclick = () => showColors();
     $('ssSize').addEventListener('input', () => { $('size').value = $('ssSize').value; $('size').dispatchEvent(new Event('input')); $('ssSizeVal').textContent = $('ssSize').value; });
     // top bar
@@ -18179,7 +18340,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const brushes = tool === 'eraser' ? '' : `<div class="ss-brushes">${all.map((b, i) => `<button type="button" class="ss-chip ss-brush${isNow(b) ? ' on' : ''}" data-b="${i}"><span>${escHtml(b.name)}</span></button>`).join('')}</div>`;
     p.innerHTML = `<canvas class="ss-preview" width="260" height="64"></canvas>${brushes}` + slider('size', 'Size', 1, 80) + (tool === 'eraser' ? '' : slider('alpha', 'Opacity', 5, 100) + slider('smoothing', 'Smoothing', 0, 90) + (tool === 'brush' ? `<label class="ss-prop" title="Thick and thin like a pen, also with a finger or a mouse"><span>Simulated pressure</span><input type="checkbox" class="ss-switch" id="ssNatural"${state.natural ? ' checked' : ''}></label>` +
         `<label class="ss-prop" title="How a line begins and ends: softly for a finger, to a point for a mouse or pen"><span>Line ends</span><select id="ssEnds">${[['auto', 'Automatic'], ['pointed', 'Pointed'], ['soft', 'Soft'], ['blunt', 'Full width']].map(([v, n]) => `<option value="${v}"${(state.ends || 'auto') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : '') +
-        `<label class="ss-prop" title="With a stylus, pressing harder makes the line thicker. Off: one width"><span>Pen pressure</span><input type="checkbox" class="ss-switch" id="ssPressure"${state.pressure ? ' checked' : ''}></label>`) +
+        `<label class="ss-prop" title="With a stylus, pressing harder makes the line thicker. Off: one width"><span>Pen pressure</span><input type="checkbox" class="ss-switch" id="ssPressure"${state.pressure ? ' checked' : ''}></label><label class="ss-prop" title="On: each stroke is its own object, which the Object tool can pick, move, resize and delete. Off: strokes are paint"><span>Object drawing</span><input type="checkbox" class="ss-switch" id="ssObjDraw"${isVector(curLayer()) ? ' checked' : ''}></label>`) +
       `<label class="ss-prop" title="A guide the stroke follows"><span>Ruler</span><select id="ssRuler">${[['', 'Off'], ['line', 'Line'], ['circle', 'Circle'], ['box', 'Box'], ['mirror', 'Mirror']].map(([v, n]) => `<option value="${v}"${(ruler.on ? ruler.mode : '') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` +
       (ruler.on ? `<label class="ss-prop"><span>Lock the ruler</span><input type="checkbox" class="ss-switch" id="ssRulerLock"${ruler.lock ? ' checked' : ''}></label>` : '') +
       '<button type="button" class="ss-more-btn">More settings…</button>';
@@ -18196,6 +18357,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     p.querySelectorAll('input[type=range]').forEach(r => r.addEventListener('input', () => { const t = $(r.dataset.for); t.value = r.value; t.dispatchEvent(new Event('input')); r.nextElementSibling.textContent = r.value; preview(); queueSimple(); }));
     p.querySelectorAll('.ss-chip[data-b]').forEach(b => { b.prepend(brushPreview(all[+b.dataset.b])); b.onclick = () => { const at = p.querySelector('.ss-brushes').scrollTop; buzz('tap'); useBrush(all[+b.dataset.b]); if (tool !== 'brush') setTool(tool); showBrushPanel(tool); p.querySelector('.ss-brushes').scrollTop = at; }; });
     const nat = p.querySelector('#ssNatural'); if (nat) nat.onchange = () => { $('natural').checked = nat.checked; $('natural').dispatchEvent(new Event('change')); };
+    const od = p.querySelector('#ssObjDraw'); if (od) od.onchange = () => { setObjectDrawing(od.checked); toast(od.checked ? 'Object drawing is on: each stroke is its own object' : 'Object drawing is off: strokes are paint', 2400); };
     const prs = p.querySelector('#ssPressure'); if (prs) prs.onchange = () => { $('pressure').checked = prs.checked; $('pressure').dispatchEvent(new Event('change')); toast(prs.checked ? 'Pen pressure is on: press harder for a thicker line' : 'Pen pressure is off: the pen draws one width', 2400); };
     const ends = p.querySelector('#ssEnds'); if (ends) ends.onchange = () => { $('lineEnds').value = ends.value; $('lineEnds').dispatchEvent(new Event('change')); };
     p.querySelector('.ss-more-btn').onclick = () => { p.hidden = true; openToolSettings(); };
@@ -18487,7 +18649,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!simpleOn || !simpleBuilt) return;
     // tools, colour, size, onion
     SS_TOOLS.forEach(([t]) => { const on = t === 'shapes' ? SS_SHAPES.some(([k]) => k === state.tool) : t === 'soften' ? softTool(state.tool) : state.tool === t; $('ssTool-' + t).classList.toggle('on', on); $('ssTool-' + t).setAttribute('aria-pressed', on); });
-    { const more = ['move', 'text', 'picker'].includes(state.tool) || SS_SHAPES.some(([k]) => k === state.tool); $('ssToolMore').classList.toggle('on', more); $('ssToolMore').setAttribute('aria-pressed', more); }
+    { const more = ['object', 'move', 'text', 'picker'].includes(state.tool) || SS_SHAPES.some(([k]) => k === state.tool); $('ssToolMore').classList.toggle('on', more); $('ssToolMore').setAttribute('aria-pressed', more); }
     $('ssColor').querySelector('span').style.background = state.color;
     $('ssSize').value = $('size').value; $('ssSizeVal').textContent = $('size').value;
     $('ssOnion').classList.toggle('on', $('onion').checked);
@@ -18629,6 +18791,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, runAt, resizeRun, fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, runAt, resizeRun, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();

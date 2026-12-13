@@ -1501,3 +1501,19 @@ dialog input[type=search] { background: var(--panel2); color: var(--text); borde
 #tlGrid.size-hover .cell, #tlGrid.sizing .cell { cursor: ew-resize; }
 .cell.size-hot { box-shadow: inset -3px 0 0 var(--accent); }
 .cell.size-cut { box-shadow: inset 0 0 0 2px #ef4444; }
+
+/* The two drawing modes in the top bar: plainly on or off */
+.mode-chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 6px 4px 10px; border-radius: 999px; white-space: nowrap; }
+.mode-chip b { min-width: 30px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--line); color: var(--muted); text-align: center; }
+.mode-chip[aria-pressed=true] { border-color: var(--accent); }
+.mode-chip[aria-pressed=true] b { background: var(--accent); color: #fff; }
+.obj-panel .obj-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.obj-panel .obj-actions button { min-height: 32px; }
+.lib-ghost { position: fixed; z-index: 500; width: 72px; height: 72px; object-fit: contain; margin: -36px 0 0 -36px; pointer-events: none; opacity: .85; border-radius: 10px; border: 2px solid var(--accent); background: var(--panel); box-shadow: 0 10px 28px rgba(0, 0, 0, .45); }
+#libPrevImg { cursor: grab; }
+
+/* Simple mode: what can be done with the objects picked by the Object tool */
+.ss-obj-bar { position: fixed; z-index: 60; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 124px); transform: translateX(-50%); display: flex; align-items: center; gap: 6px; max-width: calc(100vw - 16px); padding: 6px 8px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 10px 28px rgba(0, 0, 0, .45); overflow-x: auto; }
+.ss-obj-bar[hidden] { display: none; }
+.ss-obj-bar span { padding: 0 6px; color: var(--muted); white-space: nowrap; font-size: 13px; }
+.ss-obj-bar button { min-height: 38px; padding: 6px 12px; border-radius: 10px; white-space: nowrap; font-weight: 600; }
