@@ -118,6 +118,7 @@
           try {
             return { blob: await encodeMp4(v.vcfg, sound, opts, draw, canvas, progress), ext: 'mp4', audio: !!sound, width: v.w, height: v.h };
           } catch (e) {
+            if (e && e.cancelled) throw e; // the user stopped it: no other way is tried
             failure = e;
             console.warn(`MP4 at ${v.w}x${v.h} failed:`, e && e.message);
             v = await firstMp4Size(width, height, opts.bitrate, opts.fps, v.i);
@@ -175,6 +176,7 @@
 
     const frameUs = 1e6 / fps;
     const keyEvery = Math.max(1, Math.round(fps * 2));
+    try {
     for (let i = 0; i < frameCount; i++) {
       if (failure) break;
       draw(i);
@@ -188,6 +190,7 @@
       }
       if (i % 5 === 0) { progress(i / frameCount); await tick(); }
     }
+    } catch (e) { if (encoder.state !== 'closed') encoder.close(); throw e; }
     if (!failure) await patient(encoder.flush(), 'The video encoder').catch(e => { failure = failure || e; });
     if (encoder.state !== 'closed') encoder.close();
     if (failure) throw failure;
@@ -396,7 +399,7 @@
     for (let i = 0; i < frameCount; i++) {
       draw(i);
       if (track.requestFrame) track.requestFrame();
-      progress(i / frameCount);
+      try { progress(i / frameCount); } catch (e) { try { if (src) src.stop(); rec.stop(); } catch (err) { /* stopped already */ } stream.getTracks().forEach(t => t.stop()); if (actx) actx.close(); throw e; }
       const wait = t0 + (i + 1) * frameMs - performance.now();
       await new Promise(r => setTimeout(r, Math.max(0, wait)));
     }

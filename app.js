@@ -49,6 +49,33 @@
                     '#facc15', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899'];
 
   const $ = id => document.getElementById(id);
+  // Icons, 24×24, drawn in the text colour
+  const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const SS_ICONS = {
+    brush: '<path d="M14.5 5.5l4 4L10 18l-4-4z"/><path d="M6 14c-2 0-3 1.5-3 3.5V20h2.5C7.5 20 9 19 9 17"/>',
+    pencil: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>',
+    eraser: '<path d="M8 19l-4-4 9-9 7 7-6 6z"/><path d="M8 19h12"/>',
+    fill: '<path d="M5 12l7-7 7 7-7 7z"/><path d="M5 12h14"/><path d="M20 16s1.5 2 1.5 3a1.5 1.5 0 0 1-3 0c0-1 1.5-3 1.5-3z"/>',
+    select: '<path d="M12 4c4.5 0 8 1.8 8 4.5S16.5 13 12 13 4 11.2 4 8.5 7.5 4 12 4z" stroke-dasharray="2.5 2"/><path d="M7 12.5c-.5 2-.2 4 1 5.5"/>',
+    move: '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
+    text: '<path d="M5 6h14M12 6v13M9 19h6"/>',
+    shapes: '<rect x="3.5" y="11.5" width="8" height="8" rx="1"/><circle cx="16" cy="8" r="4.5"/>',
+    picker: '<path d="M14 4l6 6M16 6l-9.5 9.5-1 3.5 3.5-1L18.5 8.5"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', undo: '<path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12" transform="translate(0 -6)"/>',
+    redo: '<path d="M15 7l5 5-5 5"/><path d="M20 12H10a6 6 0 0 0 0 12" transform="translate(0 -6)"/>',
+    onion: '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5" stroke-dasharray="2 2"/>', layers: '<path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/>',
+    share: '<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>', play: '<path d="M7 5l12 7-12 7z" fill="currentColor"/>', pause: '<path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor"/>',
+    add: '<path d="M12 5v14M5 12h14"/>', dup: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>', del: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
+    eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', eyeOff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7a9.6 9.6 0 0 0 4.4-1.1"/>',
+    lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
+    wipe: '<rect x="3.5" y="4" width="17" height="16" rx="2.5" stroke-dasharray="3 2.4"/><path d="M9 9l6 6M15 9l-6 6"/>',
+    pick: '<path d="M4 6.5l1.8 1.8L9 5M4 13.5l1.8 1.8L9 12"/><path d="M12.5 7H20M12.5 14H20M12.5 20H20M5 20h3"/>', left: '<path d="M19 12H5M11 6l-6 6 6 6"/>', right: '<path d="M5 12h14M13 6l6 6-6 6"/>', paste: '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2M12 10v6M9 13l3 3 3-3"/>', copy: '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2M12 17v-6M9 14l3-3 3 3"/>', all: '<rect x="4" y="4" width="16" height="16" rx="3" stroke-dasharray="3 2.2"/><path d="M8 12l3 3 5-6"/>',
+    home: '<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/>', sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>', speed: '<circle cx="12" cy="13" r="8"/><path d="M12 13l4-3M12 5V3"/>',
+    soften: '<path d="M12 3.5c3 3.800 5.500 6.800 5.500 10.300a5.500 5.500 0 0 1-11 0c0-3.500 2.500-6.500 5.500-10.300z"/><path d="M9.500 14.500a2.600 2.600 0 0 0 2.300 2.400" />',
+    sound: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', image: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 4 3 3-2 4.5 3"/>',
+    ends: '<path d="M17 3l3 3-3 3"/><path d="M20 6H8a4 4 0 0 0-4 4v1"/><path d="M7 21l-3-3 3-3"/><path d="M4 18h12a4 4 0 0 0 4-4v-1"/>',
+    up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+  };
   ['twEase', 'tpEase', 'camEase', 'stEase', 'skEase'].forEach(id => { $(id).innerHTML = EASE_OPTIONS; });
   $('tpEase').insertAdjacentHTML('beforeend', '<option value="custom">Custom curve (draw it)</option>');
   $('twEase').value = 'inout';
@@ -83,6 +110,7 @@
     cap: 'round', join: 'round', // line ends and corners
     profile: '',      // new vector lines: how the width changes along them
     pencilMode: 'smooth', lockFill: false, wandTol: 24,
+    natural: true, tipSoft: 0, // brush: finger and mouse lines get thick and thin like a pen's; a soft edge
     tipRound: 1, tipAngle: 0, texture: 'none', // paint layers: the brush tip and paper texture
     decoMode: 'symmetry', decoCopies: 6, decoMirror: true, decoGap: 40, decoShape: 'square', decoLeaf: '#22c55e', decoLen: 600,
     taper: [0, 0],   // new vector lines: share of the length that narrows at the start / end
@@ -1342,16 +1370,33 @@
     layers.forEach((layer, i) => {
       // a see-through layer is faded while you work (never in exports), so you can draw against it
       const see = opts.live && layers === state.layers && layer.see;
-      if (!see) { one(layer, i); return; }
-      ctx.save(); ctx.globalAlpha *= see / 100; one(layer, i); ctx.restore();
+      // a layer's own opacity and blending mode are part of the picture: they show in exports too
+      const op = layer.op >= 5 && layer.op < 100 ? layer.op / 100 : 1, mix = layer.mix && layer.mix !== 'normal' && layer.type !== 'mask' && layer.type !== 'folder' ? layer.mix : '';
+      if (!see && op === 1 && !mix) { one(layer, i); return; }
+      ctx.save();
+      ctx.globalAlpha *= (see ? see / 100 : 1) * op;
+      if (mix) ctx.globalCompositeOperation = mix;
+      one(layer, i);
+      ctx.restore();
     });
   }
 
-  // The frame an onion skin shows k frames away (looping round when Loop is on), or -1.
+  // Does the onion skin go round the ends (at the first frame it shows the last ones, at the last the first)?
+  // Until the button is used it follows Loop; after that it is what the button says.
+  function onionEnds() { return onionSet.ends == null ? !!state.loop : !!onionSet.ends; }
+  function syncOnionEnds() { const c = $('onionEnds'); if (c && c.checked !== onionEnds()) c.checked = onionEnds(); } // the timeline's own button
+  function setOnionEnds(on) {
+    onionSet.ends = !!on;
+    saveTlPrefs();
+    if (!state.onion) { state.onion = true; $('onion').checked = true; }
+    refresh();
+    toast(on ? 'Onion skin: the first frame also shows the last ones' : 'Onion skin: stops at the first and last frame', 2200);
+  }
+  // The frame an onion skin shows k frames away (going round the ends when that is on), or -1.
   function onionFrame(f) {
     const n = state.frameCount;
     if (f >= 0 && f < n) return f;
-    if (!state.loop || n <= onionSet.before + onionSet.after + 1) return -1;
+    if (!onionEnds() || n <= onionSet.before + onionSet.after + 1) return -1;
     return ((f % n) + n) % n;
   }
   // Outline view: a layer drawn as just the edges of its drawing, in the layer's colour.
@@ -1773,7 +1818,7 @@
     const inst = layer.inst, before = { parent: inst.parent || null, base: inst.base, bone: inst.bone };
     let after = { parent: null, base: undefined };
     if (parent) {
-      if (followsChain(parent, layer)) { alert(`"${parent.name}" already follows "${layer.name}", so it can't be its parent.`); updateInstPanel(); return; }
+      if (followsChain(parent, layer)) { tell(`"${parent.name}" already follows "${layer.name}", so it can't be its parent.`); updateInstPanel(); return; }
       const m = worldMatrix(parent, state.frame, state.layers);
       after = { parent, base: [m.a, m.b, m.c, m.d, m.e, m.f] };
     }
@@ -3097,9 +3142,50 @@
   });
 
   // Put a new instance of a symbol on a new layer, from this frame to the end.
+  // Group frames: the drawings of several frames in a row become one group that plays again and again
+  // (a walk cycle, a flame, a blink). It is a symbol with those frames, shown on its own layer from the
+  // first of them to the end of the animation. How long it shows, whether it repeats, its opacity and
+  // its name are then set like for any symbol copy; double-click it to change its drawings.
+  function groupFrames(f0, f1, layer = curLayer()) {
+    stopPlay(); commitText();
+    if (sel) dropSelection();
+    const say = m => { setStatus(m); if (simpleOn) toast(m, 3200); return false; };
+    if (editing) return say('Click Done to leave the symbol first');
+    f1 = Math.min(f1, state.frameCount - 1);
+    if (!layer || layer.type === 'folder' || layer.type === 'mask' || layer.inst || layer.skin) return say('Pick frames on a drawing layer to group them');
+    if (!(f1 - f0 >= 1)) return say('Pick two or more frames in a row to group them');
+    if (isLocked(layer)) return say(`"${layer.name}" is locked: unlock it first`);
+    if (layer.tweens.some(t => t.start <= f1 && tweenSpanEnd(t) >= f0)) return say('These frames have a tween: convert it to frames first');
+    const cels = layer.cels.slice(f0, f1 + 1);
+    if (!cels.some(Boolean)) return say('These frames are empty: draw on them first');
+    if (!layerRoom()) return false;
+    const n = cels.length, symLayer = makeLayer('Layer 1');
+    if (isVector(layer)) symLayer.vector = true;
+    symLayer.cels = cels;
+    const sym = { id: symSeq++, name: `Loop ${symSeq - 1}`, layers: [symLayer], frameCount: n };
+    const instLayer = makeInstLayer(sym, f0, state.frameCount - 1, identInst());
+    instLayer.name = sym.name;
+    instLayer.folder = layer.folder || null;
+    let clearTo = f1; // a last drawing that stays on after the group goes into it too
+    while (cels[n - 1] && clearTo + 1 < layer.cels.length && layer.cels[clearTo + 1] === cels[n - 1]) clearTo++;
+    const idx = state.layers.indexOf(layer), before = layer.cels.slice(), bk0 = layer.bk ? layer.bk.slice() : layer.bk, tail0 = layer.tail;
+    commit({
+      label: 'Group frames',
+      do() { for (let g = f0; g <= clearTo; g++) layer.cels[g] = null; state.layers.splice(idx + 1, 0, instLayer); state.symbols.push(sym); state.layer = idx + 1; },
+      undo() {
+        layer.cels = before.slice(); layer.bk = bk0; layer.tail = tail0;
+        state.layers.splice(state.layers.indexOf(instLayer), 1);
+        state.symbols.splice(state.symbols.indexOf(sym), 1);
+        state.layer = idx;
+      },
+    });
+    say(`${n} frames are now the group "${sym.name}": it repeats to the end of the animation. Its length, repeating and opacity are in its settings; double-click it to change its drawings.`);
+    return true;
+  }
+
   function placeSymbol(sym, at0) {
     stopPlay();
-    if (editing && symContains(sym, editing.sym)) { alert(`"${sym.name}" can't go inside itself.`); return; }
+    if (editing && symContains(sym, editing.sym)) { tell(`"${sym.name}" can't go inside itself.`); return; }
     const l = makeInstLayer(sym, state.frame, state.frameCount - 1, { ...identInst(), ...(at0 || {}) });
     const cur = curLayer();
     // goes just above the current layer, in its folder (or at the top of the current folder)
@@ -3115,10 +3201,11 @@
   }
 
   function deleteSymbol(sym) {
-    if (symUsed(sym)) { alert(`"${sym.name}" is still used. Delete the layers that show it first.`); return; }
-    if (!confirm(`Delete the symbol "${sym.name}" from the Library?`)) return;
-    const i = state.symbols.indexOf(sym);
-    commit({ label: 'Delete symbol', do() { state.symbols.splice(i, 1); }, undo() { state.symbols.splice(i, 0, sym); } });
+    if (symUsed(sym)) { tell(`"${sym.name}" is still used. Delete the layers that show it first.`); return; }
+    whenYes(`Delete the symbol "${sym.name}" from the Library?`, () => {
+      const i = state.symbols.indexOf(sym);
+      commit({ label: 'Delete symbol', do() { state.symbols.splice(i, 1); }, undo() { state.symbols.splice(i, 0, sym); } });
+    }, { yes: 'Delete', danger: true });
   }
 
   async function renameSymbol(sym) {
@@ -3196,10 +3283,10 @@
       sounds: src.sounds.map(x => ({ ...x, id: soundSeq++ })), undo: [], redo: [],
     }, sceneName(`${scenes[sceneIdx].name} copy`));
   }
-  function deleteScene() {
+  function deleteScene(sure) {
     if (scenes.length < 2) { setStatus('A project needs at least one scene'); return; }
     const name = scenes[sceneIdx].name;
-    if (!confirm(`Delete the scene "${name}" with all its layers and drawings? This can't be undone.`)) return;
+    if (sure !== true) { whenYes(`Delete the scene "${name}" with all its layers and drawings? This can't be undone.`, () => deleteScene(true), { yes: 'Delete', danger: true }); return; }
     if (editing) exitSymbol();
     stopPlay();
     const gone = sceneIdx, to = gone > 0 ? gone - 1 : 1;
@@ -3545,7 +3632,7 @@
   $('ipSwap').addEventListener('change', () => {
     const l = curLayer(), sym = state.symbols.find(x => String(x.id) === $('ipSwap').value);
     if (!l.inst || !sym || sym === l.inst.sym) return;
-    if (editing && symContains(sym, editing.sym)) { alert(`"${sym.name}" can't go inside itself.`); updateInstPanel(); return; }
+    if (editing && symContains(sym, editing.sym)) { tell(`"${sym.name}" can't go inside itself.`); updateInstPanel(); return; }
     const inst = l.inst, before = inst.sym, first = inst.first;
     commit({ label: 'Swap symbol', do() { inst.sym = sym; inst.first = Math.min(first, Math.max(0, symFrames(sym) - 1)); }, undo() { inst.sym = before; inst.first = first; } });
   });
@@ -4215,17 +4302,17 @@
       return p;
     });
     const list = userPresets().filter(p => p.name !== name.trim()).concat([{ name: name.trim(), keys }]);
-    try { localStorage.setItem('freeframe-presets', JSON.stringify(list)); } catch (e) { alert('Could not save the preset: ' + e.message); return; }
+    try { localStorage.setItem('freeframe-presets', JSON.stringify(list)); } catch (e) { tell('Could not save the preset: ' + e.message); return; }
     fillPresets();
     $('ipPreset').value = 'u' + (list.length - 1);
     fillPresets();
     setStatus(`Saved the motion preset "${name.trim()}"`);
   };
-  $('ipPresetDel').onclick = () => {
+  $('ipPresetDel').onclick = async () => {
     const id = $('ipPreset').value;
     if (!id.startsWith('u')) return;
     const list = userPresets(), p = list[+id.slice(1)];
-    if (!p || !confirm(`Delete your motion preset "${p.name}"?`)) return;
+    if (!p || !(await askYes(`Delete your motion preset "${p.name}"?`, { yes: 'Delete', danger: true }))) return;
     list.splice(+id.slice(1), 1);
     localStorage.setItem('freeframe-presets', JSON.stringify(list));
     fillPresets();
@@ -4742,6 +4829,7 @@
     const z = state.zoom;
     drawGridGuides();
     drawHints();
+    drawTail();
     if (state.tool === 'select') { drawSelectionOverlay(); return; }
     if (state.tool === 'points') { drawPointsOverlay(); return; }
     if (state.tool === 'pen') { drawPenOverlay(); return; }
@@ -4781,7 +4869,8 @@
       octx.beginPath(); octx.arc(rot.x, rot.y, 5 / z, 0, Math.PI * 2); octx.fill(); octx.stroke();
       return;
     }
-    if ((state.tool === 'brush' || state.tool === 'eraser') && lastPointer) {
+    drawRulerOverlay();
+    if (ringTool(state.tool) && lastPointer) {
       const p = lastPointer;
       octx.lineWidth = 1 / z;
       octx.strokeStyle = 'rgba(0,0,0,.6)';
@@ -4831,7 +4920,7 @@
   const LAYER_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#06b6d4', '#3b82f6', '#a855f7', '#ec4899', '#84cc16', '#f97316', '#14b8a6'];
   const layerColor = l => l.color || LAYER_COLORS[(l.id || 0) % LAYER_COLORS.length];
   const TL_WIDTHS = [8, 12, 18, 26, 36];
-  const ONION_DEFAULT = { before: 1, after: 1, colBefore: '#3b82f6', colAfter: '#22c55e', alpha: 0.28, fade: true, current: false };
+  const ONION_DEFAULT = { before: 1, after: 1, colBefore: '#3b82f6', colAfter: '#22c55e', alpha: 0.28, fade: true, current: false, ends: null };
   const tlPrefs = (() => { try { return JSON.parse(localStorage.getItem('freeframe-tl')) || {}; } catch (e) { return {}; } })();
   let FW = TL_WIDTHS.includes(tlPrefs.fw) ? tlPrefs.fw : 18; // frame width in the timeline, px
   const onionSet = { ...ONION_DEFAULT, ...(tlPrefs.onion || {}) };
@@ -4847,9 +4936,17 @@
   let tlSel = null;  // selected frames: { a: { row, f }, b: { row, f } } (rows: layer rows from the top)
   let tlOrder = [];  // layer indices of the rows shown, top to bottom
 
+  const rowIcon = p => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>${p}</svg>`)}")`;
+  const ROW_ICONS = {
+    folder: rowIcon("<path d='M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z'/>"), inst: rowIcon("<path d='M12 4l8 8-8 8-8-8z' fill='black'/>"),
+    ref: rowIcon("<rect x='4' y='4' width='16' height='16' rx='2'/><path d='M4 15l5-4 4 3 3-2 4 3'/>"), vector: rowIcon("<path d='M4 18C7 6 17 6 20 18'/><circle cx='4' cy='18' r='1.600'/><circle cx='20' cy='18' r='1.600'/>"),
+    label: rowIcon("<path d='M4 5h9l7 7-8 8-8-8z'/><circle cx='8.500' cy='9.500' r='1.200'/>"), camera: rowIcon("<rect x='3' y='7' width='12' height='10' rx='2'/><path d='M15 11l6-3v8l-6-3'/>"),
+  };
+  const SND_ON = '<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path d="M15.500 9a4.500 4.500 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/>', SND_OFF = '<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path d="M16 9.500l5 5M21 9.500l-5 5"/>';
+  const nameIcon = (el, k) => { if (!k) return; el.classList.add('ri'); el.style.setProperty('--ri', ROW_ICONS[k]); };
   const LAYER_TYPES = {
     normal: { icon: '▭', title: 'Normal layer.' },
-    guide: { icon: '📐', title: 'Guide layer: shown while you work, left out of every export.' },
+    guide: { icon: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 4v15h15z"/><path d="M9 12v3h3"/></svg>', title: 'Guide layer: shown while you work, left out of every export.' },
     mask: { icon: '◐', title: 'Mask layer: the layer just below it shows only where this layer has paint.' },
   };
   function cycleLayerType(l) {
@@ -4946,7 +5043,7 @@
     if (labels.length) {
       const row = document.createElement('div');
       row.className = 'layer-row label-row';
-      row.innerHTML = '<span class="name">🏷 Labels</span>';
+      row.innerHTML = '<span class="name">Labels</span>'; nameIcon(row.firstChild, 'label');
       row.title = 'Frame labels and comments. Right-click a frame to add one; double-click a label to change it.';
       tlLayers.appendChild(row);
     }
@@ -4954,7 +5051,7 @@
     if (showCam) {
       const row = document.createElement('div');
       row.className = 'layer-row cam-row';
-      row.innerHTML = '<span class="name">🎥 Camera</span>';
+      row.innerHTML = '<span class="name">Camera</span>'; nameIcon(row.firstChild, 'camera');
       row.title = 'Camera keys. Use the Camera tool (C) to move the camera.';
       row.onclick = () => setTool('camera');
       tlLayers.appendChild(row);
@@ -4973,9 +5070,10 @@
         `<span class="name" title="Double-click to rename. Right-click for more."></span>` +
         (isFolder ? '<span class="lcol"></span>' : `<button class="lcol lcolor${l.outline ? ' on' : ''}" style="--lc:${layerColor(l)}" title="${l.outline ? 'Outline view is on: click to show the drawing again' : 'Layer colour: click to show this layer as outlines in it'}. Right-click the layer to change the colour." aria-label="Outlines in the layer colour"></button>`) +
         `<button class="lcol eye${l.visible ? '' : ' off'}${l.see && l.visible ? ' see' : ''}" title="${l.visible ? (l.see ? `See-through (${l.see}%)` : 'Shown') : 'Hidden'}: click to ${l.visible ? 'hide' : 'show'}${isFolder ? ' everything in this folder' : '. Press and hold to make it see-through while you draw'}" aria-label="${l.visible ? 'Hide' : 'Show'} ${escHtml(l.name)}">${!l.visible ? '✕' : l.see ? '◐' : '•'}</button>` +
-        `<button class="lcol lock${l.locked ? ' on' : ''}" title="${l.locked ? 'Locked' : 'Unlocked'}: click to ${l.locked ? 'unlock' : 'lock'}${isFolder ? ' everything in this folder' : ''}" aria-label="${l.locked ? 'Unlock' : 'Lock'} ${escHtml(l.name)}">${l.locked ? '🔒' : '•'}</button>`;
+        `<button class="lcol lock${l.locked ? ' on' : ''}" title="${l.locked ? 'Locked' : 'Unlocked'}: click to ${l.locked ? 'unlock' : 'lock'}${isFolder ? ' everything in this folder' : ''}" aria-label="${l.locked ? 'Unlock' : 'Lock'} ${escHtml(l.name)}">${l.locked ? SVG(SS_ICONS.lock) : '•'}</button>`;
       const parent = l.inst && parentOf(l, state.layers);
-      row.querySelector('.name').textContent = (isFolder ? '📁 ' : l.inst ? '◆ ' : l.ref ? '🎞 ' : l.vector ? '✒ ' : '') + l.name + (parent ? `  ⤴ ${parent.name}` : '');
+      nameIcon(row.querySelector('.name'), isFolder ? 'folder' : l.inst ? 'inst' : l.ref ? 'ref' : l.vector ? 'vector' : '');
+      row.querySelector('.name').textContent = l.name + (parent ? `  ⤴ ${parent.name}` : '');
       const eye = row.querySelector('.eye');
       eye.onclick = e => { e.stopPropagation(); if (eye._held) { eye._held = false; return; } l.visible = !l.visible; markDirty(); refresh(); };
       if (!isFolder) holdButton(eye, () => toggleSee(l));
@@ -5001,7 +5099,7 @@
     state.sounds.forEach(s => {
       const row = document.createElement('div');
       row.className = 'layer-row sound-row' + (s === selSound ? ' active' : '');
-      row.innerHTML = `<button class="mute${s.muted ? ' off' : ''}" title="Mute/unmute this sound">${s.muted ? '🔇' : '🔊'}</button>` +
+      row.innerHTML = `<button class="mute${s.muted ? ' off' : ''}" title="Mute/unmute this sound">${SVG(s.muted ? SND_OFF : SND_ON)}</button>` +
         '<span class="name"></span>';
       row.querySelector('.name').textContent = '♪ ' + s.name;
       row.title = `${s.name}: ${s.buffer.duration.toFixed(1)} s, starts at frame ${s.start + 1}`;
@@ -5435,6 +5533,7 @@
       ['Select all frames', 'Ctrl+Alt+A', selectAllFrames, true],
       '-',
       ['Reverse frames', '', reverseFramesSel, many],
+      ['Group into a loop that repeats', '', () => groupFrames(S.f0, S.f1, l), many && !!l && !l.inst && l.type !== 'folder'],
       ['Trace into vector lines…', '', () => traceFrame(), !!(l && !isVector(l) && !l.inst && l.type !== 'folder' && l.cels[f] && contentBox(l.cels[f]))],
       '-',
       [labelAt(f) ? 'Change frame label…' : 'Add frame label…', '', () => editLabel(f), !editing],
@@ -5748,13 +5847,17 @@
           <label class="check"><input type="radio" name="lpType" value="guide"> Guide (shown while you work, never exported)</label>
         </fieldset>
         <div id="lpLook">
+          <label title="How solid the layer is, in the picture and in exports">Opacity <span class="lp-range"><input type="range" id="lpOp" min="5" max="100" step="5"> <b id="lpOpVal"></b></span></label>
+          <label title="How the layer mixes with the layers under it">Blending mode
+            <select id="lpMix">${BLENDS.map(b => `<option value="${b}">${b === 'lighter' ? 'Add' : b.replace(/-/g, ' ').replace(/^./, c => c.toUpperCase())}</option>`).join('')}</select>
+          </label>
           <label>Outline colour <input type="color" id="lpColor"></label>
           <label class="check"><input type="checkbox" id="lpOutline"> Show this layer as outlines</label>
           <label>Row height in the timeline
             <select id="lpRowH"><option value="1">100%</option><option value="2">200%</option><option value="3">300%</option></select>
           </label>
         </div>
-        <p class="hint">See-through and outlines only change what you see while you work. Exports always show the layer normally.</p>
+        <p class="hint">See-through and outlines only change what you see while you work. Opacity and blending mode are part of the picture, also in exports.</p>
         <menu>
           <button value="cancel">Cancel</button>
           <button value="ok" class="primary">OK</button>
@@ -5762,7 +5865,10 @@
       </form>`;
       document.body.appendChild(d);
       $('lpSee').addEventListener('input', () => { d.querySelector('[name=lpVis][value=see]').checked = true; });
+      $('lpOp').addEventListener('input', () => { $('lpOpVal').textContent = $('lpOp').value + '%'; });
     }
+    $('lpOp').value = l.op >= 5 && l.op < 100 ? l.op : 100; $('lpOpVal').textContent = $('lpOp').value + '%';
+    $('lpMix').value = BLENDS.includes(l.mix) ? l.mix : 'normal';
     const folder = l.type === 'folder';
     $('lpName').value = l.name;
     $('lpLock').checked = !!l.locked;
@@ -5781,6 +5887,7 @@
       const norm = v => ({
         name: v.name, locked: !!v.locked, visible: v.visible !== false, see: v.see || 0, type: v.type || 'normal',
         color: v.color || null, outline: !!v.outline, rowH: v.rowH > 1 ? v.rowH : 1,
+        op: v.op >= 5 && v.op < 100 ? Math.round(v.op) : 100, mix: BLENDS.includes(v.mix) ? v.mix : 'normal',
       });
       const before = norm(l);
       const after = norm({
@@ -5792,6 +5899,7 @@
         color: folder || ($('lpColor').value === layerColor(l) && !l.color) ? l.color : $('lpColor').value,
         outline: !folder && $('lpOutline').checked,
         rowH: +$('lpRowH').value || 1,
+        op: folder ? l.op : +$('lpOp').value, mix: folder ? l.mix : $('lpMix').value,
       });
       if (Object.keys(after).every(k => after[k] === before[k])) return;
       const set = v => {
@@ -5800,6 +5908,8 @@
         if (v.color) l.color = v.color; else delete l.color;
         if (v.outline) l.outline = true; else delete l.outline;
         if (v.rowH > 1) l.rowH = v.rowH; else delete l.rowH;
+        if (v.op < 100) l.op = v.op; else delete l.op;
+        if (v.mix !== 'normal') l.mix = v.mix; else delete l.mix;
       };
       const i = state.layers.indexOf(l), below = i > 0 ? state.layers[i - 1] : null, belowLock = below && below.locked;
       commit({
@@ -5920,6 +6030,8 @@
     if (l.color) n.color = l.color;
     if (l.outline) n.outline = true;
     if (l.see) n.see = l.see;
+    if (l.op) n.op = l.op;
+    if (l.mix) n.mix = l.mix;
     if (l.rowH) n.rowH = l.rowH;
     if (l.ref) { n.ref = true; n.refAlpha = l.refAlpha; }
     const map = new Map();
@@ -6102,6 +6214,7 @@
   // ---------- UI refresh ----------
   function refresh() {
     schedulePack();
+    syncOnionEnds();
     if (simpleOn) queueSimple(); // Simple mode: its frame strip and layers follow // big projects: pack drawings not used for a while, once things are quiet
     // A floating selection belongs to one layer and frame: leaving them puts it down.
     if (sel && !state.layers.includes(sel.layer)) { sel = null; selDrag = null; } // its project is gone
@@ -6208,6 +6321,31 @@
   const fingerMovesView = () => (prefs.finger === 'off' || (prefs.finger !== 'on' && stylusSeen));
   // A short message over the canvas (what a finger tap undid or redid), gone after a moment
   let toastTimer = 0;
+  // Messages and questions in the app's own look (instead of the browser's boxes). The checks answer by
+  // replacing window.confirm and window.alert, so those are asked when they have been replaced.
+  const plainAlert = window.alert, plainConfirm = window.confirm;
+  let sayDone = null;
+  function sayBox(text, { title = '', yes = 'OK', no = '', danger = false } = {}) {
+    if (sayDone) sayDone(false);
+    const d = $('sayDialog');
+    $('sayTitle').textContent = title; $('sayTitle').hidden = !title;
+    $('sayText').textContent = text;
+    $('sayYes').textContent = yes; $('sayYes').classList.toggle('danger', danger);
+    $('sayNo').textContent = no; $('sayNo').hidden = !no;
+    d.setAttribute('aria-label', title || text);
+    d.showModal(); (danger && no ? $('sayNo') : $('sayYes')).focus();
+    return new Promise(res => { sayDone = v => { sayDone = null; if (d.open) d.close(); res(v); }; });
+  }
+  function tell(text, title) { if (window.alert !== plainAlert) { window.alert(text); return; } sayBox(String(text), { title }); }
+  // Ask, and go on with fn after a yes
+  function whenYes(text, fn, opt = {}) {
+    if (window.confirm !== plainConfirm) { if (window.confirm(text)) return fn(); return undefined; }
+    return sayBox(text, { yes: 'OK', no: 'Cancel', ...opt }).then(v => (v ? fn() : undefined));
+  }
+  const askYes = async (text, opt) => { let v = false; await whenYes(text, () => { v = true; }, opt); return v; };
+  $('sayYes').onclick = () => sayDone && sayDone(true);
+  $('sayNo').onclick = () => sayDone && sayDone(false);
+  $('sayDialog').addEventListener('close', () => { if (sayDone && !$('sayDialog').open) sayDone(false); });
   function toast(text, ms = 1300) {
     let t = $('ffToast');
     if (!t) { t = document.createElement('div'); t.id = 'ffToast'; t.className = 'ff-toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.appendChild(t); }
@@ -6370,7 +6508,8 @@
     h.addEventListener('pointermove', e => {
       if (!drag) return;
       const d = (P.axis === 'x' ? e.clientX : e.clientY) - drag.at;
-      setPanelSize(name, drag.size + d * P.sign / uiScale, false);
+      const sign = name === 'timeline' && $(P.el).classList.contains('floating') ? 1 : P.sign; // floating: its handle is at the bottom
+      setPanelSize(name, drag.size + d * sign / uiScale, false);
     });
     const end = () => {
       if (!drag) return;
@@ -6384,6 +6523,75 @@
     h.addEventListener('dblclick', () => { setPanelSize(name, P.def); afterLayout(); });
   });
   window.addEventListener('resize', () => Object.entries(PANELS).forEach(([name, P]) => { if (dockPrefs[P.sizeKey] != null) setPanelSize(name, dockPrefs[P.sizeKey], false); }));
+  // Detached panels: the tools and the timeline can float over the stage, to be dragged where they are
+  // handy (by their title) and put back with the same button. Where they float is remembered.
+  const FLOATS = {
+    tools: { el: 'toolsWrap', head: '.tools-head', key: 'toolsFloat', btn: 'toolsFloat' },
+    timeline: { el: 'timelinePanel', head: '#tlHead', key: 'tlFloat', btn: 'tlFloat' },
+    dock: { el: 'dock', head: '.dock-head', key: 'dockFloat', btn: 'dockFloat', vars: true }, // Simple mode and phones place this panel themselves: its place is kept in CSS variables only the floating look uses
+  };
+  const FLOAT_SAYS = { tools: ['tools', 'them', 'are'], timeline: ['timeline', 'it', 'is'], dock: ['Properties panel', 'it', 'is'] };
+  const isFloating = name => $(FLOATS[name].el).classList.contains('floating');
+  function placeFloat(name) { // kept on the screen, also after the window gets smaller
+    const F = FLOATS[name], el = $(F.el), p = dockPrefs[F.key];
+    if (!p || !el.classList.contains('floating')) return;
+    const z = uiScale || 1, r = el.getBoundingClientRect();
+    const x = Math.max(0, Math.min(p.x, window.innerWidth - Math.min(r.width || 80, 80))), y = Math.max(0, Math.min(p.y, window.innerHeight - 40));
+    if (F.vars) { el.style.setProperty('--fx', x / z + 'px'); el.style.setProperty('--fy', y / z + 'px'); }
+    else { el.style.left = x / z + 'px'; el.style.top = y / z + 'px'; }
+  }
+  function setFloating(name, on) {
+    const F = FLOATS[name], el = $(F.el);
+    if (on) {
+      const r = el.getBoundingClientRect();
+      if (!dockPrefs[F.key]) dockPrefs[F.key] = name === 'tools' ? { x: r.left + 12, y: r.top + 12 } : name === 'dock' ? { x: r.left - 24, y: r.top + 12 } : { x: Math.max(8, (window.innerWidth - Math.min(1100, window.innerWidth * 0.86)) / 2), y: Math.max(60, r.top - 60) };
+      el.classList.add('floating');
+      if (dockPrefs[F.key].w) el.style.width = dockPrefs[F.key].w + 'px';
+      placeFloat(name);
+    } else {
+      delete dockPrefs[F.key];
+      el.classList.remove('floating');
+      if (F.vars) { el.style.removeProperty('--fx'); el.style.removeProperty('--fy'); }
+      else el.style.left = el.style.top = el.style.width = '';
+    }
+    $(F.btn).setAttribute('aria-pressed', !!on); $(F.btn).classList.toggle('on', !!on);
+    saveDock();
+    afterLayout();
+    const [what, it, is] = FLOAT_SAYS[name];
+    setStatus(on ? `The ${what} float${is === 'is' ? 's' : ''}: drag the title to move ${it}. The same button puts ${it} back.` : `The ${what} ${is} back in place.`);
+  }
+  Object.entries(FLOATS).forEach(([name, F]) => {
+    const el = $(F.el), head = el.querySelector(F.head);
+    let d = null;
+    head.addEventListener('pointerdown', e => {
+      if (!isFloating(name) || e.target.closest('button')) return;
+      const r = el.getBoundingClientRect();
+      d = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      try { head.setPointerCapture(e.pointerId); } catch (err) { /* keep dragging without capture */ }
+      e.preventDefault();
+    });
+    head.addEventListener('pointermove', e => { if (!d) return; dockPrefs[F.key] = { ...dockPrefs[F.key], x: e.clientX - d.dx, y: e.clientY - d.dy }; placeFloat(name); });
+    const end = () => { if (!d) return; d = null; saveDock(); };
+    head.addEventListener('pointerup', end);
+    head.addEventListener('pointercancel', end);
+    if (dockPrefs[F.key]) { el.classList.add('floating'); if (dockPrefs[F.key].w) el.style.width = dockPrefs[F.key].w + 'px'; $(F.btn).setAttribute('aria-pressed', 'true'); $(F.btn).classList.add('on'); requestAnimationFrame(() => placeFloat(name)); }
+  });
+  $('toolsFloat').onclick = () => setFloating('tools', !isFloating('tools'));
+  $('dockFloat').onclick = () => setFloating('dock', !isFloating('dock'));
+  $('tlFloat').onclick = () => setFloating('timeline', true);
+  $('tlDock').onclick = () => setFloating('timeline', false);
+  $('tlHide').onclick = () => togglePanel('timeline', false);
+  window.addEventListener('resize', () => Object.keys(FLOATS).forEach(placeFloat));
+  if (window.ResizeObserver) { // the floating timeline made wider or narrower (its corner): draw it again, and remember the width
+    let tlW = 0;
+    new ResizeObserver(() => {
+      const el = $('timelinePanel');
+      if (!el.classList.contains('floating') || el.hidden || !el.style.width) return;
+      const w = Math.round(parseFloat(el.style.width));
+      if (!w || w === tlW) return;
+      tlW = w; dockPrefs.tlFloat = { ...dockPrefs.tlFloat, w }; saveDock(); afterLayout();
+    }).observe($('timelinePanel'));
+  }
   $('toolsHide').onclick = () => togglePanel('tools', false);
   $('dockHide').onclick = () => toggleDock(false);
   function setFolded(panel, folded) {
@@ -6498,20 +6706,43 @@
   const texCache = {};
   function paperTexture(kind) {
     if (texCache[kind]) return texCache[kind];
-    const N = 128, c = makeCanvas(N, N), g = c.getContext('2d'), img = g.createImageData(N, N);
+    const N = 256, c = makeCanvas(N, N), g = c.getContext('2d'), img = g.createImageData(N, N);
     let seed = kind === 'grain' ? 7 : kind === 'spray' ? 99 : 31;
-    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      let a;
-      if (kind === 'grain') { const r = rnd(); a = r < 0.25 ? 0.1 : 0.35 + r * 0.65; }
-      else if (kind === 'spray') a = rnd() < 0.32 ? 1 : 0;
-      else { const wx = (x % 8) < 6, wy = (y % 8) < 6; a = (wx && wy ? 0.95 : wx || wy ? 0.6 : 0.25) * (0.85 + rnd() * 0.15); }
-      img.data[(y * N + x) * 4 + 3] = Math.round(a * 255);
+    const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    // soft bumps of one size (cw × ch pixels) that join up at the edges of the tile
+    const bumps = (cw, ch) => {
+      const W = N / cw, H = N / ch, v = Float32Array.from({ length: W * H }, rnd), e = t => t * t * (3 - 2 * t);
+      return (x, y) => {
+        const fx = x / cw, fy = y / ch, x0 = Math.floor(fx), y0 = Math.floor(fy), u = e(fx - x0), w = e(fy - y0), at = (a, b) => v[(b % H) * W + a % W];
+        return (at(x0, y0) * (1 - u) + at(x0 + 1, y0) * u) * (1 - w) + (at(x0, y0 + 1) * (1 - u) + at(x0 + 1, y0 + 1) * u) * w;
+      };
+    };
+    const smooth = (v, a, b) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const A = new Float32Array(N * N);
+    if (kind === 'spray') { // droplets of different sizes
+      for (let k = 0; k < 11000; k++) {
+        const x = rnd() * N, y = rnd() * N, q = 0.35 + rnd() * rnd() * 1.2, a = 0.6 + rnd() * 0.4;
+        for (let yy = Math.floor(y - q - 1); yy <= y + q + 1; yy++) for (let xx = Math.floor(x - q - 1); xx <= x + q + 1; xx++) {
+          const cov = Math.max(0, Math.min(1, q + 0.5 - Math.hypot(xx - x, yy - y))) * a, at = ((yy + N) % N) * N + (xx + N) % N;
+          if (cov > A[at]) A[at] = cov;
+        }
+      }
+    } else if (kind === 'grain') { // the tooth of drawing paper
+      const b1 = bumps(2, 2), b2 = bumps(4, 4), b3 = bumps(16, 16);
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) A[y * N + x] = 0.12 + 0.88 * smooth(b1(x, y) * 0.42 + b2(x, y) * 0.2 + b3(x, y) * 0.1 + rnd() * 0.28, 0.26, 0.66);
+    } else { // canvas: threads over and under each other
+      const f = bumps(2, 2);
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        const over = ((x >> 2) + (y >> 2)) % 2, t = over ? (x % 4) / 3 : (y % 4) / 3, thread = Math.sin((t * 0.8 + 0.1) * Math.PI);
+        A[y * N + x] = Math.min(1, 0.5 + 0.35 * thread + 0.3 * f(x, y) + rnd() * 0.06);
+      }
     }
+    for (let k = 0; k < A.length; k++) img.data[k * 4 + 3] = Math.round(A[k] * 255);
     g.putImageData(img, 0, 0);
     texCache[kind] = c;
     return c;
   }
+  var mirrorBuf = null;
   function mergeStroke(ctx) {
     if (paintMask && stroke && stroke.layer === paintMask.layer && stroke.frame === paintMask.frame) {
       strokeCtx.save();
@@ -6520,20 +6751,93 @@
       strokeCtx.restore();
     }
     let src = strokeCanvas;
-    if (state.texture !== 'none' && stroke && ['brush', 'pencil', 'deco', 'eraser'].includes(stroke.tool) && !isVector(stroke.layer)) { // through the paper texture
+    if (state.texture !== 'none' && state.texture !== 'dry' && stroke && ['brush', 'pencil', 'deco', 'eraser'].includes(stroke.tool) && !isVector(stroke.layer)) { // through the paper texture
       if (!texBuf || texBuf.width !== strokeCanvas.width || texBuf.height !== strokeCanvas.height) texBuf = makeCanvas(strokeCanvas.width, strokeCanvas.height);
       const tx = texBuf.getContext('2d');
-      tx.globalCompositeOperation = 'source-over'; tx.clearRect(0, 0, texBuf.width, texBuf.height); tx.drawImage(strokeCanvas, 0, 0);
-      tx.globalCompositeOperation = 'destination-in'; tx.fillStyle = tx.createPattern(paperTexture(state.texture), 'repeat'); tx.fillRect(0, 0, texBuf.width, texBuf.height);
+      const [bx, by, bw, bh] = strokeArea();
+      tx.globalCompositeOperation = 'source-over'; tx.clearRect(bx, by, bw, bh); tx.drawImage(strokeCanvas, bx, by, bw, bh, bx, by, bw, bh);
+      tx.globalCompositeOperation = 'destination-in'; tx.fillStyle = tx.createPattern(paperTexture(state.texture), 'repeat'); tx.save(); tx.beginPath(); tx.rect(bx, by, bw, bh); tx.clip(); tx.fillRect(bx, by, bw, bh); tx.restore();
       tx.globalCompositeOperation = 'source-over';
       src = texBuf;
     }
     ctx.globalAlpha = state.alpha;
     ctx.globalCompositeOperation = stroke.tool === 'eraser' ? 'destination-out'
       : state.brushMode === 'behind' ? 'destination-over' : state.brushMode === 'inside' ? 'source-atop' : 'source-over';
-    ctx.drawImage(src, 0, 0);
+    const [bx, by, bw, bh] = strokeArea();
+    if (ruler && ruler.on && ruler.mode === 'mirror' && rulerTool(stroke.tool)) {
+      // Mirror ruler: the stroke and its copy across the ruler go down together, as one. This runs for the
+      // picture while you draw and for the finished stroke, so the other side shows as you go.
+      const t = mirrorBuf || (mirrorBuf = document.createElement('canvas'));
+      if (t.width !== strokeCanvas.width || t.height !== strokeCanvas.height) { t.width = strokeCanvas.width; t.height = strokeCanvas.height; }
+      const tg = t.getContext('2d'), { a, b } = ruler, th = Math.atan2(b.y - a.y, b.x - a.x);
+      tg.setTransform(1, 0, 0, 1, 0, 0); tg.clearRect(0, 0, t.width, t.height);
+      tg.drawImage(src, bx, by, bw, bh, bx, by, bw, bh);
+      tg.translate(a.x, a.y); tg.rotate(th); tg.scale(1, -1); tg.rotate(-th); tg.translate(-a.x, -a.y);
+      tg.drawImage(src, bx, by, bw, bh, bx, by, bw, bh);
+      tg.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(t, 0, 0);
+    } else ctx.drawImage(src, bx, by, bw, bh, bx, by, bw, bh);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
+  }
+  // The part of the canvas the stroke being drawn covers (everything, for shapes and the symmetry brush)
+  function strokeArea() {
+    const B = stroke && stroke.box;
+    if (!B || !['brush', 'eraser'].includes(stroke.tool)) return [0, 0, strokeCanvas.width, strokeCanvas.height];
+    const m = state.size + 3, x = Math.max(0, Math.floor(B[0] - m)), y = Math.max(0, Math.floor(B[1] - m));
+    return [x, y, Math.max(1, Math.min(strokeCanvas.width, Math.ceil(B[2] + m)) - x), Math.max(1, Math.min(strokeCanvas.height, Math.ceil(B[3] + m)) - y)];
+  }
+  const boxAdd = p => { const B = stroke.box || (stroke.box = [p.x, p.y, p.x, p.y]); if (p.x < B[0]) B[0] = p.x; if (p.y < B[1]) B[1] = p.y; if (p.x > B[2]) B[2] = p.x; if (p.y > B[3]) B[3] = p.y; };
+
+  // ----- Lines that feel like a pen's -----
+  // A finger and a mouse have no pressure. With "Natural lines" the line is thinner where the hand is fast,
+  // and runs out at both ends. Curves are drawn through the points, not as straight bits between them.
+  const naturalOn = () => !!(stroke && stroke.tool === 'brush' && state.natural);
+  function handPressure(raw, e) { // 0.45 (fast) to 1 (slow), changing gently
+    const S = stroke, d = Math.hypot(raw.x - S.handAt.x, raw.y - S.handAt.y) * state.zoom, dt = e.timeStamp - S.handT;
+    if (dt > 0.5) { S.speed = S.speed * 0.7 + Math.min(8, d / dt) * 0.3; S.handT = e.timeStamp; S.handAt = raw; }
+    S.hand += (Math.max(0.45, 1.04 - S.speed * 0.2) - S.hand) * 0.22;
+    return S.hand;
+  }
+  const runIn = len => Math.min(1, 0.22 + 0.78 * len / Math.max(6, state.size * 2.2)); // how wide a natural line is so far from its end
+  function curveTo(a, c, b) { // from a to b, bending towards c
+    const L = Math.hypot(c.x - a.x, c.y - a.y) + Math.hypot(b.x - c.x, b.y - c.y), n = Math.max(1, Math.min(16, Math.ceil(L / Math.max(2, state.size * 0.25))));
+    let q = a;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, u = 1 - t, p = { x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y, p: u * u * a.p + 2 * u * t * c.p + t * t * b.p };
+      segment(q, p); q = p;
+    }
+  }
+  const midOf = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, p: (a.p + b.p) / 2 });
+  function strokeTo(p) { // the next point of a brush or eraser line
+    const a = stroke.last, m = midOf(a, p);
+    boxAdd(p);
+    curveTo(stroke.mid || a, a, m);
+    stroke.mid = m; stroke.last = p; stroke.pts.push(p);
+  }
+  // The finished line once more, with its end running out too
+  function redrawNatural() {
+    const P = stroke.pts, at = [0];
+    for (let i = 1; i < P.length; i++) at.push(at[i - 1] + Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y));
+    const total = at[at.length - 1];
+    strokeCtx.clearRect(0, 0, state.w, state.h);
+    if (total < Math.max(2, state.size * 0.4)) { stroke.pts = [{ ...P[0], p: 1 }]; stroke.tap = true; dot(stroke.pts[0]); return; } // a tap: a full dot
+    const end = Math.min(Math.max(6, state.size * 3), total * 0.45);
+    const Q = P.map((q, i) => ({ ...q, p: q.p * Math.min(1, 0.2 + 0.8 * (total - at[i]) / end) }));
+    const last = stroke.last, box = stroke.box;
+    Object.assign(stroke, { pts: [Q[0]], last: Q[0], mid: null, acc: 0, br: null });
+    dot(Q[0]);
+    for (let i = 1; i < Q.length; i++) strokeTo(Q[i]);
+    segment(stroke.mid || Q[0], stroke.last);
+    stroke.box = box || stroke.box; stroke.raw = last;
+  }
+  // The line trails a little behind the pointer when it is smoothed: the rest is shown up to the pointer
+  function drawTail() {
+    if (!stroke || !stroke.raw || stroke.tool !== 'brush' || state.alpha < 0.99 || state.texture !== 'none' || state.tipRound < 0.99 || state.tipSoft > 0 || state.brushMode !== 'normal' || paintMask) return;
+    const a = stroke.mid || stroke.last, b = stroke.last, c = stroke.raw;
+    if (Math.hypot(c.x - b.x, c.y - b.y) < 1) return;
+    octx.save(); octx.strokeStyle = state.color; octx.lineCap = octx.lineJoin = 'round'; octx.lineWidth = Math.max(0.8, state.size * b.p);
+    octx.beginPath(); octx.moveTo(a.x, a.y); octx.quadraticCurveTo(b.x, b.y, c.x, c.y); octx.stroke(); octx.restore();
   }
 
   // The symmetry brush: each mark is drawn again, turned round the middle of the stage (and mirrored)
@@ -6553,6 +6857,8 @@
   function dot(p) {
     eachSym(() => {
       strokeCtx.fillStyle = state.color;
+      if (dryOn() && stroke.pts.length && stroke.byHand !== undefined && !stroke.tap) return; // the bristles start with the first movement
+      if (softOn()) { for (let i = 0; i < 4; i++) softDab(p.x, p.y, Math.max(1, state.size * p.p)); return; }
       if (tipOn()) { stamp(p.x, p.y, state.size * p.p); return; }
       strokeCtx.beginPath();
       strokeCtx.arc(p.x, p.y, Math.max(0.5, state.size * p.p / 2), 0, Math.PI * 2);
@@ -6566,13 +6872,57 @@
   }
   function eachSymSeg(a, b) { symMatrices().forEach(m => { strokeCtx.save(); strokeCtx.transform(...m); plainSegment(a, b); strokeCtx.restore(); }); }
   // a flat or oval tip: stamped all along the line, turned by the tip angle
+  // A soft tip: light dabs with a blurred edge, close together (an airbrush)
+  const softOn = () => state.tipSoft > 0.01 && stroke && ['brush', 'eraser'].includes(stroke.tool) && !isVector(stroke.layer);
+  let dabKey = '', dabPic = null;
+  function dab() {
+    const key = state.color + state.tipSoft;
+    if (dabKey === key) return dabPic;
+    const N = 128, c = makeCanvas(N, N), g = c.getContext('2d'), hard = 1 - state.tipSoft, G = g.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2), n = parseInt(state.color.slice(1), 16), rgb = `${n >> 16}, ${(n >> 8) & 255}, ${n & 255}`;
+    for (let i = 0; i <= 12; i++) { const t = i / 12, k = t <= hard ? 1 : 0.5 + 0.5 * Math.cos((t - hard) / (1 - hard) * Math.PI); G.addColorStop(t, `rgba(${rgb}, ${k.toFixed(3)})`); }
+    g.fillStyle = G; g.fillRect(0, 0, N, N);
+    dabKey = key; dabPic = c;
+    return c;
+  }
+  function softDab(x, y, w) { strokeCtx.globalAlpha = 0.16 + 0.5 * (1 - state.tipSoft); strokeCtx.drawImage(dab(), x - w / 2, y - w / 2, w, w); strokeCtx.globalAlpha = 1; }
   const tipOn = () => state.tipRound < 0.99 && stroke && ['brush', 'deco'].includes(stroke.tool) && !isVector(stroke.layer);
   function stamp(x, y, w) {
     strokeCtx.beginPath();
     strokeCtx.ellipse(x, y, Math.max(0.5, w / 2), Math.max(0.5, w / 2 * state.tipRound), state.tipAngle * Math.PI / 180, 0, Math.PI * 2);
     strokeCtx.fill();
   }
+  // A dry brush: many bristles side by side, each running out of paint here and there. They follow the line.
+  const dryOn = () => state.texture === 'dry' && stroke && ['brush', 'eraser'].includes(stroke.tool) && !isVector(stroke.layer);
+  const bristleSet = []; // [place across the brush, thickness, when it runs out, how fast that changes]
+  { let q = 17; const rnd = () => ((q = (q * 1103515245 + 12345) >>> 0) / 4294967296); for (let k = 0; k < 64; k++) bristleSet.push([rnd() - 0.5, 0.6 + rnd() * 1.1, rnd() * 6.28, 0.6 + rnd()]); }
+  function bristles(ctx, B, a, b, size) { // B keeps where each bristle is: { dist, at: [] }
+    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy);
+    if (L < 0.01) return;
+    const nx = -dy / L, ny = dx / L, n = Math.max(7, Math.min(64, Math.round(size * 1.1)));
+    if (!B.n) B.n = [nx, ny]; else { B.n = [B.n[0] * 0.7 + nx * 0.3, B.n[1] * 0.7 + ny * 0.3]; const q = Math.hypot(...B.n) || 1; B.n = [B.n[0] / q, B.n[1] / q]; }
+    B.dist += L;
+    for (let k = 0; k < n; k++) {
+      const [o, th, ph, sp] = bristleSet[k], w = size * b.p, x = b.x + B.n[0] * o * w, y = b.y + B.n[1] * o * w, was = B.at[k];
+      const d = B.dist / Math.max(12, size * 1.6) * sp, ink = 0.62 + 0.3 * Math.sin(d + ph) + 0.25 * Math.sin(d * 2.7 + ph * 3) - Math.abs(o) * 0.5 - Math.min(0.3, B.dist / (size * 90));
+      B.at[k] = [x, y];
+      if (!was || ink < 0.2) continue;
+      ctx.globalAlpha = Math.min(1, 0.25 + ink);
+      ctx.lineWidth = Math.max(0.5, th * size / n * 1.5 * b.p * Math.min(1.25, 0.4 + ink));
+      ctx.beginPath(); ctx.moveTo(was[0], was[1]); ctx.lineTo(x, y); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
   function plainSegment(a, b) {
+    if (dryOn()) {
+      if (!stroke.br) stroke.br = { dist: 0, at: [] };
+      strokeCtx.strokeStyle = state.color; strokeCtx.lineCap = 'round';
+      bristles(strokeCtx, stroke.br, a, b, state.size);
+      return;
+    }
+    if (softOn()) {
+      const L = Math.hypot(b.x - a.x, b.y - a.y); let at = -(stroke.acc || 0);
+      for (;;) { const w = Math.max(1, state.size * (a.p + b.p) / 2), step = Math.max(0.7, w * 0.09); if (at + step > L) { stroke.acc = L - at; return; } at += step; const t = L ? at / L : 0; softDab(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, state.size * (a.p + (b.p - a.p) * t)); }
+    }
     if (tipOn()) {
       strokeCtx.fillStyle = state.color;
       const L = Math.hypot(b.x - a.x, b.y - a.y), w0 = state.size * a.p, w1 = state.size * b.p;
@@ -6583,7 +6933,7 @@
     strokeCtx.strokeStyle = state.color;
     strokeCtx.lineCap = 'round';
     strokeCtx.lineJoin = 'round';
-    strokeCtx.lineWidth = Math.max(1, state.size * (a.p + b.p) / 2);
+    strokeCtx.lineWidth = Math.max(naturalOn() ? 0.6 : 1, state.size * (a.p + b.p) / 2);
     strokeCtx.beginPath();
     strokeCtx.moveTo(a.x, a.y);
     strokeCtx.lineTo(b.x, b.y);
@@ -6693,9 +7043,10 @@
     const a = Math.round(state.alpha * 255);
     if (t[0] === r && t[1] === g && t[2] === b && t[3] === a) return;
 
+    const TOL = state.fillTol != null ? state.fillTol : FILL_TOLERANCE; // the Threshold setting: how different a colour may be and still be filled
     const match = i =>
-      Math.abs(d[i] - t[0]) <= FILL_TOLERANCE && Math.abs(d[i + 1] - t[1]) <= FILL_TOLERANCE &&
-      Math.abs(d[i + 2] - t[2]) <= FILL_TOLERANCE && Math.abs(d[i + 3] - t[3]) <= FILL_TOLERANCE;
+      Math.abs(d[i] - t[0]) <= TOL && Math.abs(d[i + 1] - t[1]) <= TOL &&
+      Math.abs(d[i + 2] - t[2]) <= TOL && Math.abs(d[i + 3] - t[3]) <= TOL;
     let seen = new Uint8Array(W * H);
     let filled = [];
     const stack = [y * W + x];
@@ -6765,6 +7116,10 @@
     const p = toCanvas(e);
     const tool = state.tool;
     if (tool === 'hand') return;
+    if (ruler.on && !ruler.lock && rulerTool(tool)) { // a handle of the ruler: move the ruler, don't draw
+      const h = rulerHit(p);
+      if (h) { rulerDrag = { h, at: { x: p.x, y: p.y }, a: { ...ruler.a }, b: { ...ruler.b } }; try { stage.setPointerCapture(e.pointerId); } catch (err) { /* keep going without capture */ } return; }
+    }
     if (['move', 'points', 'select'].includes(tool)) {
       const g = guideNear(p);
       if (g) { startGuideDrag(g.axis, g.index, e); return; }
@@ -6806,6 +7161,7 @@
       if (tool === 'fill') { noteColor(state.color); vectorFill(layer, state.frame, p); return; }
       if (tool === 'ink') { noteColor(state.color); inkBottle(layer, state.frame, p); return; }
     }
+    if (softTool(tool)) { startFx(e, p, layer); return; }
     if (tool !== 'eraser') noteColor(state.color);
     if (tool === 'fill') { floodFill(layer, state.frame, p.x, p.y); return; }
     if (tool === 'ink') { inkBottle(layer, state.frame, p); return; }
@@ -6813,10 +7169,14 @@
     if (tool === 'pen') { penDown(e, snapPoint(p), layer); return; }
 
     try { stage.setPointerCapture(e.pointerId); } catch (err) { /* keep drawing without capture */ }
+    if (rulerFor(tool)) Object.assign(p, rulerSnap(p)); // the stroke starts on the ruler
     strokeCtx.clearRect(0, 0, state.w, state.h);
     const sp = ['line', 'rect', 'ellipse', 'poly'].includes(tool) ? snapPoint(p) : p;
     stroke = { tool, start: sp, last: p, pts: [p], layer, frame: state.frame, before: isVector(layer) ? null : celData(layer, state.frame) };
     if (tool === 'pencil') stroke.pts[0] = { ...p, p: 1 };
+    if (tool === 'brush' || tool === 'eraser') boxAdd(p);
+    stroke.byHand = tool === 'brush' && state.natural && !(e.pointerType === 'pen' && state.pressure);
+    if (stroke.byHand) { Object.assign(stroke, { hand: 0.9, speed: 0, handT: e.timeStamp, handAt: p, len: 0 }); stroke.last = stroke.pts[0] = { ...p, p: runIn(0) }; }
     if (tool === 'brush' || tool === 'eraser' || tool === 'pencil' || tool === 'deco') dot(stroke.pts[0]);
     scheduleRender();
   });
@@ -6837,6 +7197,8 @@
     if (!stroke && !vdrag && !pen && ['move', 'points', 'select'].includes(state.tool) && guideNear(lastPointer)) {
       stage.style.cursor = guideNear(lastPointer).axis === 'x' ? 'col-resize' : 'row-resize';
     }
+    if (rulerDrag) { dragRuler(lastPointer); return; }
+    if (fxDrag) { dragFx(e); return; }
     if (camDrag) { dragCam(e); return; }
     if (instDrag) { dragInst(e); return; }
     if (pose) { dragPose(e); return; }
@@ -6863,7 +7225,7 @@
       const mode = ed ? hitXform(ed, lastPointer) : 'move';
       stage.style.cursor = mode === 'rotate' ? 'alias' : mode === 'scale' ? 'nwse-resize' : 'move';
     }
-    if (!stroke) { if (state.tool === 'brush' || state.tool === 'eraser') drawOverlay(); return; }
+    if (!stroke) { if (ringTool(state.tool)) drawOverlay(); return; }
     const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     if (stroke.tool === 'brush' || stroke.tool === 'eraser' || stroke.tool === 'pencil' || stroke.tool === 'deco') {
       // Smoothing: the line follows the pointer a little behind, which evens out shaky hands.
@@ -6871,11 +7233,11 @@
       for (const ev of (events.length ? events : [e])) {
         const raw = toCanvas(ev);
         if (stroke.tool === 'pencil') raw.p = 1;
+        if (stroke.byHand) { const h = handPressure(raw, ev); stroke.len += Math.hypot(raw.x - stroke.last.x, raw.y - stroke.last.y) * (1 - k); raw.p = h * runIn(stroke.len); }
         const a = stroke.last;
         const p = k ? { x: a.x + (raw.x - a.x) * (1 - k), y: a.y + (raw.y - a.y) * (1 - k), p: a.p + (raw.p - a.p) * (1 - k) } : raw;
-        segment(a, p);
-        stroke.last = p;
-        stroke.pts.push(p);
+        if (rulerFor(stroke.tool)) { Object.assign(raw, rulerSnap(raw)); if (p !== raw) Object.assign(p, rulerSnap(p)); } // and stays on it
+        if (stroke.tool === 'brush' || stroke.tool === 'eraser') strokeTo(p); else { segment(a, p); stroke.last = p; stroke.pts.push(p); }
         stroke.raw = raw;
       }
     } else {
@@ -6886,10 +7248,155 @@
     scheduleRender();
   });
 
+  // ---------- The ruler: a guide the brush, pencil and eraser follow ----------
+  // Line: every stroke runs along the ruler. Circle and Box: strokes follow the outline. Mirror: what you
+  // draw is repeated on the other side of the ruler (on paint layers). Drag the round handles to place it;
+  // Lock keeps it where it is.
+  var ruler = { on: false, mode: 'line', a: { x: 0, y: 0 }, b: { x: 0, y: 0 }, lock: false, placed: '' };
+  let rulerDrag = null;
+  function rulerTool(t) { return t === 'brush' || t === 'pencil' || t === 'eraser'; }
+  function rulerFor(t) { return ruler.on && rulerTool(t) && ruler.mode !== 'mirror'; }
+  function placeRuler() { // a sensible place for this kind of ruler on this stage
+    const W = state.w, H = state.h, m = ruler.mode;
+    if (m === 'circle') { ruler.a = { x: W / 2, y: H / 2 }; ruler.b = { x: W / 2 + Math.min(W, H) / 4, y: H / 2 }; }
+    else if (m === 'box') { ruler.a = { x: W * 0.25, y: H * 0.25 }; ruler.b = { x: W * 0.75, y: H * 0.75 }; }
+    else if (m === 'mirror') { ruler.a = { x: W / 2, y: H * 0.15 }; ruler.b = { x: W / 2, y: H * 0.85 }; }
+    else { ruler.a = { x: W * 0.2, y: H / 2 }; ruler.b = { x: W * 0.8, y: H / 2 }; }
+    ruler.placed = `${m} ${W}x${H}`;
+  }
+  function setRuler(mode) { // '' turns it off
+    ruler.on = !!mode;
+    if (mode) { ruler.mode = mode; if (ruler.placed !== `${mode} ${state.w}x${state.h}`) placeRuler(); }
+    if ($('rulerMode')) { $('rulerMode').value = ruler.on ? ruler.mode : ''; $('rulerLock').checked = ruler.lock; $('rulerLock').disabled = !ruler.on; }
+    drawOverlay();
+    if (ruler.on) setStatus({ line: 'Ruler: the brush, pencil and eraser draw along the line. Drag its round ends to place it.', circle: 'Ruler: strokes follow the circle. Drag the middle to move it, the rim handle to size it.', box: 'Ruler: strokes follow the box. Drag its corners to place it.', mirror: 'Ruler: what you draw is repeated on the other side of the line (on paint layers). Drag its ends to place it.' }[ruler.mode]);
+  }
+  function rulerSnap(p) {
+    const { a, b, mode } = ruler;
+    if (mode === 'circle') {
+      const r = Math.hypot(b.x - a.x, b.y - a.y), d = Math.hypot(p.x - a.x, p.y - a.y);
+      return d < 1e-6 ? { x: a.x + r, y: a.y } : { x: a.x + (p.x - a.x) * r / d, y: a.y + (p.y - a.y) * r / d };
+    }
+    if (mode === 'box') {
+      const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+      const x = Math.max(x0, Math.min(x1, p.x)), y = Math.max(y0, Math.min(y1, p.y));
+      if (x !== p.x || y !== p.y) return { x, y }; // outside: the nearest point of the outline
+      const d = [x - x0, x1 - x, y - y0, y1 - y], i = d.indexOf(Math.min(...d));
+      return i === 0 ? { x: x0, y } : i === 1 ? { x: x1, y } : i === 2 ? { x, y: y0 } : { x, y: y1 };
+    }
+    const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+    if (L < 1e-6) return { x: p.x, y: p.y };
+    const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L;
+    return { x: a.x + dx * t, y: a.y + dy * t };
+  }
+  function rulerReflect(x, y) { // the point on the other side of the Mirror ruler
+    const { a, b } = ruler, dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+    if (L < 1e-6) return [x, y];
+    const t = ((x - a.x) * dx + (y - a.y) * dy) / L;
+    return [2 * (a.x + dx * t) - x, 2 * (a.y + dy * t) - y];
+  }
+  function mirrorOn(tool) { return ruler.on && ruler.mode === 'mirror' && rulerTool(tool); }
+  function rulerHit(p) { // which handle is under the pointer: 'a', 'b', the middle 'm', or ''
+    const r = (selTouch ? 16 : 10) / state.zoom, near = q => Math.hypot(p.x - q.x, p.y - q.y) <= r;
+    if (near(ruler.b)) return 'b';
+    if (near(ruler.a)) return ruler.mode === 'circle' ? 'm' : 'a';
+    if (ruler.mode !== 'circle' && near({ x: (ruler.a.x + ruler.b.x) / 2, y: (ruler.a.y + ruler.b.y) / 2 })) return 'm';
+    return '';
+  }
+  function dragRuler(p) {
+    const D = rulerDrag;
+    if (D.h === 'm') { const dx = p.x - D.at.x, dy = p.y - D.at.y; ruler.a = { x: D.a.x + dx, y: D.a.y + dy }; ruler.b = { x: D.b.x + dx, y: D.b.y + dy }; }
+    else ruler[D.h] = { x: p.x, y: p.y };
+    drawOverlay();
+  }
+  function drawRulerOverlay() {
+    if (!ruler || !ruler.on || !rulerTool(state.tool) || state.playing) return;
+    const z = state.zoom, { a, b, mode } = ruler;
+    octx.save();
+    octx.lineWidth = 1.4 / z; octx.setLineDash([6 / z, 4 / z]); octx.strokeStyle = 'rgba(239,68,68,.9)';
+    octx.beginPath();
+    if (mode === 'circle') octx.arc(a.x, a.y, Math.hypot(b.x - a.x, b.y - a.y), 0, Math.PI * 2);
+    else if (mode === 'box') octx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+    else { const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, far = (state.w + state.h) * 2; octx.moveTo(a.x - dx / L * far, a.y - dy / L * far); octx.lineTo(b.x + dx / L * far, b.y + dy / L * far); }
+    octx.stroke();
+    octx.setLineDash([]);
+    if (!ruler.lock) {
+      const dot = (q, fill) => { octx.beginPath(); octx.arc(q.x, q.y, 5 / z, 0, Math.PI * 2); octx.fillStyle = fill; octx.fill(); octx.strokeStyle = '#ef4444'; octx.stroke(); };
+      dot(a, mode === 'circle' ? '#fecaca' : '#fff'); dot(b, '#fff');
+      if (mode !== 'circle') dot({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, '#fecaca');
+    }
+    octx.restore();
+  }
+
+  // ---------- Smudge and Blur: they change the paint that is already there ----------
+  // Smudge drags the paint along like a finger on wet ink; Blur softens what it is rubbed over. Both use
+  // the brush size, and the Opacity slider as their strength. One drag is one undo step.
+  let fxDrag = null;
+  function softTool(t) { return t === 'smudge' || t === 'blur'; }
+  function ringTool(t) { return t === 'brush' || t === 'eraser' || softTool(t); } // tools whose cursor is the size circle
+  const fxBufs = {};
+  function fxBuf(k, n) { const c = fxBufs[k] || (fxBufs[k] = document.createElement('canvas')); if (c.width !== n || c.height !== n) { c.width = n; c.height = n; } return c; }
+  function fxMask(g, n, strength) { // a soft round: strongest in the middle, nothing at the rim
+    const r = n / 2, grad = g.createRadialGradient(r, r, r * 0.2, r, r, r);
+    grad.addColorStop(0, `rgba(0,0,0,${strength})`); grad.addColorStop(1, 'rgba(0,0,0,0)');
+    return grad;
+  }
+  function fxDab(x, y) {
+    const F = fxDrag, R = Math.max(2, state.size / 2), n = Math.ceil(R * 2) + 2, x0 = Math.round(x - n / 2), y0 = Math.round(y - n / 2), s = F.strength;
+    const a = fxBuf('a', n), ag = a.getContext('2d');
+    ag.globalCompositeOperation = 'source-over'; ag.clearRect(0, 0, n, n);
+    if (F.tool === 'blur') { // a blurred copy of what is under the brush, with room around it so the blur has neighbours
+      const k = Math.max(0.6, R * 0.16 * s + 0.4), pad = Math.ceil(k * 3), m = n + pad * 2, b = fxBuf('b', m), bg = b.getContext('2d');
+      bg.globalCompositeOperation = 'source-over'; bg.clearRect(0, 0, m, m);
+      bg.filter = `blur(${k}px)`; bg.drawImage(F.cel, x0 - pad, y0 - pad, m, m, 0, 0, m, m); bg.filter = 'none';
+      ag.drawImage(b, pad, pad, n, n, 0, 0, n, n);
+    } else {
+      const pick = fxBuf('pick', n), pg = pick.getContext('2d');
+      if (!F.picked) { F.picked = true; pg.clearRect(0, 0, n, n); pg.drawImage(F.cel, x0, y0, n, n, 0, 0, n, n); return; } // the first touch only picks paint up
+      ag.drawImage(pick, 0, 0);
+    }
+    ag.globalCompositeOperation = 'destination-in'; ag.fillStyle = fxMask(ag, n, s); ag.fillRect(0, 0, n, n);
+    const ctx = F.ctx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, x0, y0);
+    ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = fxMask(ctx, n, s); ctx.fillRect(0, 0, n, n); // what was there, less in the middle
+    ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(a, 0, 0); // plus the smeared or blurred paint: a mix of the two
+    ctx.restore();
+    if (F.tool === 'smudge') { const pick = fxBuf('pick', n), pg = pick.getContext('2d'); pg.clearRect(0, 0, n, n); pg.drawImage(F.cel, x0, y0, n, n, 0, 0, n, n); } // carry on with the mix
+  }
+  function startFx(e, p, layer) {
+    if (isVector(layer)) { setStatus('Smudge and Blur change paint. This is a vector layer: reshape its lines with the Points tool instead.'); return; }
+    try { stage.setPointerCapture(e.pointerId); } catch (err) { /* keep going without capture */ }
+    const before = celData(layer, state.frame), cel = getCel(layer, state.frame, true);
+    fxDrag = { tool: state.tool, layer, frame: state.frame, before, cel, ctx: cel.getContext('2d'), last: p, picked: false, strength: state.tool === 'blur' ? 0.4 + 0.6 * state.alpha : 0.35 + 0.6 * state.alpha };
+    fxDab(p.x, p.y);
+    scheduleRender();
+  }
+  function dragFx(e) {
+    const F = fxDrag, evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    for (const ev of (evs.length ? evs : [e])) {
+      const p = toCanvas(ev), L = Math.hypot(p.x - F.last.x, p.y - F.last.y), step = Math.max(1, state.size * 0.12), n = Math.floor(L / step);
+      if (!n) continue;
+      const a = F.last;
+      for (let i = 1; i <= n; i++) fxDab(a.x + (p.x - a.x) * i * step / L, a.y + (p.y - a.y) * i * step / L);
+      F.last = { x: a.x + (p.x - a.x) * n * step / L, y: a.y + (p.y - a.y) * n * step / L };
+    }
+    scheduleRender();
+  }
+  function endFx() {
+    const { layer, frame, before, cel, ctx, tool } = fxDrag;
+    fxDrag = null;
+    const after = isEmpty(cel) ? null : ctx.getImageData(0, 0, state.w, state.h);
+    if (!before && !after) { const { bk, tail } = layer; applyCel(layer, frame, null); layer.bk = bk; layer.tail = tail; refresh(); return; } // nothing there to smear
+    commit(celAction(tool === 'blur' ? 'Blur' : 'Smudge', layer, frame, before, after));
+  }
+
   function endStroke() {
     if (!stroke) return;
     // a smoothed line lags behind: finish it where the pointer was lifted
-    if (stroke.raw && (stroke.tool === 'brush' || stroke.tool === 'eraser' || stroke.tool === 'pencil' || stroke.tool === 'deco')) { segment(stroke.last, stroke.raw); stroke.pts.push(stroke.raw); }
+    if (stroke.raw && (stroke.tool === 'brush' || stroke.tool === 'eraser')) { strokeTo(stroke.raw); segment(stroke.mid, stroke.last); }
+    else if (stroke.raw && (stroke.tool === 'pencil' || stroke.tool === 'deco')) { segment(stroke.last, stroke.raw); stroke.pts.push(stroke.raw); }
+    if (stroke.byHand) redrawNatural();
     if (isVector(stroke.layer)) { endVecStroke(); return; }
     const { layer, frame, before, tool } = stroke;
     if (tool === 'pencil') { // redraw the line the way the pencil mode shapes it
@@ -6950,7 +7457,9 @@
       if (hb === was) runButton(was.inst.action);
       return;
     }
-    if (camDrag) endCamDrag();
+    if (rulerDrag) { rulerDrag = null; drawOverlay(); }
+    else if (fxDrag) endFx();
+    else if (camDrag) endCamDrag();
     else if (instDrag) endInstDrag();
     else if (pose) endPose();
     else if (hintDrag) endHintDrag();
@@ -8351,10 +8860,8 @@
     }
     ants(path);
     if (boxy) return;
-    const a = m.pts[0], b = m.mode === 'poly' ? m.p1 : m.pts[m.pts.length - 1];
-    octx.strokeStyle = 'rgba(79,140,255,.75)'; octx.lineWidth = 1 / z; octx.setLineDash([2 / z, 3 / z]); // where it will close
-    octx.beginPath(); octx.moveTo(b.x, b.y); octx.lineTo(a.x, a.y); octx.stroke();
-    octx.setLineDash([]);
+    const a = m.pts[0];
+    octx.lineWidth = 1 / z; octx.setLineDash([]); // only the starting point is marked: no line back to it while drawing
     octx.fillStyle = m.near ? '#4f8cff' : '#fff'; octx.strokeStyle = '#4f8cff';
     (m.mode === 'poly' ? m.pts : [a]).forEach((q, i) => { octx.beginPath(); octx.arc(q.x, q.y, (i === 0 ? (m.near ? 6 : 4) : 2.5) / z, 0, Math.PI * 2); octx.fill(); octx.stroke(); });
   }
@@ -8765,11 +9272,14 @@
 
   // A finished brush/line/rectangle/ellipse/eraser stroke on a vector layer.
   function endVecStroke() {
-    const { layer, frame, tool, start, end, shift, pts } = stroke;
+    const { layer, frame, tool, start, end, shift } = stroke;
+    let { pts } = stroke;
     stroke = null;
     strokeCtx.clearRect(0, 0, state.w, state.h);
     const before = cloneVec(vecOf(layer.cels[frame]) || []);
     let after;
+    const mirror = mirrorOn(tool); // Mirror ruler: the line is drawn (or erased) on both sides
+    if (mirror && tool === 'eraser') pts = pts.concat(pts.map(q => { const [x, y] = rulerReflect(q.x, q.y); return { ...q, x, y }; }));
     if (tool === 'eraser') { // the eraser takes away the lines it touches (or only their line or fill)
       const r = Math.max(1, state.size / 2), mode = state.eraseMode;
       const onLine = sh => sh.line !== false && sh.size > 0 && pts.some(q => shapeDist(sh, q, scratchCtx) <= r + sh.size / 2);
@@ -8793,7 +9303,8 @@
       if (tool !== 'brush' && tool !== 'pencil' && tool !== 'deco' && (!end || Math.hypot(end.x - start.x, end.y - start.y) < 1)) { refresh(); return; }
       const sh = makeShape(tool === 'deco' ? 'brush' : tool, start, end, shift, pts);
       sh.pts = sh.pts.map(q => q.map(x => Math.round(x * 100) / 100));
-      const made = tool === 'deco' ? symMatrices().map(m => ({ ...sh, pts: sh.pts.map(q => { const [x, y] = affPt(m, q[0], q[1]); return [Math.round(x * 100) / 100, Math.round(y * 100) / 100, q[2]]; }) })) : [sh];
+      const made = tool === 'deco' ? symMatrices().map(m => ({ ...sh, pts: sh.pts.map(q => { const [x, y] = affPt(m, q[0], q[1]); return [Math.round(x * 100) / 100, Math.round(y * 100) / 100, q[2]]; }) }))
+        : mirror ? [sh, { ...sh, pts: sh.pts.map(q => { const [x, y] = rulerReflect(q[0], q[1]); return [Math.round(x * 100) / 100, Math.round(y * 100) / 100, ...q.slice(2)]; }) }] : [sh];
       after = state.brushMode === 'behind' ? made.concat(before) : before.concat(made);
     }
     commit(vecAction(vecLabels[tool], layer, frame, before, after));
@@ -10320,7 +10831,7 @@
     const l = curLayer();
     l.vector = true;
     l.name = `Vector ${state.layers.filter(isVector).length}`;
-    refresh();
+    markDirty(); refresh();
     setStatus('Vector layer: its lines stay editable. Draw with Brush, Line, Rectangle or Ellipse; reshape with the Points tool (A).');
   }
 
@@ -11170,12 +11681,12 @@
     $('tweenDialog').showModal();
   }
 
-  function createTween(len, ease) {
+  function createTween(len, ease, sure) {
     const layer = curLayer(), start = state.frame;
     if (layer.skin) { setStatus('This drawing has bones: animate it with pose keys (drag its joints with the Bone tool)'); return; }
     const end = start + len - 1;
     if (layer.tweens.some(t => t.start <= end && t.end >= start)) {
-      alert('Another tween on this layer is in the way. Use a shorter length or a different layer.');
+      tell('Another tween on this layer is in the way. Use a shorter length or a different layer.');
       return;
     }
     const covered = layer.cels.slice(start + 1, end + 1);
@@ -11183,7 +11694,7 @@
     // The tween gets its own copy of a held drawing, so the frames around it keep theirs.
     const startCel = layer.cels[start];
     const ownCel = isHeld(layer, start) || layer.cels[start + 1] === startCel ? copyCanvas(startCel) : startCel;
-    if (lost && !confirm(`${lost} drawing(s) on this layer in frames ${start + 2}–${end + 1} will be replaced by the tween. Continue?`)) return;
+    if (lost && sure !== true) { whenYes(`${lost} drawing${lost === 1 ? '' : 's'} on this layer in frames ${start + 2}–${end + 1} will be replaced by the tween.`, () => createTween(len, ease, true), { yes: 'Make the tween' }); return; }
     const oldCount = state.frameCount;
     const tw = { start, end, ease, from: identityT(), to: identityT(), mid: [] };
     commit({
@@ -11685,7 +12196,7 @@
       }
     } catch (err) {
       if (isVideoFile(file)) { setStatus('The video has no sound track that can be read here'); return; }
-      alert(`Could not read "${file.name}" as sound. The app reads MP3, WAV, OGG, Opus, FLAC, M4A/AAC, AIFF and AU files.`);
+      tell(`Could not read "${file.name}" as sound. The app reads MP3, WAV, OGG, Opus, FLAC, M4A/AAC, AIFF and AU files.`);
       return;
     }
     const s = {
@@ -11694,10 +12205,9 @@
     };
     const need = s.start + soundFrames(s);
     let extra = 0;
-    if (need > state.frameCount && confirm(
+    if (need > state.frameCount && await askYes(
       `"${s.name}" is ${buffer.duration.toFixed(1)} s long, which runs past the end of your animation.\n\n` +
-      `Add ${need - state.frameCount} empty frames so the whole sound fits?\n` +
-      '(Cancel keeps the animation length, and the sound is cut off at the end.)')) {
+      `Add ${need - state.frameCount} empty frames so the whole sound fits? Otherwise it is cut off at the end.`, { title: 'Make room for the sound?', yes: 'Add frames', no: 'Keep the length' })) {
       extra = need - state.frameCount;
     }
     commit({
@@ -11837,6 +12347,72 @@
     const now = audioCtx.currentTime;
     scrubNodes.push(playSource(selSound, now, selSound.trimIn || 0, now + soundLen(selSound)));
   };
+  // Cut a sound in two at a frame: the first part ends there, the second starts there. Both keep playing
+  // exactly what they played before; each can then be moved, trimmed, muted or removed on its own.
+  function splitSound(s = selSound, f = state.frame) {
+    if (!s || !state.sounds.includes(s)) { setStatus('Click a sound in the timeline first, then split it'); return false; }
+    const t = (f - s.start) / state.fps;
+    if (!(t > 0.02 && t < soundLen(s) - 0.02)) { const say = `Go to a frame inside "${s.name}" (frames ${s.start + 2} to ${s.start + soundFrames(s) - 1}) to split it there`; setStatus(say); if (simpleOn) toast(say, 3000); return false; }
+    stopPlay();
+    const tin = s.trimIn || 0, out0 = s.trimOut || 0, base = s.name.replace(/ \(part \d+\)$/, '');
+    const b = { id: soundSeq++, name: `${base} (part 2)`, mime: s.mime, bytes: s.bytes, buffer: s.buffer, start: f, volume: s.volume, muted: s.muted, trimIn: tin + t, trimOut: out0 };
+    const name0 = s.name;
+    commit({
+      label: 'Split sound',
+      do() { s.trimOut = s.buffer.duration - (tin + t); s.name = `${base} (part 1)`; state.sounds.splice(state.sounds.indexOf(s) + 1, 0, b); selSound = b; },
+      undo() { s.trimOut = out0; s.name = name0; const i = state.sounds.indexOf(b); if (i >= 0) state.sounds.splice(i, 1); selSound = s; },
+    });
+    setStatus(`"${base}" is split at frame ${f + 1}. Each part can be moved, trimmed or removed on its own.`);
+    return true;
+  }
+  $('spSplit').onclick = () => splitSound();
+
+  // ---------- Recording your voice ----------
+  // The microphone is used only while the Record box is open; what you record becomes a sound at the current frame.
+  let voiceSeq = 1;
+  async function recordVoice() {
+    if (editing) { setStatus('Sounds go on the main timeline. Click Done to leave the symbol first.'); return; }
+    if (document.querySelector('dialog[open]')) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { tell('Sound can\'t be recorded on this device. You can still add a sound file.'); return; }
+    stopPlay();
+    getAudioCtx();
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (err) { tell('The microphone could not be used. Allow the app to use the microphone, then try again.'); return; }
+    let d = $('recDialog');
+    if (!d) {
+      d = document.createElement('dialog');
+      d.id = 'recDialog';
+      d.className = 'rec-dialog';
+      d.innerHTML = `<form method="dialog"><h3>Record your voice</h3>
+        <p class="rec-time" role="timer"><i class="rec-dot" aria-hidden="true"></i><b id="recTime">0.0 s</b></p>
+        <p class="hint" id="recHint"></p>
+        <menu><button value="cancel">Cancel</button><button type="button" id="recStop" class="primary">Stop and add</button></menu></form>`;
+      document.body.appendChild(d);
+    }
+    $('recHint').textContent = `Recording now. It goes in at frame ${state.frame + 1}.`;
+    $('recTime').textContent = '0.0 s';
+    const chunks = [], t0 = performance.now();
+    let keep = false, r;
+    try { r = new MediaRecorder(stream); } catch (err) { stream.getTracks().forEach(t => t.stop()); tell('Sound can\'t be recorded on this device.'); return; }
+    const tick = setInterval(() => { $('recTime').textContent = ((performance.now() - t0) / 1000).toFixed(1) + ' s'; }, 100);
+    r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    r.onstop = async () => {
+      clearInterval(tick);
+      stream.getTracks().forEach(t => t.stop()); // the microphone is let go at once
+      if (!keep || !chunks.length) return;
+      const type = r.mimeType || 'audio/webm', ext = /mp4|aac/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : 'webm';
+      const blob = new Blob(chunks, { type });
+      const file = { name: `Voice ${voiceSeq++}.${ext}`, type: type.split(';')[0], arrayBuffer: () => blob.arrayBuffer() };
+      await importSound(file);
+      if (simpleOn) queueSimple();
+    };
+    $('recStop').onclick = () => { keep = true; d.close(); };
+    d.onclose = () => { if (r.state !== 'inactive') r.stop(); else { clearInterval(tick); stream.getTracks().forEach(t => t.stop()); } };
+    r.start(250);
+    d.showModal();
+  }
+  $('btnRecSound').onclick = recordVoice;
   $('btnAddSound').onclick = () => {
     if (editing) { setStatus('Sounds go on the main timeline. Click Done to leave the symbol first.'); return; }
     getAudioCtx();
@@ -11997,10 +12573,14 @@
     try {
       const w = await writeOnDevice(blob, name, { replace: /\.ffa$/i.test(name) });
       setStatus(w.gallery ? `Saved to your gallery (${w.folder})` : `Saved ${name} in ${w.folder}`);
-      toast(w.gallery ? 'Saved to your gallery' : `Saved in ${w.folder}`, 2600);
+      if (share !== false) toast(w.gallery ? 'Saved to your gallery' : `Saved in ${w.folder}`, 2600); // an export says it on its own screen
       if (share) await shareOnDevice(w, name);
-    } catch (err) { noteError('save: ' + (err && err.message || err)); alert('Could not save the file: ' + (err && err.message || err)); }
+      return w;
+    } catch (err) { noteError('save: ' + (err && err.message || err)); tell('Could not save the file: ' + (err && err.message || err)); }
+    return null;
   }
+  // Small vibrations (Android): 'tap', 'hold' and 'done'
+  function buzz(kind) { if (onAndroid && prefs.buzz !== false) nativePlugin('FreeFrameNative').haptic({ kind }).catch(() => {}); }
   // The Android app's own AAC encoder, for web views without one (see video.js)
   if (onAndroid) window.nativeAac = async (buf, bitrate) => {
     const N = nativePlugin('FreeFrameNative'), ch = buf.numberOfChannels, chans = Array.from({ length: ch }, (_, i) => buf.getChannelData(i)), samples = [];
@@ -12025,7 +12605,7 @@
     if (desk) {
       blob.arrayBuffer().then(buf => desk.save(name, buf)).then(r => {
         if (r) setStatus(`Saved ${r.name}`);
-      }).catch(err => alert('Could not save the file: ' + err.message));
+      }).catch(err => tell('Could not save the file: ' + err.message));
       return;
     }
     if (nativeApp) { saveOnDevice(blob, name, share); return; }
@@ -12070,7 +12650,7 @@
   const layerMeta = l => ({
     name: l.name, visible: l.visible, locked: l.locked, type: l.type || 'normal', vector: l.vector || undefined,
     tail: l.tail != null ? l.tail : undefined, blanks: l.bk && l.bk.length ? l.bk : undefined,
-    color: l.color || undefined, outline: l.outline || undefined, see: l.see || undefined, rowH: l.rowH > 1 ? l.rowH : undefined, masked: l.masked || undefined, textLayer: l.textLayer || undefined,
+    color: l.color || undefined, outline: l.outline || undefined, see: l.see || undefined, opacity: l.op >= 5 && l.op < 100 ? l.op : undefined, blend: l.mix && l.mix !== 'normal' ? l.mix : undefined, rowH: l.rowH > 1 ? l.rowH : undefined, masked: l.masked || undefined, textLayer: l.textLayer || undefined,
     ref: l.ref || undefined, refAlpha: l.ref && l.refAlpha != null ? l.refAlpha : undefined,
     tweens: l.tweens.map(t => ({
       shape: t.shape || undefined, hints: t.hints && t.hints.length ? cloneHints(t.hints) : undefined, start: t.start, end: t.end, ease: t.ease, curve: t.curve, from: { ...t.from }, to: { ...t.to },
@@ -12128,7 +12708,7 @@
         setStatus(`Saved ${r.name}`);
         return true;
       } catch (err) {
-        alert('Could not save the project: ' + err.message);
+        tell('Could not save the project: ' + err.message);
         return false;
       }
     }
@@ -12223,6 +12803,8 @@
         ...(/^#[0-9a-f]{6}$/i.test(ld.color) ? { color: ld.color } : {}),
         ...(ld.outline ? { outline: true } : {}),
         ...(+ld.see >= 5 && +ld.see <= 95 ? { see: Math.round(+ld.see) } : {}),
+        ...(+ld.opacity >= 5 && +ld.opacity < 100 ? { op: Math.round(+ld.opacity) } : {}),
+        ...(typeof ld.blend === 'string' && BLENDS.includes(ld.blend) && ld.blend !== 'normal' ? { mix: ld.blend } : {}),
         ...([2, 3].includes(ld.rowH) ? { rowH: ld.rowH } : {}),
         ...(ld.masked ? { masked: true } : {}),
         ...(ld.textLayer ? { textLayer: true } : {}),
@@ -12417,10 +12999,10 @@
       dirty = false;
       updateTitle();
       noteChange(); // autosave now holds the opened project
-      if (broken.length) alert(`These sounds could not be loaded and were skipped: ${broken.join(', ')}`);
+      if (broken.length) tell(`These sounds could not be loaded and were skipped: ${broken.join(', ')}`);
       setStatus(`Opened ${file.name}`);
     } catch (err) {
-      alert('Could not open this file: ' + err.message);
+      tell('Could not open this file: ' + err.message);
     }
   }
 
@@ -12490,7 +13072,7 @@
   const galList = () => dbRun('readonly', st => st.getAll(IDBKeyRange.bound('meta:', 'meta:\uffff')));
   const galRead = id => dbRun('readonly', st => st.get('proj:' + id));
   const galMeta = id => dbRun('readonly', st => st.get('meta:' + id));
-  const galDelete = id => dbRun('readwrite', st => { st.delete('proj:' + id); return st.delete('meta:' + id); });
+  const galDelete = id => dbRun('readwrite', st => { st.delete('proj:' + id); st.delete('strip:' + id); return st.delete('meta:' + id); });
   function projectThumb() {
     const W = 320, H = Math.max(1, Math.round(W * state.h / state.w)), c = makeCanvas(W, H), g = c.getContext('2d');
     g.fillStyle = state.bg; g.fillRect(0, 0, W, H); g.setTransform(W / state.w, 0, 0, H / state.h, 0, 0);
@@ -12511,8 +13093,19 @@
     if (galKept === key) return; // kept already, nothing has changed since
     await galWrite(galleryId, galleryName, await autosaveData());
     galKept = key;
+    try { await dbRun('readwrite', st => st.put(projectStrip(), 'strip:' + galleryId)); } catch (err) { /* the tile just doesn't play */ }
   }
   let galKept = '';
+  // Up to 12 small pictures of the animation side by side: its tile in My animations plays them
+  function projectStrip() {
+    const all = state.frameCount, n = Math.min(12, all), W = 200, H = Math.max(1, Math.round(W * state.h / state.w)), c = makeCanvas(W * n, H), g = c.getContext('2d');
+    for (let i = 0; i < n; i++) {
+      g.save(); g.beginPath(); g.rect(i * W, 0, W, H); g.clip(); g.fillStyle = state.bg; g.fillRect(i * W, 0, W, H); g.setTransform(W / state.w, 0, 0, H / state.h, i * W, 0);
+      try { drawFrameLayers(g, Math.floor(i * all / n), {}); } catch (err) { /* a picture still loading */ }
+      g.restore();
+    }
+    return { n, secs: Math.max(0.6, Math.min(5, all / state.fps)), pic: c.toDataURL('image/jpeg', 0.75) };
+  }
 
   // ---------- Backups: copies of My animations outside the app's own storage ----------
   // Animations live in the app's storage, which goes when the app is uninstalled or its data is cleared.
@@ -12616,7 +13209,7 @@
       toast(`Backed up ${b.count} animation${b.count === 1 ? '' : 's'}`, 2600);
       backSet.last = Date.now(); saveBackSet();
       if ($('ssHome') && !$('ssHome').hidden) homeNote();
-    } catch (err) { toast('No backup was made'); noteError('backup: ' + (err && err.message || err)); alert('Could not make the backup: ' + (err && err.message || err)); } finally { backing = false; }
+    } catch (err) { toast('No backup was made'); noteError('backup: ' + (err && err.message || err)); tell('Could not make the backup: ' + (err && err.message || err)); } finally { backing = false; }
   }
   // Brings back animations from backup files (.zip) and single projects (.ffa). Nothing is replaced: one
   // that is here already in the same version is skipped, a different version is added beside it.
@@ -12723,7 +13316,7 @@
         noteError('autosave: ' + (err && err.message || err));
         const full = /quota/i.test(`${err && err.name} ${err && err.message}`);
         setStatus(full ? 'This device is out of space, so your work is not being kept. Free some space, or use Save.' : 'Autosave failed: ' + (err && err.message ? err.message : err) + '. Use Save to keep your work.');
-        if (simpleOn) alert(full ? 'This device is out of space, so your latest work is not being kept. Free some space, then keep drawing.' : 'Your latest work could not be kept. Use ☰ → Save to keep it as a file.');
+        if (simpleOn) tell(full ? 'This device is out of space, so your latest work is not being kept. Free some space, then keep drawing.' : 'Your latest work could not be kept. Use ☰ → Save to keep it as a file.');
       }
     } finally {
       autosaving = false;
@@ -12808,10 +13401,10 @@
           const { broken } = await loadProjectData(d);
           dirty = true; // not saved to a file yet
           updateTitle();
-          if (broken.length) alert(`These sounds could not be restored: ${broken.join(', ')}`);
+          if (broken.length) tell(`These sounds could not be restored: ${broken.join(', ')}`);
           setStatus('Restored your autosaved work. Use Save to keep it as a file too.');
         } catch (err) {
-          alert('Could not restore the autosaved work: ' + err.message +
+          tell('Could not restore the autosaved work: ' + err.message +
             '\nIt has been kept in storage. Make any change to replace it with the current project.');
         }
       } else {
@@ -12988,7 +13581,22 @@
     } finally { bufRes = 1; drawScale = 1; }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
-  const exportProgress = (what, i, n) => { $('status').textContent = `Exporting ${what}… ${i}/${n}`; };
+  // While something is exported: what is happening, how far it is, and a way to stop it
+  let exportStop = false, busyTimer = 0;
+  function busyStart(title) {
+    exportStop = false;
+    $('busyTitle').textContent = title; $('busyBar').removeAttribute('value'); $('busyText').textContent = '';
+    $('busyStop').disabled = false; $('busyStop').textContent = 'Cancel';
+    clearTimeout(busyTimer);
+    busyTimer = setTimeout(() => { $('busy').hidden = false; $('busyStop').focus(); }, 250); // quick ones don't flash it
+  }
+  function busyAt(part, text) {
+    if (exportStop) { const e = new Error('Export cancelled'); e.cancelled = true; throw e; }
+    $('busyBar').value = Math.max(0, Math.min(1, part)); $('busyText').textContent = text || `${Math.round(part * 100)}%`;
+  }
+  function busyEnd() { clearTimeout(busyTimer); $('busy').hidden = true; }
+  $('busyStop').onclick = () => { exportStop = true; $('busyStop').disabled = true; $('busyStop').textContent = 'Stopping…'; };
+  const exportProgress = (what, i, n) => { $('status').textContent = `Exporting ${what}… ${i}/${n}`; busyAt(i / n, `${i} of ${n} frames`); };
   // The smallest box holding every drawn pixel over the frames being exported (canvas pixels).
   async function exportBounds(P) {
     const c = makeCanvas(), ctx = c.getContext('2d', { willReadFrequently: true });
@@ -13039,8 +13647,15 @@
     return runs;
   }
   const sizeText = n => n >= 1048576 ? (n / 1048576).toFixed(2) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  // a finished export: saved, and shown when it is ready to be shared
+  function deliver(blob, name) {
+    const plain = publishCollect || desk || (window.FreeFrame && window.FreeFrame.captureDownloads) || !(nativeApp || simpleOn);
+    if (plain) { download(blob, name, true); return; }
+    if (nativeApp) readyFile = saveOnDevice(blob, name, false).then(saved => ({ blob, name, saved }));
+    else { download(blob, name); readyFile = Promise.resolve({ blob, name }); }
+  }
   function exported(blob, name, what) {
-    download(blob, name, true);
+    deliver(blob, name);
     setStatus(`Exported ${name} (${what ? what + ', ' : ''}${sizeText(blob.size)})`);
   }
 
@@ -13914,13 +14529,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
         prefer: exportSet.codec === 'auto' ? undefined : exportSet.codec,
         bitrate: mbps > 0 ? Math.round(mbps * 1e6) : Math.max(500e3, Math.round(P.w * P.h * state.fps * P.quality.bpp)),
         drawFrame(ctx, i) { exportDraw(ctx, P.from + (i % P.n), P); },
-        onProgress(p) { $('status').textContent = `Exporting video… ${Math.round(p * 100)}%`; },
+        onProgress(p) { $('status').textContent = `Exporting video… ${Math.round(p * 100)}%`; busyAt(p); },
       });
-      download(blob, `${P.base}.${ext}`, true);
+      deliver(blob, `${P.base}.${ext}`);
       const smaller = ext === 'mp4' && (gotW < P.w || gotH < P.h) ? ` at ${gotW}×${gotH}, the biggest this device can make` : '';
       setStatus(`Exported ${P.base}.${ext} (${sizeText(blob.size)})${smaller}` +
         (audio && !hasAudio ? '. This device could not add the sound.' : hasAudio ? ' with sound' : ''));
-      if (audio && !hasAudio) alert('The video was saved without its sound: this device could not add sound to an MP4. Choose WebM in Export to keep the sound.');
+      if (audio && !hasAudio) tell('The video was saved without its sound: this device could not add sound to an MP4. Choose WebM in Export to keep the sound.');
     },
   };
 
@@ -13970,9 +14585,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     fillProfiles(); pubShow(o);
     $('pubDialog').showModal();
   };
-  $('pubDelProfile').onclick = () => {
+  $('pubDelProfile').onclick = async () => {
     const n = $('pubProfile').value;
-    if (n === 'Default' || !confirm(`Delete the profile "${n}"?`)) return;
+    if (n === 'Default' || !(await askYes(`Delete the profile "${n}"?`, { yes: 'Delete', danger: true }))) return;
     delete pubStore.profiles[n]; pubStore.name = 'Default'; savePub(); fillProfiles(); pubShow({ ...PUB_DEFAULT });
   };
   $('pubDialog').addEventListener('change', pubInfo);
@@ -14038,7 +14653,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
         setStatus(`Published ${files.length} files in ${stem}-published.zip: ${files.map(f => f.name).join(', ')}`);
       }
     } catch (err) {
-      alert('Publishing failed: ' + (err && err.message ? err.message : err));
+      tell('Publishing failed: ' + (err && err.message ? err.message : err));
       setStatus('Publishing failed');
     } finally { exporting = false; $('btnExport').disabled = false; }
   }
@@ -14072,6 +14687,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     }
     exporting = true;
     $('btnExport').disabled = true;
+    readyFile = null;
+    busyStart(P.fmt === 'video' ? 'Making your video' : P.fmt === 'gif' ? 'Making your GIF' : 'Exporting');
     try {
       if (P.trim) {
         const box = await exportBounds(P);
@@ -14079,13 +14696,39 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       }
       await EXPORTERS[P.fmt](P);
     } catch (err) {
-      alert('Export failed: ' + (err && err.message ? err.message : err));
-      setStatus('Export failed');
+      readyFile = null;
+      if (err && err.cancelled) { setStatus('Export cancelled'); toast('Export cancelled', 1800); } else {
+        tell(err && err.message ? err.message : String(err), 'The export did not work');
+        setStatus('Export failed');
+      }
     } finally {
       exporting = false;
       $('btnExport').disabled = false;
+      busyEnd();
     }
+    if (readyFile) showReady(readyFile);
   }
+  // Done: the result itself, ready to look at and to share (phones, and Simple mode everywhere)
+  let readyFile = null, readyUrl = '';
+  async function showReady(F) {
+    const { blob, name, saved } = await F; // saved: where it is on the device, once it has been written
+    if (nativeApp && !saved) return; // it could not be saved, and that has been said
+    const mime = mimeOf(name), kind = mime.startsWith('video/') ? 'video' : mime.startsWith('image/') ? 'image' : '';
+    if (readyUrl) URL.revokeObjectURL(readyUrl);
+    readyUrl = URL.createObjectURL(new Blob([blob], { type: mime }));
+    $('readyPic').innerHTML = kind === 'video' ? '<video autoplay loop playsinline controls></video>' : kind === 'image' ? '<img alt="What you exported">' : '';
+    $('readyPic').hidden = !kind;
+    const pic = $('readyPic').firstChild; if (pic) pic.src = readyUrl;
+    $('readyTitle').textContent = kind === 'video' ? 'Your video is ready' : /\.gif$/i.test(name) ? 'Your GIF is ready' : 'Your file is ready';
+    $('readyName').textContent = `${name} · ${sizeText(blob.size)}`;
+    $('readyWhere').textContent = saved ? (saved.gallery ? `In your gallery, in the ${saved.folder.split('/').pop()} album` : `In ${saved.folder}`) : 'In your Downloads folder';
+    const file = new File([blob], name, { type: mime });
+    $('readyShare').hidden = !saved && !(navigator.canShare && navigator.canShare({ files: [file] }));
+    $('readyShare').onclick = () => (saved ? shareOnDevice(saved, name) : navigator.share({ files: [file], title: name }).catch(() => {}));
+    buzz('done');
+    if (!document.querySelector('dialog[open]')) $('readyDialog').showModal();
+  }
+  $('readyDialog').addEventListener('close', () => { $('readyPic').innerHTML = ''; if (readyUrl) { URL.revokeObjectURL(readyUrl); readyUrl = ''; } });
 
   let infoSeq = 0;
   async function updateExportInfo() {
@@ -14191,8 +14834,10 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     scheduleRender();
     renderTimeline(); // shows or hides the camera row
     markTool();
-    stage.style.cursor = t === 'picker' ? 'copy' : t === 'fill' ? 'cell' : t === 'move' || t === 'camera' ? 'move' : t === 'text' ? 'text' : t === 'points' || t === 'bone' ? 'default' : t === 'hand' ? 'grab' : t === 'zoom' ? 'zoom-in' : (t === 'brush' || t === 'eraser') ? '' : 'crosshair';
-    stage.classList.toggle('ring-cursor', t === 'brush' || t === 'eraser'); // the size circle is the cursor, so no + on top of it
+    stage.style.cursor = t === 'picker' ? 'copy' : t === 'fill' ? 'cell' : t === 'move' || t === 'camera' ? 'move' : t === 'text' ? 'text' : t === 'points' || t === 'bone' ? 'default' : t === 'hand' ? 'grab' : t === 'zoom' ? 'zoom-in' : ringTool(t) ? '' : 'crosshair';
+    stage.classList.toggle('ring-cursor', ringTool(t));
+    if (t === 'smudge') setStatus('Smudge: drag over the paint to smear it. The size is the brush size; Opacity sets how strongly.');
+    if (t === 'blur') setStatus('Blur: rub over the paint to soften it. The size is the brush size; Opacity sets how strongly.'); // the size circle is the cursor, so no + on top of it
     if (t === 'hand') setStatus('Hand: drag to move the view (Shift+drag turns it). You can also hold Space, or drag with the middle mouse button, with any tool.');
     if (t === 'zoom') setStatus('Zoom: click to zoom in, Alt+click to zoom out, or drag a box to zoom to it');
     if (t === 'pen') setStatus('Pen: click for corners, drag for curves. Click the first point to close the shape; Enter or double-click ends an open line.');
@@ -14217,6 +14862,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('hsbH').value = hh; $('hsbS').value = ss; $('hsbB').value = bb;
     $('hsbHVal').textContent = hh + '°'; $('hsbSVal').textContent = ss + '%'; $('hsbBVal').textContent = bb + '%';
     $('hsbS').style.accentColor = $('hsbB').style.accentColor = state.color;
+    if (wheels) wheels.forEach(w => { if (w.el.isConnected) w.set(state.color); });
   }
   ['hsbH', 'hsbS', 'hsbB'].forEach(id => $(id).addEventListener('input', () => {
     hsbBusy = true;
@@ -14224,6 +14870,63 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     hsbBusy = false;
     $('hsbHVal').textContent = $('hsbH').value + '°'; $('hsbSVal').textContent = $('hsbS').value + '%'; $('hsbBVal').textContent = $('hsbB').value + '%';
   }));
+  // The colour wheel: the ring picks the hue, the square inside it how strong and how bright, and the row
+  // under it offers colours that go with the current one (opposite, neighbours, a triangle).
+  var wheels = []; // (var: setColor may run before this line is reached)
+  function makeWheel(onPick, size = 176) {
+    const box = document.createElement('div');
+    box.className = 'cwheel';
+    box.innerHTML = `<canvas width="${size}" height="${size}" role="img" aria-label="Colour wheel: the ring is the hue, the square is how strong and bright" style="touch-action:none"></canvas><div class="cwheel-go" role="group" aria-label="Colours that go with this one"></div>`;
+    const cv = box.querySelector('canvas'), g = cv.getContext('2d'), go = box.querySelector('.cwheel-go');
+    const C = size / 2, R1 = C - 2, R0 = R1 - 17, half = Math.floor((R0 - 5) / Math.SQRT2), x0 = C - half, side = half * 2;
+    const W = { el: box, h: 0, s: 0, b: 0, busy: false };
+    const ring = document.createElement('canvas'); ring.width = ring.height = size;
+    { const r = ring.getContext('2d'); r.lineWidth = R1 - R0; for (let a = 0; a < 360; a++) { r.strokeStyle = `hsl(${a},100%,50%)`; r.beginPath(); r.arc(C, C, (R0 + R1) / 2, (a - 90.6) * Math.PI / 180, (a - 89) * Math.PI / 180); r.stroke(); } }
+    const HARMONY = [['Opposite', 180], ['Neighbour', -30], ['Neighbour', 30], ['Triangle', 120], ['Triangle', 240]];
+    function draw() {
+      g.clearRect(0, 0, size, size);
+      g.drawImage(ring, 0, 0);
+      g.fillStyle = `hsl(${W.h},100%,50%)`; g.fillRect(x0, x0, side, side);
+      let gr = g.createLinearGradient(x0, 0, x0 + side, 0); gr.addColorStop(0, '#fff'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(x0, x0, side, side);
+      gr = g.createLinearGradient(0, x0, 0, x0 + side); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.fillRect(x0, x0, side, side);
+      const mark = (x, y, r) => { g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1.6; g.strokeStyle = '#fff'; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.stroke(); };
+      const a = (W.h - 90) * Math.PI / 180;
+      mark(C + Math.cos(a) * (R0 + R1) / 2, C + Math.sin(a) * (R0 + R1) / 2, 6.5);
+      mark(x0 + W.s / 100 * side, x0 + (1 - W.b / 100) * side, 5.5);
+      go.innerHTML = HARMONY.map(([n, d]) => { const c = hsb2hex((W.h + d) % 360, Math.max(W.s, 35), Math.max(W.b, 45)); return `<button type="button" data-c="${c}" style="background:${c}" title="${n}: ${c}" aria-label="${n} colour ${c}"></button>`; }).join('');
+    }
+    W.set = hex => { // follow a colour picked somewhere else (a grey keeps the hue the wheel was on)
+      if (W.busy || !/^#[0-9a-f]{6}$/i.test(hex)) return;
+      const [hh, ss, bb] = rgb2hsb(hexToRgb(hex));
+      if (ss > 0 && bb > 0) W.h = hh;
+      W.s = ss; W.b = bb;
+      draw();
+    };
+    const pick = () => { W.busy = true; try { onPick(hsb2hex(W.h, W.s, W.b)); } finally { W.busy = false; } draw(); };
+    let zone = '';
+    const at = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * size / r.width, y: (e.clientY - r.top) * size / r.height }; };
+    const move = e => {
+      const p = at(e);
+      if (zone === 'ring') W.h = Math.round((Math.atan2(p.y - C, p.x - C) * 180 / Math.PI + 90 + 360) % 360);
+      else { W.s = Math.round(Math.max(0, Math.min(1, (p.x - x0) / side)) * 100); W.b = Math.round((1 - Math.max(0, Math.min(1, (p.y - x0) / side))) * 100); }
+      pick();
+    };
+    cv.addEventListener('pointerdown', e => {
+      const p = at(e), d = Math.hypot(p.x - C, p.y - C);
+      zone = d >= R0 - 3 ? 'ring' : 'square';
+      try { cv.setPointerCapture(e.pointerId); } catch (err) { /* keep going without capture */ }
+      e.preventDefault(); e.stopPropagation();
+      move(e);
+    });
+    cv.addEventListener('pointermove', e => { if (zone) move(e); });
+    const end = () => { zone = ''; };
+    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+    go.addEventListener('click', e => { const b = e.target.closest('button[data-c]'); if (b) { onPick(b.dataset.c); W.set(b.dataset.c); } });
+    W.set(state.color);
+    wheels.push(W);
+    return W;
+  }
+  $('colorWheelBox').appendChild(makeWheel(c => { setColor(c); noteColor(c); }).el);
   // Palettes: GIMP/Krita .gpl, JSON (a list of hex codes) or any text with hex codes in it
   $('palImport').onclick = () => $('palInput').click();
   $('palInput').addEventListener('change', async () => {
@@ -14355,6 +15058,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   $('brushMode').addEventListener('change', e => { state.brushMode = e.target.value; });
   $('eraseMode').addEventListener('change', e => { state.eraseMode = e.target.value; });
   $('fillGap').addEventListener('change', e => { state.fillGap = +e.target.value || 0; });
+  $('rulerMode').addEventListener('change', e => setRuler(e.target.value));
+  $('rulerLock').addEventListener('change', e => { ruler.lock = e.target.checked; drawOverlay(); });
+  $('fillTol').addEventListener('input', e => { state.fillTol = Math.max(0, Math.min(160, Math.round(+e.target.value))); $('fillTolVal').textContent = state.fillTol; });
   $('lineCap').addEventListener('change', e => { state.cap = e.target.value; });
   $('lineJoin').addEventListener('change', e => { state.join = e.target.value; });
   $('lineProfile').addEventListener('change', e => { state.profile = e.target.value; });
@@ -14365,15 +15071,21 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   // Brush library: ready-made brushes and your own (size, opacity, smoothing, pressure, line style, tapers, width profile, ends)
   const BRUSH_KEY = 'freeframe-brushes';
   const BRUSHES = [
-    { name: 'Ink pen', size: 3, alpha: 1, smoothing: 0.5, pressure: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round' },
-    { name: 'Marker', size: 14, alpha: 0.85, smoothing: 0.3, pressure: false, style: 'solid', taper: [0, 0], profile: '', cap: 'round' },
-    { name: 'Sketch', size: 2, alpha: 0.6, smoothing: 0.1, pressure: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round' },
-    { name: 'Chalk', size: 12, alpha: 1, smoothing: 0.3, pressure: false, style: 'chalk', taper: [0, 0], profile: '', cap: 'round' },
-    { name: 'Calligraphy', size: 10, alpha: 1, smoothing: 0.6, pressure: true, style: 'solid', taper: [0.3, 0.3], profile: '', cap: 'round' },
+    { name: 'Ink pen', size: 5, alpha: 1, smoothing: 0.5, pressure: true, natural: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round' },
+    { name: 'Brush pen', size: 16, alpha: 1, smoothing: 0.6, pressure: true, natural: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round' },
+    { name: 'Fine liner', size: 3, alpha: 1, smoothing: 0.4, pressure: false, style: 'solid', taper: [0, 0], profile: '', cap: 'round' },
+    { name: 'Pencil sketch', size: 5, alpha: 0.85, smoothing: 0.2, pressure: true, natural: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round', texture: 'grain' },
+    { name: 'Marker', size: 18, alpha: 0.85, smoothing: 0.3, pressure: false, style: 'solid', taper: [0, 0], profile: '', cap: 'round' },
+    { name: 'Highlighter', size: 28, alpha: 0.35, smoothing: 0.4, pressure: false, style: 'solid', taper: [0, 0], profile: '', cap: 'round', tipRound: 0.35, tipAngle: 60 },
+    { name: 'Airbrush', size: 60, alpha: 0.8, smoothing: 0.3, pressure: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round', tipSoft: 1 },
+    { name: 'Soft shading', size: 44, alpha: 0.35, smoothing: 0.3, pressure: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round', tipSoft: 0.6 },
+    { name: 'Charcoal', size: 20, alpha: 0.95, smoothing: 0.3, pressure: true, natural: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round', texture: 'grain' },
+    { name: 'Dry brush', size: 34, alpha: 0.95, smoothing: 0.4, pressure: true, natural: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round', texture: 'dry' },
+    { name: 'Chalk', size: 14, alpha: 0.9, smoothing: 0.3, pressure: false, style: 'chalk', taper: [0, 0], profile: '', cap: 'round', texture: 'grain' },
+    { name: 'Spray', size: 50, alpha: 1, smoothing: 0.2, pressure: false, style: 'solid', taper: [0, 0], profile: '', cap: 'round', texture: 'spray', tipSoft: 0.8 },
+    { name: 'Oil on canvas', size: 26, alpha: 0.95, smoothing: 0.4, pressure: true, natural: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round', tipRound: 0.6, tipAngle: -30, texture: 'canvas' },
+    { name: 'Calligraphy', size: 12, alpha: 1, smoothing: 0.6, pressure: true, natural: true, style: 'solid', taper: [0.3, 0.3], profile: '', cap: 'round', tipRound: 0.3, tipAngle: 40 },
     { name: 'Flat nib', size: 18, alpha: 1, smoothing: 0.5, pressure: false, style: 'solid', taper: [0, 0], profile: '', cap: 'round', tipRound: 0.2, tipAngle: 45 },
-    { name: 'Charcoal', size: 16, alpha: 0.9, smoothing: 0.3, pressure: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round', texture: 'grain' },
-    { name: 'Spray', size: 34, alpha: 1, smoothing: 0.2, pressure: false, style: 'solid', taper: [0, 0], profile: '', cap: 'round', texture: 'spray' },
-    { name: 'Oil on canvas', size: 20, alpha: 0.9, smoothing: 0.4, pressure: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round', tipRound: 0.6, tipAngle: -30, texture: 'canvas' },
     { name: 'Swell', size: 12, alpha: 1, smoothing: 0.5, pressure: false, style: 'solid', taper: [0, 0], profile: 'swell', cap: 'round' },
     { name: 'Dashed', size: 4, alpha: 1, smoothing: 0.5, pressure: false, style: 'dashed', taper: [0, 0], profile: '', cap: 'butt' },
     { name: 'Dotted', size: 5, alpha: 1, smoothing: 0.5, pressure: false, style: 'dotted', taper: [0, 0], profile: '', cap: 'round' },
@@ -14382,14 +15094,16 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   const myBrushes = () => { try { return JSON.parse(localStorage.getItem(BRUSH_KEY)) || []; } catch (err) { return []; } };
   function brushPreview(b) {
     const c2 = makeCanvas(128, 44), g = c2.getContext('2d');
-    const pts = Array.from({ length: 9 }, (_, i) => [10 + i * 13.5, 22 + Math.sin(i / 8 * Math.PI * 2) * 9, b.pressure ? 0.5 + 0.5 * Math.sin(i / 8 * Math.PI) : 1]);
+    const pts = Array.from({ length: 9 }, (_, i) => [10 + i * 13.5, 22 + Math.sin(i / 8 * Math.PI * 2) * 9, b.natural ? 0.2 + 0.8 * Math.sin(i / 8 * Math.PI) : b.pressure ? 0.5 + 0.5 * Math.sin(i / 8 * Math.PI) : 1]);
     const sh = { pts, color: '#111827', size: Math.min(16, b.size * 1.4), alpha: b.alpha, closed: false, smooth: true, line: true, fill: null, ...(b.style !== 'solid' ? { style: b.style } : {}), ...(b.taper[0] || b.taper[1] ? { taper: b.taper } : {}), ...(b.profile ? { profile: b.profile } : {}), ...(b.cap !== 'round' ? { cap: b.cap } : {}) };
-    if ((b.tipRound || 1) < 0.99 || (b.texture && b.texture !== 'none')) { // a paint-layer brush: stamps through the texture
+    if (b.tipSoft || (b.tipRound || 1) < 0.99 || (b.texture && b.texture !== 'none')) { // a paint-layer brush: stamps through the texture
       const w = Math.min(16, b.size * 1.2), P = flattenPts(sh);
       g.fillStyle = '#111827';
+      if (b.texture === 'dry') { const B = { dist: 0, at: [] }; g.strokeStyle = '#111827'; for (let i = 1; i < P.length; i++) bristles(g, B, { x: P[i - 1][0], y: P[i - 1][1], p: P[i - 1][2] }, { x: P[i][0], y: P[i][1], p: P[i][2] || 1 }, w); return c2; }
       for (let i = 1; i < P.length; i++) for (let t = 0; t < 1; t += 0.1) {
-        const x = P[i - 1][0] + (P[i][0] - P[i - 1][0]) * t, y = P[i - 1][1] + (P[i][1] - P[i - 1][1]) * t;
-        g.beginPath(); g.ellipse(x, y, w / 2, w / 2 * (b.tipRound || 1), (b.tipAngle || 0) * Math.PI / 180, 0, Math.PI * 2); g.fill();
+        const x = P[i - 1][0] + (P[i][0] - P[i - 1][0]) * t, y = P[i - 1][1] + (P[i][1] - P[i - 1][1]) * t, q = w * ((P[i][2] || 1) * t + (P[i - 1][2] || 1) * (1 - t));
+        if (b.tipSoft) { const G = g.createRadialGradient(x, y, 0, x, y, q * 0.8); G.addColorStop(0, 'rgba(17, 24, 39, .14)'); G.addColorStop(1 - b.tipSoft * 0.9, 'rgba(17, 24, 39, .12)'); G.addColorStop(1, 'rgba(17, 24, 39, 0)'); g.fillStyle = G; g.fillRect(x - q, y - q, q * 2, q * 2); continue; }
+        g.beginPath(); g.ellipse(x, y, q / 2, q / 2 * (b.tipRound || 1), (b.tipAngle || 0) * Math.PI / 180, 0, Math.PI * 2); g.fill();
       }
       if (b.texture && b.texture !== 'none') { g.globalCompositeOperation = 'destination-in'; g.fillStyle = g.createPattern(paperTexture(b.texture), 'repeat'); g.fillRect(0, 0, 128, 44); g.globalCompositeOperation = 'source-over'; }
       return c2;
@@ -14415,6 +15129,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const set = (id, v, ev) => { $(id).value = v; $(id).dispatchEvent(new Event(ev)); };
     set('size', b.size, 'input'); set('alpha', Math.round(b.alpha * 100), 'input'); set('smoothing', Math.round(b.smoothing * 100), 'input');
     $('pressure').checked = !!b.pressure; $('pressure').dispatchEvent(new Event('change'));
+    $('natural').checked = !!b.natural; $('natural').dispatchEvent(new Event('change')); set('tipSoft', Math.round((b.tipSoft || 0) * 100), 'input');
     set('lineStyle', b.style, 'change'); set('taperA', Math.round(b.taper[0] * 100), 'input'); set('taperB', Math.round(b.taper[1] * 100), 'input');
     set('lineProfile', b.profile || '', 'change'); set('lineCap', b.cap || 'round', 'change');
     set('tipRound', Math.round((b.tipRound || 1) * 100), 'input'); set('tipAngle', b.tipAngle || 0, 'change'); set('brushTexture', b.texture || 'none', 'change');
@@ -14425,7 +15140,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const name = await askText('Brush name', 'My brush', 'Keeps the size, opacity, smoothing, pen pressure, line style, tapers, width profile and line ends.');
     if (name == null || !name.trim()) return;
     const list = myBrushes();
-    list.push({ name: name.trim().slice(0, 30), size: state.size, alpha: state.alpha, smoothing: state.smoothing, pressure: !!state.pressure, style: state.lineStyle || 'solid', taper: (state.taper || [0, 0]).slice(), profile: state.profile || '', cap: state.cap || 'round', tipRound: state.tipRound, tipAngle: state.tipAngle, texture: state.texture });
+    list.push({ name: name.trim().slice(0, 30), size: state.size, alpha: state.alpha, smoothing: state.smoothing, pressure: !!state.pressure, style: state.lineStyle || 'solid', taper: (state.taper || [0, 0]).slice(), profile: state.profile || '', cap: state.cap || 'round', natural: !!state.natural, tipSoft: state.tipSoft, tipRound: state.tipRound, tipAngle: state.tipAngle, texture: state.texture });
     try { localStorage.setItem(BRUSH_KEY, JSON.stringify(list)); } catch (err) { /* private mode */ }
     renderBrushLib();
     setStatus(`Saved the brush "${name.trim()}"`);
@@ -14447,6 +15162,19 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('smoothVal').textContent = e.target.value;
   });
   $('pressure').addEventListener('change', e => { state.pressure = e.target.checked; });
+  $('natural').addEventListener('change', e => { state.natural = e.target.checked; });
+  $('tipSoft').addEventListener('input', e => { state.tipSoft = Math.max(0, Math.min(1, +e.target.value / 100)); $('tipSoftVal').textContent = e.target.value; });
+  // The brush is as you left it the next time
+  const BRUSH_NOW = 'freeframe-brush-now', NOW_IDS = ['size', 'alpha', 'smoothing', 'pressure', 'natural', 'tipSoft', 'tipRound', 'tipAngle', 'brushTexture'];
+  if (!/[?&]selftest\b/.test(location.search)) {
+    let nowTimer = 0;
+    const keep = () => { clearTimeout(nowTimer); nowTimer = setTimeout(() => { try { localStorage.setItem(BRUSH_NOW, JSON.stringify(Object.fromEntries(NOW_IDS.map(id => [id, $(id).type === 'checkbox' ? $(id).checked : $(id).value])))); } catch (err) { /* private mode */ } }, 400); };
+    NOW_IDS.forEach(id => { $(id).addEventListener('input', keep); $(id).addEventListener('change', keep); });
+    setTimeout(() => {
+      let was = null; try { was = JSON.parse(localStorage.getItem(BRUSH_NOW) || 'null'); } catch (err) { /* none */ }
+      if (was) NOW_IDS.forEach(id => { if (was[id] == null) return; const e = $(id); if (e.type === 'checkbox') e.checked = !!was[id]; else e.value = was[id]; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); });
+    }, 0);
+  }
   $('txtFont').addEventListener('change', e => { state.font = e.target.value; styleTextBox(); });
   $('txtSize').addEventListener('input', e => { state.fontSize = Math.max(6, Math.min(400, +e.target.value || 36)); styleTextBox(); });
   $('txtBold').addEventListener('change', e => { state.bold = e.target.checked; styleTextBox(); });
@@ -14478,8 +15206,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   });
   const openAny = async () => {
     if (!desk) { $('fileInput').click(); return; }
-    if (dirty && !confirm('Open another animation? Changes not saved to a file are lost (the autosave keeps them only until it is replaced).')) return;
-    const f = await desk.openDialog().catch(err => { alert('Could not open the file: ' + err.message); return null; });
+    if (dirty && !(await askYes('Changes not saved to a file are lost (the autosave keeps them only until it is replaced).', { title: 'Open without saving?', yes: 'Open' }))) return;
+    const f = await desk.openDialog().catch(err => { tell('Could not open the file: ' + err.message); return null; });
     if (f) openProject(f);
   };
   $('btnOpen').onclick = openAny;
@@ -14494,7 +15222,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const clickIt = id => () => { const b = $(id); if (b && !b.disabled) b.click(); };
     const commands = {
       new: clickIt('btnNew'), open: openAny, save: () => saveProject(), 'save-as': () => saveProject(true),
-      export: () => openExport(), prefs: () => openPrefs(), document: () => openDoc(), shortcuts: () => openKeys(), tour: () => startTour(), sample: id => openSample(id), manual: () => openManual(), 'export-video': () => openExport('video'), 'export-gif': () => openExport('gif'),
+      export: () => openExport(), prefs: () => openPrefs(), document: () => openDoc(), shortcuts: () => openKeys(), tour: () => startTour(), license: () => openLicence(), sample: id => openSample(id), manual: () => openManual(), 'export-video': () => openExport('video'), 'export-gif': () => openExport('gif'),
       'export-webp': () => openExport('webp'), 'export-html': () => openExport('html'), 'export-svg': () => openExport('svg'), 'export-lottie': () => openExport('lottie'),
       find: () => openFind(), 'publish-settings': () => openPublish(), publish: () => publishNow(), 'test-movie': () => testMovie(), 'copy-layers': () => copyLayers(), 'paste-layers': () => pasteLayers(), 'save-template': () => { fillNewDefaults(); $('newDialog').showModal(); $('newSaveTpl').click(); },
       'export-png': () => openExport('png'), 'export-frames': () => openExport('frames'),
@@ -14505,8 +15233,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       if (document.querySelector('dialog[open]') && cmd !== 'save-and-close') return;
       if (commands[cmd]) commands[cmd](arg);
     });
-    desk.onOpen(f => {
-      if (dirty && !confirm(`Open "${f.name}"? Changes not saved to a file are lost.`)) return;
+    desk.onOpen(async f => {
+      if (dirty && !(await askYes(`Open "${f.name}"? Changes not saved to a file are lost.`, { title: 'Open without saving?', yes: 'Open' }))) return;
       openProject(f);
     });
   }
@@ -14571,6 +15299,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     onionUI.colBefore.value = onionSet.colBefore; onionUI.colAfter.value = onionSet.colAfter;
     onionUI.alpha.value = Math.round(onionSet.alpha * 100); $('onAlphaVal').textContent = onionUI.alpha.value + '%';
     onionUI.fade.checked = onionSet.fade; onionUI.current.checked = onionSet.current; $('onOutline').checked = !!onionSet.outline;
+    $('onEnds').checked = onionEnds();
   }
   function readOnionUI() {
     const n = (v, d) => Math.max(0, Math.min(30, Number.isFinite(+v) ? Math.round(+v) : d));
@@ -14585,6 +15314,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   Object.values(onionUI).forEach(el => el.addEventListener('input', readOnionUI));
   $('onOutline').addEventListener('change', readOnionUI);
+  $('onEnds').addEventListener('change', e => setOnionEnds(e.target.checked));
   $('btnOnionSet').onclick = () => { showOnionUI(); $('onionDialog').showModal(); };
   $('onionDialog').querySelector('form').addEventListener('submit', e => {
     if (!e.submitter || e.submitter.value !== 'reset') return;
@@ -14594,7 +15324,21 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     showOnionUI();
     refresh();
   });
-  $('loop').addEventListener('change', e => { state.loop = e.target.checked; render(); });
+  $('loop').addEventListener('change', e => { state.loop = e.target.checked; syncOnionEnds(); render(); });
+  $('onionEnds').addEventListener('change', e => setOnionEnds(e.target.checked));
+  // Background, from the timeline: the same choices as the Background button of Simple mode
+  $('btnBg').onclick = e => {
+    const r = e.currentTarget.getBoundingClientRect(), has = bgLayerAt() >= 0;
+    showMenu(r.left, r.bottom + 2, [
+      ['Background colour…', '', () => { const c = $('bgColorPick'); c.value = state.bg; c.click(); }, true],
+      [has ? 'Another picture as the background…' : 'A picture as the background…', '', pickBgPicture, true],
+      [has ? 'Draw on the background' : 'Draw a background', '', drawBg, true],
+      ['Remove the background layer', '', removeBg, has],
+      '-',
+      ['Document settings…', 'Ctrl+J', () => openDoc(), true],
+    ]);
+  };
+  $('bgColorPick').addEventListener('change', e => { if (e.target.value !== state.bg) docChange({ bg: e.target.value }); });
   $('fps').addEventListener('change', e => {
     state.fps = Math.max(1, Math.min(60, Math.round(+e.target.value) || 12));
     e.target.value = state.fps;
@@ -14900,7 +15644,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       await load(next, [entry], []);
       setStatus(`The document is now ${o.w}×${o.h}, ${o.fps} fps, ${state.frameCount} frames`);
     } catch (err) {
-      alert('Could not change the document: ' + err.message);
+      tell('Could not change the document: ' + err.message);
     }
   }
   // Works on the saved form of the project (every scene and symbol): re-times the frames to the
@@ -15269,7 +16013,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   async function openSample(id = 'ball') {
     if (document.querySelector('dialog[open]')) return;
-    if (dirty && !confirm('Open the sample animation? Changes not saved to a file are lost (the autosave keeps them only until it is replaced).')) return;
+    if (dirty && !(await askYes('Open the sample animation? Changes not saved to a file are lost (the autosave keeps them only until it is replaced).', { title: 'Open without saving?', yes: 'Open' }))) return;
     try {
       const S = SAMPLES.find(x => x.id === id) || SAMPLES[0];
       await loadProjectData(sampleProject(S.id));
@@ -15279,7 +16023,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       noteChange();
       setStatus(`The sample "${S.name}": ${S.about}`);
     } catch (err) {
-      alert('Could not open the sample: ' + err.message);
+      tell('Could not open the sample: ' + err.message);
     }
   }
   // ---------- The manual: README.md shown inside the app, with contents and search ----------
@@ -15440,7 +16184,12 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   const FULL_KEY = 'freeframe-full'; // Google Play's last answer, so the app starts right away with the full version
   const shop = { owned: false, pending: false, price: '', error: '' };
   try { shop.owned = localStorage.getItem(FULL_KEY) === '1'; } catch (err) { /* asked again below */ }
-  const full = () => !DEMO && (!onAndroid || shop.owned);
+  // The computer app: the full version with a licence key (desktop/main.js checks it), else the free version
+  const BUY_URL = ''; // the page where a licence for the computer app is sold: the Buy button then shows
+  let deskLic = { ok: false, name: '' };
+  const readLicence = () => { try { deskLic = (desk && desk.license && desk.license()) || { ok: false, name: '' }; } catch (err) { deskLic = { ok: false, name: '' }; } return deskLic; };
+  readLicence();
+  const full = () => !DEMO && (desk ? deskLic.ok : !onAndroid || shop.owned);
   const store = () => nativePlugin('AnimationStore');
   function takeShop(r) {
     if (!r) return;
@@ -15457,6 +16206,14 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   };
   let proDone = null, shopBusy = false, demoTag = null;
   function showShop(text) {
+    if (desk) { // the computer app: a licence key instead of Google Play
+      $('proKey').hidden = false; $('proKey').disabled = shopBusy;
+      $('proCode').hidden = !deskLic.code; $('proCodeText').textContent = deskLic.code || '';
+      $('proRestore').hidden = !BUY_URL; $('proRestore').textContent = 'Buy a licence…'; $('proRestore').title = 'Opens the page where the licence is sold';
+      $('proBuy').disabled = shopBusy; $('proBuy').textContent = 'Unlock with this key';
+      $('proState').textContent = text || '';
+      return;
+    }
     if (DEMO) {
       $('proRestore').hidden = true; $('proDialog').querySelector('menu button[value=cancel]').textContent = 'Close'; $('proBuy').hidden = !STORE_URL; $('proBuy').textContent = 'Get it on Google Play';
       $('proState').textContent = (STORE_URL ? '' : 'The Android app is coming to Google Play. ') + 'You can take your animations with you: back them up here, then restore them in the app.';
@@ -15477,7 +16234,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('proAlt').hidden = !alt; $('proAlt').textContent = alt || '';
     shop.error = ''; shopBusy = false; showShop();
     $('proDialog').showModal();
-    if (!DEMO) store().status({}).then(takeShop).catch(() => {}); // the price, and whether it was bought on another device
+    if (desk) { $('proKey').value = ''; $('proKey').focus(); }
+    else if (!DEMO) store().status({}).then(takeShop).catch(() => {}); // the price, and whether it was bought on another device
     return new Promise(res => { proDone = v => { proDone = null; if ($('proDialog').open) $('proDialog').close(); res(v); }; });
   }
   async function shopDo(fn, text) {
@@ -15487,8 +16245,34 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     shopBusy = false; takeShop(r);
     return r;
   }
-  $('proBuy').onclick = () => (DEMO ? openLink(STORE_URL) : shopDo(() => store().buy(), 'Opening Google Play…'));
-  $('proRestore').onclick = async () => { await shopDo(() => store().status({}), 'Asking Google Play…'); if (!shop.owned && !shop.error && !shop.pending) showShop('This Google account has not bought the full version. If you used another account, switch to it in the Google Play app.'); };
+  async function deskUnlock() {
+    const key = $('proKey').value.trim();
+    if (shopBusy) return;
+    if (!key) { showShop('Paste your licence key in the box first.'); $('proKey').focus(); return; }
+    shopBusy = true; showShop('Checking the key…');
+    let r = null;
+    try { r = await desk.enterLicense(key); } catch (err) { noteError('licence: ' + (err && err.message || err)); }
+    shopBusy = false;
+    if (r && r.ok) {
+      deskLic = r; showShop('');
+      toast('Full version unlocked. Thank you!', 3000); setStatus(`The full version is unlocked${r.name ? ', licensed to ' + r.name : ''}. Thank you!`);
+      if (proDone) proDone('full');
+    } else {
+      showShop(r && r.why === 'computer' ? 'This key was made for another computer. Send the seller this computer\'s code (above) for a key that works here.' : 'This key is not valid. Copy the whole key, from ANIM- to its last letter.');
+      $('proKey').focus();
+    }
+  }
+  $('proCodeCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(deskLic.code || ''); } catch (err) { const s = getSelection(), g = document.createRange(); g.selectNodeContents($('proCodeText')); s.removeAllRanges(); s.addRange(g); document.execCommand('copy'); }
+    $('proCodeCopy').textContent = 'Copied'; setTimeout(() => { $('proCodeCopy').textContent = 'Copy'; }, 1500);
+  };
+  $('proKey').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); deskUnlock(); } });
+  function openLicence() {
+    if (document.querySelector('dialog[open]')) return;
+    if (full()) sayBox(`You have the full version${deskLic.name ? ', licensed to ' + deskLic.name : ''}. Thank you!`); else askPro();
+  }
+  $('proBuy').onclick = () => (desk ? deskUnlock() : DEMO ? openLink(STORE_URL) : shopDo(() => store().buy(), 'Opening Google Play…'));
+  $('proRestore').onclick = async () => { if (desk) { openLink(BUY_URL); return; } await shopDo(() => store().status({}), 'Asking Google Play…'); if (!shop.owned && !shop.error && !shop.pending) showShop('This Google account has not bought the full version. If you used another account, switch to it in the Google Play app.'); };
   $('proAlt').onclick = () => proDone && proDone('alt');
   $('proDialog').addEventListener('close', () => { if (proDone && !$('proDialog').open) proDone(null); }); // (the event comes late: it may be open again)
   if (onAndroid) {
@@ -15508,7 +16292,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     document.querySelector('header .brand').after(tag());
     demoTag = tag;
   }
-  const fullItem = () => (DEMO ? [['The full version…', () => askPro()]] : !onAndroid ? [] : shop.owned ? [['Full version ✓', () => toast('You have the full version. Thank you!', 2400)]] : [['Get the full version…', () => askPro()]]);
+  const fullItem = () => (desk ? [[deskLic.ok ? 'Licence ✓' : 'Enter a licence key…', () => openLicence()]] : DEMO ? [['The full version…', () => askPro()]] : !onAndroid ? [] : shop.owned ? [['Full version ✓', () => toast('You have the full version. Thank you!', 2400)]] : [['Get the full version…', () => askPro()]]);
 
   // ---------- Privacy, and reporting a problem ----------
   function openPrivacy() {
@@ -15520,7 +16304,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   const SUPPORT_EMAIL = ''; // fill in the address for problem reports: the Email button then shows
   const SUPPORT_PAGE = 'https://github.com/ablerai10ar/freeframe-animator/issues/new';
   function reportDetails() {
-    const mem = memoryUse(), where = desk ? 'computer app' : onAndroid ? 'Android app' + (shop.owned ? ', full version' : ', free version') : nativeApp ? 'iOS app' : DEMO ? 'web demo' : 'web page';
+    const mem = memoryUse(), where = desk ? 'computer app' + (deskLic.ok ? ', full version' : ', free version') : onAndroid ? 'Android app' + (shop.owned ? ', full version' : ', free version') : nativeApp ? 'iOS app' : DEMO ? 'web demo' : 'web page';
     return [`App: Animation ${APP_VERSION} (${where}${simpleOn ? ', Simple mode' : ''})`, `Device: ${navigator.userAgent}`,
       `Screen: ${innerWidth}×${innerHeight} at ${devicePixelRatio}×`, `Project: ${state.w}×${state.h}, ${state.fps} fps, ${state.frameCount} frames, ${state.layers.length} layers, ${state.sounds.length} sounds`,
       `Memory for drawings: ${Math.round((mem.liveBytes || 0) / 1048576)} MB`, `Recent errors: ${recentErrors.length ? '\n  ' + recentErrors.join('\n  ') : 'none'}`].join('\n');
@@ -15546,7 +16330,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
 
   // ---------- Preferences ----------
   const PREFS_KEY = 'freeframe-prefs';
-  const PREFS_DEFAULT = { theme: 'dark', ui: 1, bigText: false, undo: 40, autosave: 2, newW: 960, newH: 540, newFps: 12, newBg: '#ffffff', finger: 'auto', awake: true, orient: 'any', backup: true };
+  const PREFS_DEFAULT = { theme: 'dark', ui: 1, bigText: false, undo: 40, autosave: 2, newW: 960, newH: 540, newFps: 12, newBg: '#ffffff', finger: 'auto', awake: true, orient: 'any', backup: true, buzz: true };
   let prefs = { ...PREFS_DEFAULT };
   try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')); } catch (e) { /* defaults */ }
   var uiScale = 1;
@@ -15628,11 +16412,11 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!$('newDialog').open) $('newDialog').showModal();
     $('newTpl').value = 'u:' + (list.length - 1); tplChanged();
   };
-  $('newDelTpl').onclick = () => {
+  $('newDelTpl').onclick = async () => {
     const v = $('newTpl').value;
     if (!v.startsWith('u:')) return;
     const list = userTemplates(), t = list[+v.slice(2)];
-    if (!t || !confirm(`Delete the template "${t.name}"? This can't be undone.`)) return;
+    if (!t || !(await askYes(`Delete the template "${t.name}"? This can't be undone.`, { yes: 'Delete', danger: true }))) return;
     list.splice(+v.slice(2), 1);
     try { localStorage.setItem(TPL_KEY, JSON.stringify(list)); } catch (err) { /* nothing to free */ }
     fillTemplates();
@@ -15642,7 +16426,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!v.startsWith('u:')) return false;
     const t = userTemplates()[+v.slice(2)];
     if (!t) return false;
-    try { await loadProjectData(JSON.parse(t.data)); } catch (err) { alert('Could not start from this template: ' + err.message); return true; }
+    try { await loadProjectData(JSON.parse(t.data)); } catch (err) { tell('Could not start from this template: ' + err.message); return true; }
     projectFile = null;
     updateTitle();
     noteChange();
@@ -15651,7 +16435,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   function showPrefs(p) {
     $('pfTheme').value = p.theme; $('pfUi').value = String(p.ui); $('pfBigText').checked = !!p.bigText;
-    $('pfFinger').value = p.finger || 'auto'; $('pfAwake').checked = p.awake !== false; $('pfBackup').checked = p.backup !== false; $('pfOrient').value = p.orient || 'any';
+    $('pfFinger').value = p.finger || 'auto'; $('pfAwake').checked = p.awake !== false; $('pfBackup').checked = p.backup !== false; $('pfBuzz').checked = p.buzz !== false; $('pfOrient').value = p.orient || 'any';
     document.querySelectorAll('#prefsDialog .pf-native').forEach(e => { e.hidden = !nativeApp; });
     document.querySelectorAll('#prefsDialog .pf-android').forEach(e => { e.hidden = !onAndroid; });
     $('pfUndo').value = p.undo; $('pfAutosave').value = String(p.autosave);
@@ -15669,7 +16453,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   onDialogOk('prefsDialog', () => {
     prefs = {
       theme: ['light', 'auto'].includes($('pfTheme').value) ? $('pfTheme').value : 'dark', ui: +$('pfUi').value || 1, bigText: $('pfBigText').checked,
-      finger: ['auto', 'on', 'off'].includes($('pfFinger').value) ? $('pfFinger').value : 'auto', awake: $('pfAwake').checked, backup: $('pfBackup').checked, orient: ['any', 'portrait', 'landscape'].includes($('pfOrient').value) ? $('pfOrient').value : 'any',
+      finger: ['auto', 'on', 'off'].includes($('pfFinger').value) ? $('pfFinger').value : 'auto', awake: $('pfAwake').checked, backup: $('pfBackup').checked, buzz: $('pfBuzz').checked, orient: ['any', 'portrait', 'landscape'].includes($('pfOrient').value) ? $('pfOrient').value : 'any',
       undo: clampN($('pfUndo').value, 10, 500, 40), autosave: clampN($('pfAutosave').value, 1, 60, 2),
       newW: clampN($('pfW').value, 16, 4096, 960), newH: clampN($('pfH').value, 16, 4096, 540),
       newFps: clampN($('pfFps').value, 1, 60, 12), newBg: $('pfBg').value || '#ffffff',
@@ -15832,8 +16616,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('keysDialog').showModal();
   }
   $('keysFind').addEventListener('input', renderKeys);
-  $('keysReset').onclick = () => {
-    if (!confirm('Put every keyboard shortcut back to how it was at first?')) return;
+  $('keysReset').onclick = async () => {
+    if (!(await askYes('Put every keyboard shortcut back to how it was at first?', { yes: 'Reset' }))) return;
     keyOver = {}; keyListen = null; saveKeys(); renderKeys();
     setStatus('Keyboard shortcuts reset');
   };
@@ -15874,6 +16658,37 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   setColor(state.color);
   startAutosave();
   // Exposed for debugging in the browser console.
+  // ---------- One icon set: drawn in the text colour, the same weight everywhere ----------
+  const TOOL_ICONS = {
+    brush: SS_ICONS.brush, pencil: SS_ICONS.pencil, eraser: SS_ICONS.eraser, fill: SS_ICONS.fill, picker: SS_ICONS.picker, move: SS_ICONS.move, text: SS_ICONS.text,
+    line: '<path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.6"/><circle cx="19" cy="5" r="1.6"/>',
+    smudge: '<path d="M9 13V6.500a1.500 1.500 0 0 1 3 0V11l4.200.900a2 2 0 0 1 1.600 2.300L17 19a2 2 0 0 1-2 1.700h-3.500a3 3 0 0 1-2.400-1.200L6 15.500a1.400 1.400 0 0 1 2.200-1.700z"/><path d="M4 8.500c1-1 2-1 3 0"/>',
+    blur: SS_ICONS.soften,
+    pen: '<path d="M12 3l5 9-3 6h-4l-3-6z"/><path d="M12 3v8"/><circle cx="12" cy="12.500" r="1.5"/><path d="M9 21h6"/>',
+    rect: '<rect x="4" y="6" width="16" height="12" rx="1"/>', ellipse: '<ellipse cx="12" cy="12" rx="8.5" ry="7"/>', poly: '<path d="M12 4l8 6-3 9H7l-3-9z"/>',
+    ink: '<path d="M8 10V5h8v5"/><path d="M6 10h12v9a1.500 1.500 0 0 1-1.500 1.500h-9A1.500 1.500 0 0 1 6 19z"/><path d="M6 14.500h12"/>',
+    width: '<path d="M4 12h16"/><path d="M12 4v5M12 4l-2 2M12 4l2 2M12 20v-5M12 20l-2-2M12 20l2-2"/>',
+    warp: '<path d="M4 7c5-3 11 3 16 0v10c-5 3-11-3-16 0z"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/>',
+    deco: '<circle cx="12" cy="12" r="2"/><path d="M12 10c-2.500-2-2.500-6 0-7 2.500 1 2.500 5 0 7zM12 14c2.500 2 2.500 6 0 7-2.500-1-2.500-5 0-7zM10 12c-2 2.500-6 2.500-7 0 1-2.500 5-2.500 7 0zM14 12c2-2.500 6-2.500 7 0-1 2.500-5 2.500-7 0z"/>',
+    rot3d: '<ellipse cx="12" cy="12" rx="9" ry="3.800"/><path d="M12 3v4M12 17v4"/><path d="M15 13.500l2 2.200-2.800 1"/>',
+    move3d: '<path d="M12 4l7 4v8l-7 4-7-4V8z"/><path d="M5 8l7 4 7-4M12 12v8"/>',
+    free: '<path d="M6 6h12v12H6z" stroke-dasharray="2.500 2"/><path d="M4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z" fill="var(--panel2)"/>',
+    gradxf: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>',
+    points: '<path d="M4 17C7 5 17 5 20 17"/><rect x="2.500" y="15.500" width="3.500" height="3.500"/><rect x="18" y="15.500" width="3.500" height="3.500"/><rect x="10.300" y="6" width="3.500" height="3.500"/>',
+    bone: '<path d="M8 16L16 8"/><path d="M8.500 13.500a2.300 2.300 0 1 0-3.300 3.300 2.300 2.300 0 1 0 3.900 1.700L17 10.500a2.300 2.300 0 1 0 1.700-3.900 2.300 2.300 0 1 0-3.300-1.200z"/>',
+    select: '<rect x="4" y="5" width="16" height="14" rx="1" stroke-dasharray="3 2.200"/>',
+    hand: '<path d="M8 12V6.500a1.500 1.500 0 0 1 3 0V11M11 10V5a1.500 1.500 0 0 1 3 0v6M14 11V6.500a1.500 1.500 0 0 1 3 0V14c0 4-2 7-5.500 7-3 0-4.300-1.600-5.800-4.500L4 13.200c-.6-1.300 1-2.200 2-1.200l2 2.200"/>',
+    zoom: '<circle cx="10.500" cy="10.500" r="6"/><path d="M15 15l5 5M10.500 8v5M8 10.500h5"/>',
+    camera: '<rect x="3.500" y="7" width="12" height="10" rx="2"/><path d="M15.500 11l5-3v8l-5-3"/>',
+  };
+  document.querySelectorAll('#toolbar .tool[data-tool]').forEach(b => {
+    const ic = TOOL_ICONS[b.dataset.tool];
+    if (!ic || b.querySelector('svg')) return;
+    [...b.childNodes].forEach(n => { if (n.nodeType === 3) n.remove(); });
+    b.insertAdjacentHTML('afterbegin', SVG(ic));
+  });
+  [['lhEye', 'eye'], ['lhLock', 'lock'], ['libDelete', 'del'], ['libEdit', 'pencil'], ['btnToSymbol', 'add'], ['btnPrefs', 'sliders']].forEach(([id, k]) => { $(id).innerHTML = SVG(SS_ICONS[k]); $(id).classList.add('has-svg'); });
+
   // ---------- Screen-reader names ----------
   // Buttons that show only a symbol (▶, ⟨, 👁…) get their name from their tooltip; colour
   // swatches say their colour; dialogs are named by their heading. New controls are named as
@@ -16010,9 +16825,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     renderStart(); renderRecent();
     $('startDialog').showModal();
   };
-  $('stDelTpl').onclick = () => {
+  $('stDelTpl').onclick = async () => {
     const p = stPresets()[stSet.pick];
-    if (!p || p.tpl == null || !confirm(`Delete the template "${p.name}"? This can't be undone.`)) return;
+    if (!p || p.tpl == null || !(await askYes(`Delete the template "${p.name}"? This can't be undone.`, { yes: 'Delete', danger: true }))) return;
     const list = userTemplates();
     list.splice(p.tpl, 1);
     try { localStorage.setItem(TPL_KEY, JSON.stringify(list)); } catch (err) { /* nothing to free */ }
@@ -16024,7 +16839,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('startDialog').close();
     if (p && p.tpl != null) {
       const t = userTemplates()[p.tpl];
-      try { await loadProjectData(JSON.parse(t.data)); } catch (err) { alert('Could not start from this template: ' + err.message); return; }
+      try { await loadProjectData(JSON.parse(t.data)); } catch (err) { tell('Could not start from this template: ' + err.message); return; }
       projectFile = null; updateTitle(); noteChange();
       setStatus(`New project from the template "${t.name}"`);
       return;
@@ -16123,30 +16938,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   // Simple / Full switch is kept.
   var simpleOn = false, simpleBuilt = false, simpleTimer = 0, simpleSeq = -1, simpleCount = -1, simpleHeld = -1, shownFrame = -1;
   const SIMPLE_KEY = 'freeframe-simple';
-  const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-  const SS_ICONS = {
-    brush: '<path d="M14.5 5.5l4 4L10 18l-4-4z"/><path d="M6 14c-2 0-3 1.5-3 3.5V20h2.5C7.5 20 9 19 9 17"/>',
-    pencil: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>',
-    eraser: '<path d="M8 19l-4-4 9-9 7 7-6 6z"/><path d="M8 19h12"/>',
-    fill: '<path d="M5 12l7-7 7 7-7 7z"/><path d="M5 12h14"/><path d="M20 16s1.5 2 1.5 3a1.5 1.5 0 0 1-3 0c0-1 1.5-3 1.5-3z"/>',
-    select: '<path d="M12 4c4.5 0 8 1.8 8 4.5S16.5 13 12 13 4 11.2 4 8.5 7.5 4 12 4z" stroke-dasharray="2.5 2"/><path d="M7 12.5c-.5 2-.2 4 1 5.5"/>',
-    move: '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
-    text: '<path d="M5 6h14M12 6v13M9 19h6"/>',
-    shapes: '<rect x="3.5" y="11.5" width="8" height="8" rx="1"/><circle cx="16" cy="8" r="4.5"/>',
-    picker: '<path d="M14 4l6 6M16 6l-9.5 9.5-1 3.5 3.5-1L18.5 8.5"/>',
-    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', undo: '<path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12" transform="translate(0 -6)"/>',
-    redo: '<path d="M15 7l5 5-5 5"/><path d="M20 12H10a6 6 0 0 0 0 12" transform="translate(0 -6)"/>',
-    onion: '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5" stroke-dasharray="2 2"/>', layers: '<path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/>',
-    share: '<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>', play: '<path d="M7 5l12 7-12 7z" fill="currentColor"/>', pause: '<path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor"/>',
-    add: '<path d="M12 5v14M5 12h14"/>', dup: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>', del: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
-    eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', eyeOff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7a9.6 9.6 0 0 0 4.4-1.1"/>',
-    lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
-    wipe: '<rect x="3.5" y="4" width="17" height="16" rx="2.5" stroke-dasharray="3 2.4"/><path d="M9 9l6 6M15 9l-6 6"/>',
-    pick: '<path d="M4 6.5l1.8 1.8L9 5M4 13.5l1.8 1.8L9 12"/><path d="M12.5 7H20M12.5 14H20M12.5 20H20M5 20h3"/>', left: '<path d="M19 12H5M11 6l-6 6 6 6"/>', right: '<path d="M5 12h14M13 6l6 6-6 6"/>', paste: '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2M12 10v6M9 13l3 3 3-3"/>', copy: '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2M12 17v-6M9 14l3-3 3 3"/>', all: '<rect x="4" y="4" width="16" height="16" rx="3" stroke-dasharray="3 2.2"/><path d="M8 12l3 3 5-6"/>',
-    home: '<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/>', sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>', speed: '<circle cx="12" cy="13" r="8"/><path d="M12 13l4-3M12 5V3"/>',
-    up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
-  };
-  const SS_TOOLS = [['brush', 'Brush'], ['pencil', 'Pencil'], ['eraser', 'Eraser'], ['fill', 'Fill'], ['select', 'Lasso'], ['move', 'Move'], ['text', 'Text'], ['shapes', 'Shapes'], ['picker', 'Pick colour']];
+  let lastSoft = 'smudge';
+  const SS_TOOLS = [['brush', 'Brush'], ['pencil', 'Pencil'], ['eraser', 'Eraser'], ['soften', 'Smudge and blur'], ['fill', 'Fill'], ['select', 'Lasso'], ['move', 'Move'], ['text', 'Text'], ['shapes', 'Shapes'], ['picker', 'Pick colour']];
   const SS_SHAPES = [['line', 'Line'], ['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['poly', 'Polygon or star']];
   const SS_COLORS = ['#000000', '#ffffff', '#6b7280', '#ef4444', '#f97316', '#facc15', '#22c55e', '#14b8a6', '#3b82f6', '#6366f1', '#a855f7', '#ec4899', '#92400e', '#fcd9b6', '#1e3a8a', '#065f46'];
   let ssRecent = [];
@@ -16157,7 +16950,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const ico = (id, name, label, cls = 'ss-ico') => `<button type="button" id="${id}" class="${cls}" title="${label}" aria-label="${label}">${SVG(SS_ICONS[name])}</button>`;
     const top = el('div', { id: 'ssTop', class: 'ss-top' }, ico('ssMenuBtn', 'menu', 'Menu') + '<span class="ss-title" id="ssTitle"></span>' +
       ico('ssUndo', 'undo', 'Undo (or tap with two fingers)') + ico('ssRedo', 'redo', 'Redo (or tap with three fingers)') + ico('ssWipe', 'wipe', 'Delete the drawing, or what is selected (the frame stays)') + '<span class="ss-gap"></span>' +
-      ico('ssOnion', 'onion', 'Onion skin: see the frames before and after') + ico('ssLayersBtn', 'layers', 'Layers') + ico('ssPropsBtn', 'sliders', 'Settings') + ico('ssShare', 'share', 'Export and share'));
+      ico('ssOnion', 'onion', 'Onion skin: see the frames before and after') + ico('ssOnionEnds', 'ends', 'Onion skin round the ends: at the first frame, also see the last frames') + ico('ssLayersBtn', 'layers', 'Layers') + ico('ssPropsBtn', 'sliders', 'Settings') + ico('ssShare', 'share', 'Export and share'));
     document.body.insertBefore(top, document.body.firstChild);
     const rail = el('div', { id: 'ssRail', class: 'ss-rail', role: 'toolbar', 'aria-label': 'Tools' },
       SS_TOOLS.map(([t, n]) => ico('ssTool-' + t, t, n, 'ss-tool')).join('') +
@@ -16168,6 +16961,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       '<div class="ss-frames" id="ssFrames" role="listbox" aria-label="Frames"></div>' +
       '<div class="ss-bar" id="ssBar">' + ico('ssAdd', 'add', 'New frame after this one. Press and hold for more ways to add frames', 'ss-ico ss-add ss-has-more') + ico('ssDup', 'dup', 'Copy this frame. Press and hold for more copies', 'ss-ico ss-has-more') + ico('ssDel', 'del', 'Delete this frame. Press and hold for more choices', 'ss-ico ss-has-more') +
       ico('ssPick', 'pick', 'Pick several frames') + ico('ssMore', 'more', 'All choices for frames and playing') +
+      ico('ssLayerQ', 'layers', 'Layers: add a layer to draw on, or pick another one') + ico('ssSound', 'sound', 'Sound: add a sound, or remove one') + ico('ssBg', 'image', 'Background: its colour, a picture, or draw one') +
       '<button type="button" id="ssFps" class="ss-chip" title="Speed: frames per second, and how long each picture stays" aria-label="Speed"></button></div>' +
       '<div class="ss-bar ss-pickbar" id="ssPickBar" hidden>' + ico('ssPkDone', 'close', 'Done picking') + '<b id="ssPkCount" role="status"></b>' + ico('ssPkAll', 'all', 'Pick all, or none') + ico('ssPkCopy', 'copy', 'Copy the picked frames, to paste them somewhere') + ico('ssPkPaste', 'paste', 'Paste after the picked frames') +
       ico('ssPkDup', 'dup', 'Duplicate the picked frames') + ico('ssPkLeft', 'left', 'Move the picked frames left') + ico('ssPkRight', 'right', 'Move the picked frames right') + ico('ssPkDel', 'del', 'Delete the picked frames') + ico('ssPkMore', 'more', 'More for the picked frames') + '</div>');
@@ -16188,6 +16982,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     // tools
     SS_TOOLS.forEach(([t]) => {
       $('ssTool-' + t).onclick = () => tapTool('ss-' + t, () => {
+        if (t === 'soften') { setTool(lastSoft); showPop($('ssTool-soften'), [['smudge', 'Smudge: smear the paint'], ['blur', 'Blur: soften the paint']].map(([k, n]) => [(k === lastSoft ? '✓ ' : '') + n, () => { lastSoft = k; setTool(k); }])); return; }
         if (t === 'shapes') { setTool(lastShape); showPop($('ssTool-shapes'), SS_SHAPES.map(([k, n]) => [(k === lastShape ? '✓ ' : '') + n, () => setTool(k)])); return; }
         $('ssPop').hidden = true;
         setTool(t === 'select' ? 'lasso' : t);
@@ -16205,6 +17000,10 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssRedo').onclick = () => redo();
     $('ssWipe').onclick = () => { stopPlay(); deletePicked(); };
     $('ssOnion').onclick = () => $('onion').click();
+    $('ssOnionEnds').onclick = () => { setOnionEnds(!onionEnds()); queueSimple(); };
+    $('ssLayerQ').onclick = () => layerMenu($('ssLayerQ'));
+    $('ssSound').onclick = () => soundMenu($('ssSound'));
+    $('ssBg').onclick = () => bgMenu($('ssBg'));
     $('ssLayersBtn').onclick = () => { $('ssLayers').hidden = !$('ssLayers').hidden; $('ssProps').hidden = true; queueSimple(); };
     $('ssPropsBtn').onclick = () => { if ($('ssProps').hidden) showSimpleProps(); else $('ssProps').hidden = true; };
     $('ssPropsClose').onclick = () => { $('ssProps').hidden = true; };
@@ -16256,7 +17055,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       else state.layer = +row.dataset.l;
       refresh();
     });
-    document.addEventListener('pointerdown', e => { const p = $('ssPop'); if (p && !p.hidden && !p.contains(e.target) && !e.target.closest('#ssMenuBtn, #ssColor, #ssTool-shapes')) { p.hidden = true; } }, true);
+    document.addEventListener('pointerdown', e => { const p = $('ssPop'); if (p && !p.hidden && !p.contains(e.target) && !e.target.closest('#ssMenuBtn, #ssColor, #ssTool-shapes, #ssTool-soften')) { p.hidden = true; } }, true);
     // thumbnails are drawn when their frame scrolls into view
     ssObserver = new IntersectionObserver(list => list.forEach(x => { if (x.isIntersecting) drawFrameThumb(x.target); }), { root: $('ssFrames'), rootMargin: '0px 200px' });
   }
@@ -16277,7 +17076,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     box.addEventListener('pointerdown', e => {
       const t = e.target.closest(sel); if (!t || e.pointerType === 'mouse') return;
       at = { x: e.clientX, y: e.clientY };
-      const tg = e.target; clearTimeout(timer); timer = setTimeout(() => { longFired = true; untilLifted(); fn(t, tg); }, 450);
+      const tg = e.target; clearTimeout(timer); timer = setTimeout(() => { longFired = true; untilLifted(); buzz('hold'); fn(t, tg); }, 450);
     });
     box.addEventListener('pointermove', e => { if (at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 10) { clearTimeout(timer); at = null; } });
     ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => box.addEventListener(n, () => { clearTimeout(timer); at = null; })); // only the tap that ends a long press is ignored
@@ -16393,9 +17192,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     pickNow(made); if (!picking) { state.frame = made[made.length - 1]; refresh(); }
     toast(`${manyText(n)} added as ${n === 1 ? 'a copy' : 'copies'}`, 1600);
   }
-  function deleteFrames(S) {
+  function deleteFrames(S, sure) {
     const N = state.frameCount, all = S.length >= N, go = all ? S.slice(1) : S;
-    if (all && !confirm(N > 1 ? 'Delete all frames? One empty frame stays.' : 'This is the only frame, so it stays. Empty its drawing?')) return;
+    if (all && sure !== true) { whenYes(N > 1 ? 'Delete all frames? One empty frame stays.' : 'This is the only frame, so it stays. Empty its drawing?', () => deleteFrames(S, true), { yes: 'Delete', danger: true }); return; }
     groupUndo(`Delete ${manyText(S.length)}`, () => {
       for (let i = go.length - 1; i >= 0;) { let a = i; while (a > 0 && go[a - 1] === go[a] - 1) a--; allRows(go[a], go[i], removeFramesSel); i = a - 1; }
       if (all) mapFrames('Empty', new Map([[0, -1]]));
@@ -16494,7 +17293,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   function barButton(id, main, menu) {
     const b = $(id);
     longPress($('ssStrip'), '#' + id, () => menu(b));
-    b.onclick = () => { if (longFired) { longFired = false; return; } main(); };
+    b.onclick = () => { if (longFired) { longFired = false; return; } buzz('tap'); main(); };
   }
   // parts: { title }, { items: [[label, fn, off]] }, { chips: [[label, fn, on]], label }, { html, wire(box) }
   function barPop(anchor, title, parts) {
@@ -16568,10 +17367,79 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   function pickMenu(a) {
     const S = pickedList(), N = state.frameCount, put = L => { picked = new Set(L); updateSimple(); };
     barPop(a, `${manyText(S.length)} picked`, [
-      { items: [['Reverse their order', () => reversePicked(S), S.length < 2], ['Only delete the drawings (the frames stay)', () => emptyDrawings(S)], ['How long they stay…', () => speedMenu($('ssPkMore'))],
+      { items: [['Reverse their order', () => reversePicked(S), S.length < 2], ['Group into a loop that repeats', () => { if (groupFrames(S[0], S[S.length - 1])) setPicking(false); }, S.length < 2 || S[S.length - 1] - S[0] !== S.length - 1], ['Only delete the drawings (the frames stay)', () => emptyDrawings(S)], ['How long they stay…', () => speedMenu($('ssPkMore'))],
         [`Play only ${spanText(S)}`, () => { setPlayRange(S[0], S[S.length - 1]); state.frame = S[0]; play(); }, S.length < 2], [`Export ${spanText(S)}…`, () => exportPicked(S)]] },
       { label: 'Copies of them, right after', chips: counts([1, 2, 3, 5], n => dupFrames(S, n), 'How many copies?') },
       { label: 'Pick', chips: [['The others', () => put(Array.from({ length: N }, (_, f) => f).filter(f => !picked.has(f)))], ['Every second', () => put(Array.from({ length: N }, (_, f) => f).filter(f => f % 2 === S[0] % 2))], ['To the start', () => put(Array.from({ length: S[S.length - 1] + 1 }, (_, f) => f))], ['To the end', () => put(Array.from({ length: N - S[0] }, (_, i) => S[0] + i))]] },
+    ]);
+  }
+  // Layers, from the frame bar: a new layer to draw on, or another one to draw on
+  function layerMenu(a) {
+    const rows = tlOrder.filter(i => state.layers[i] && state.layers[i].type !== 'folder');
+    barPop(a, 'Layers', [
+      { items: [['New layer, above this one', () => { if (addLayer()) toast('New layer: draw on it', 1800); }]] },
+      { label: 'Draw on', items: rows.map(i => [(i === state.layer ? '✓ ' : '') + state.layers[i].name + (state.layers[i].visible === false ? ' (hidden)' : ''), () => { state.layer = i; refresh(); }]) },
+      { items: [['Opacity, blending and more for this layer…', () => showLayerProps(curLayer())], ['Show, hide, lock and reorder…', () => { $('ssLayers').hidden = false; $('ssProps').hidden = true; queueSimple(); }]] },
+    ]);
+  }
+  function soundMenu(a) {
+    barPop(a, 'Sound', [
+      { items: [[`Add a sound at frame ${state.frame + 1}…`, () => $('btnAddSound').click()], ['Record your voice…', () => recordVoice()]] },
+      { html: switchRow('bsHear', 'Hear the sound while playing', state.soundOn), wire(box) { box.querySelector('#bsHear').onchange = e => { if ($('soundOn').checked !== e.target.checked) $('soundOn').click(); }; } },
+      state.sounds.length ? { label: 'In this animation', items: state.sounds.flatMap(s => {
+        const inside = state.frame > s.start && state.frame < s.start + soundFrames(s) - 1;
+        return [...(inside ? [[`Split "${s.name}" at frame ${state.frame + 1}`, () => { splitSound(s); queueSimple(); }]] : []), [`Remove "${s.name}" (starts at frame ${s.start + 1})`, () => { removeSound(s); queueSimple(); }]];
+      }) } : { label: 'No sound yet. MP3, WAV, OGG and M4A files work.' },
+    ]);
+  }
+  // The background: the colour behind everything, and a layer under all the others for a picture or a drawing
+  const BG_COLORS = ['#ffffff', '#f3f4f6', '#fde68a', '#bfdbfe', '#bbf7d0', '#fecaca', '#1f2937', '#000000'];
+  const bgLayerAt = () => { const l = state.layers[0]; return l && l.name === 'Background' && l.type === 'normal' && !l.inst && !l.skin && !isVector(l) ? 0 : -1; };
+  function setBgCels(cel, label, select) { // the same picture on every frame; with no Background layer yet, one is made at the bottom
+    const at = bgLayerAt(), prev = state.layer, cur = curLayer();
+    if (at >= 0) {
+      const l = state.layers[0], old = l.cels;
+      if (cel) commit({ label, do() { l.cels = new Array(state.frameCount).fill(cel); }, undo() { l.cels = old; } });
+      if (select) { state.layer = 0; refresh(); }
+      return true;
+    }
+    if (editing) { toast('Leave the symbol first (Done)', 2200); return false; }
+    if (!layerRoom()) return false;
+    const layer = makeLayer('Background');
+    layer.cels = new Array(state.frameCount).fill(cel || makeCanvas());
+    commit({
+      label,
+      do() { state.layers.unshift(layer); layer.folder = null; state.layer = select ? 0 : Math.max(0, state.layers.indexOf(cur)); },
+      undo() { state.layers.splice(state.layers.indexOf(layer), 1); state.layer = Math.min(prev, state.layers.length - 1); },
+    });
+    return true;
+  }
+  let bgInput = null;
+  async function bgPicture(file) {
+    let pic;
+    try { pic = await loadPicture(file); } catch (err) { toast('That file could not be read as a picture', 2600); return; }
+    const c = makeCanvas(), k = Math.max(state.w / pic.width, state.h / pic.height), w = pic.width * k, h = pic.height * k; // fills the whole stage
+    c.getContext('2d').drawImage(pic, Math.round((state.w - w) / 2), Math.round((state.h - h) / 2), w, h);
+    if (setBgCels(c, 'Background picture', false)) toast('The picture is the background of every frame', 2400);
+  }
+  function pickBgPicture() {
+    if (!bgInput) { bgInput = document.createElement('input'); bgInput.type = 'file'; bgInput.accept = 'image/*'; bgInput.hidden = true; document.body.appendChild(bgInput); bgInput.addEventListener('change', () => { const f = bgInput.files[0]; bgInput.value = ''; if (f) bgPicture(f); }); }
+    bgInput.click();
+  }
+  function drawBg() { if (setBgCels(null, 'Background layer', true)) toast('Draw the background: it shows on every frame. Pick another layer to go on animating.', 3200); }
+  function removeBg() { if (bgLayerAt() < 0) return; state.layer = 0; deleteLayer(); }
+  function bgMenu(a) {
+    const has = bgLayerAt() >= 0;
+    barPop(a, 'Background', [
+      { label: 'Colour', html: `<div class="ss-bgrow">${BG_COLORS.map(c => `<button type="button" class="ss-sw${c === state.bg ? ' on' : ''}" data-c="${c}" style="background:${c}" aria-label="Background colour ${c}"></button>`).join('')}<input type="color" value="${state.bg}" aria-label="Another colour" title="Another colour"></div>`, wire(box) {
+        box.querySelectorAll('.ss-sw').forEach(b => { b.onclick = () => { if (b.dataset.c !== state.bg) docChange({ bg: b.dataset.c }); bgMenu(a); }; });
+        box.querySelector('input').onchange = e => { if (e.target.value !== state.bg) docChange({ bg: e.target.value }); queueSimple(); };
+      } },
+      { items: [
+        [has ? 'Another picture as the background…' : 'A picture as the background…', pickBgPicture],
+        [has ? 'Draw on the background' : 'Draw a background', drawBg],
+        has && ['Remove the background layer', removeBg],
+      ] },
     ]);
   }
   function barMenu(a) {
@@ -16584,10 +17452,16 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   function showBrushPanel(tool) {
     const p = $('ssPop');
     const slider = (id, label, min, max) => `<label class="ss-slider"><span>${label}</span><input type="range" min="${min}" max="${max}" data-for="${id}" value="${$(id).value}"><b>${$(id).value}</b></label>`;
-    const brushes = tool === 'eraser' ? '' : `<div class="ss-chips">${BRUSHES.map((b, i) => `<button type="button" class="ss-chip" data-b="${i}">${escHtml(b.name)}</button>`).join('')}</div>`;
-    p.innerHTML = `<canvas class="ss-preview" width="260" height="64"></canvas>${brushes}` + slider('size', 'Size', 1, 80) + (tool === 'eraser' ? '' : slider('alpha', 'Opacity', 5, 100) + slider('smoothing', 'Smoothing', 0, 90)) +
+    const isNow = b => b.size === +$('size').value && Math.round(b.alpha * 100) === +$('alpha').value && (b.texture || 'none') === state.texture && (b.tipSoft || 0) === state.tipSoft && (b.tipRound || 1) === state.tipRound && !!b.natural === !!state.natural && (b.profile || '') === (state.profile || '') && b.style === (state.lineStyle || 'solid');
+    const all = BRUSHES.concat(myBrushes());
+    const brushes = tool === 'eraser' ? '' : `<div class="ss-brushes">${all.map((b, i) => `<button type="button" class="ss-chip ss-brush${isNow(b) ? ' on' : ''}" data-b="${i}"><span>${escHtml(b.name)}</span></button>`).join('')}</div>`;
+    p.innerHTML = `<canvas class="ss-preview" width="260" height="64"></canvas>${brushes}` + slider('size', 'Size', 1, 80) + (tool === 'eraser' ? '' : slider('alpha', 'Opacity', 5, 100) + slider('smoothing', 'Smoothing', 0, 90) + (tool === 'brush' ? `<label class="ss-prop" title="Thick and thin like a pen, also with a finger or a mouse"><span>Natural lines</span><input type="checkbox" class="ss-switch" id="ssNatural"${state.natural ? ' checked' : ''}></label>` : '')) +
+      `<label class="ss-prop" title="A guide the stroke follows"><span>Ruler</span><select id="ssRuler">${[['', 'Off'], ['line', 'Line'], ['circle', 'Circle'], ['box', 'Box'], ['mirror', 'Mirror']].map(([v, n]) => `<option value="${v}"${(ruler.on ? ruler.mode : '') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` +
+      (ruler.on ? `<label class="ss-prop"><span>Lock the ruler</span><input type="checkbox" class="ss-switch" id="ssRulerLock"${ruler.lock ? ' checked' : ''}></label>` : '') +
       '<button type="button" class="ss-more-btn">More settings…</button>';
     p.classList.add('ss-wide');
+    p.querySelector('#ssRuler').onchange = e => { setRuler(e.target.value); showBrushPanel(tool); };
+    if (p.querySelector('#ssRulerLock')) p.querySelector('#ssRulerLock').onchange = e => { ruler.lock = e.target.checked; $('rulerLock').checked = ruler.lock; drawOverlay(); };
     const preview = () => {
       const cv = p.querySelector('.ss-preview'), g = cv.getContext('2d');
       g.clearRect(0, 0, cv.width, cv.height);
@@ -16596,7 +17470,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       g.beginPath(); for (let x = 20; x <= 240; x += 4) g.lineTo(x, 32 + 14 * Math.sin(x / 26)); g.stroke();
     };
     p.querySelectorAll('input[type=range]').forEach(r => r.addEventListener('input', () => { const t = $(r.dataset.for); t.value = r.value; t.dispatchEvent(new Event('input')); r.nextElementSibling.textContent = r.value; preview(); queueSimple(); }));
-    p.querySelectorAll('.ss-chip[data-b]').forEach(b => { b.onclick = () => { useBrush(BRUSHES[+b.dataset.b]); if (tool !== 'brush') setTool(tool); showBrushPanel(tool); }; });
+    p.querySelectorAll('.ss-chip[data-b]').forEach(b => { b.prepend(brushPreview(all[+b.dataset.b])); b.onclick = () => { const at = p.querySelector('.ss-brushes').scrollTop; buzz('tap'); useBrush(all[+b.dataset.b]); if (tool !== 'brush') setTool(tool); showBrushPanel(tool); p.querySelector('.ss-brushes').scrollTop = at; }; });
+    const nat = p.querySelector('#ssNatural'); if (nat) nat.onchange = () => { $('natural').checked = nat.checked; $('natural').dispatchEvent(new Event('change')); };
     p.querySelector('.ss-more-btn').onclick = () => { p.hidden = true; openToolSettings(); };
     placePop($('ssTool-' + tool));
     preview();
@@ -16616,6 +17491,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!list.length) $('ssHomeGrid').innerHTML = welcomeHtml();
     homeNote(list);
     setTimeout(autoBackup, 800);
+    list.slice(0, 24).forEach(async m => { // the newest ones play
+      const t = await dbRun('readonly', st => st.get('strip:' + m.id)).catch(() => null), box = t && t.n > 1 && $('ssHomeGrid').querySelector(`.ss-tile[data-id="${m.id}"] .ss-tile-pic`);
+      if (!box || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(t.pic)) return;
+      const d = document.createElement('div'); d.className = 'ss-strip-play';
+      d.style.backgroundImage = `url(${t.pic})`; d.style.backgroundSize = `${t.n * 100}% 100%`; d.style.animationDuration = t.secs + 's'; d.style.animationTimingFunction = `steps(${t.n}, jump-none)`;
+      box.appendChild(d);
+    });
     $('ssHome').hidden = false;
     document.body.classList.add('ss-at-home');
   }
@@ -16626,7 +17508,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   // The example opens playing, and is kept in My animations like any other
   async function tryExample() {
     galOpening = true;
-    try { await loadProjectData(sampleProject('ball')); } catch (err) { alert('Could not open the example: ' + (err && err.message || err)); return; } finally { galOpening = false; }
+    try { await loadProjectData(sampleProject('ball')); } catch (err) { tell('Could not open the example: ' + (err && err.message || err)); return; } finally { galOpening = false; }
     projectFile = null; dirty = false;
     setGalleryCurrent(newGalleryId(), 'Example: bouncing ball');
     updateTitle(); noteChange();
@@ -16653,7 +17535,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!files.length) return;
     const { bad } = await restoreBackup(files);
     if (simpleOn) showHome();
-    if (bad.length) alert(`These files could not be restored: ${bad.join(', ')}`);
+    if (bad.length) tell(`These files could not be restored: ${bad.join(', ')}`);
   });
   function hideHome(mayTour = true) {
     $('ssHome').hidden = true; document.body.classList.remove('ss-at-home'); requestAnimationFrame(() => zoomFit());
@@ -16663,7 +17545,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   async function openGallery(id) {
     try {
       const [rec, meta] = await Promise.all([galRead(id), galMeta(id)]);
-      if (!rec || !rec.data) { alert('This animation could not be found.'); return; }
+      if (!rec || !rec.data) { tell('This animation could not be found.'); return; }
       galOpening = true;
       try { await loadProjectData(rec.data); } finally { galOpening = false; }
       setGalleryCurrent(id, meta ? meta.name : 'Animation');
@@ -16671,7 +17553,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       noteChange(); // the autosave follows the animation now open
       hideHome();
       setStatus(`"${galleryName}"`);
-    } catch (err) { alert('Could not open this animation: ' + (err && err.message || err)); }
+    } catch (err) { tell('Could not open this animation: ' + (err && err.message || err)); }
   }
   const NEW_SIZES = [['Wide', 'for videos and screens', 1280, 720], ['Tall', 'for phone stories', 720, 1280], ['Square', 'for posts', 1080, 1080], ['Small', 'quick sketches', 640, 360]];
   function showNewSheet() {
@@ -16704,7 +17586,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       ['Open', () => openGallery(id)],
       ['Rename…', async () => { const m = await galMeta(id); const n = await askText('Rename the animation', m ? m.name : ''); if (!n || !n.trim() || !m) return; m.name = n.trim(); await dbRun('readwrite', st => st.put(m, 'meta:' + id)); if (id === galleryId) setGalleryCurrent(id, m.name); showHome(); }],
       ['Duplicate', async () => { const [rec, m] = await Promise.all([galRead(id), galMeta(id)]); if (!rec || !m) return; const nid = newGalleryId(); await dbRun('readwrite', st => { st.put(rec, 'proj:' + nid); return st.put({ ...m, id: nid, name: m.name + ' copy', savedAt: Date.now() }, 'meta:' + nid); }); showHome(); }],
-      ['Delete', async () => { const m = await galMeta(id); if (!confirm(`Delete "${m ? m.name : 'this animation'}"? This can't be undone.${onAndroid && backSet.files[id] ? ' Its backup copy stays in Documents/Animation/Backups.' : ''}`)) return; await galDelete(id); delete backSet.files[id]; saveBackSet(); if (id === galleryId) { galOpening = true; try { newProject(state.w, state.h, state.bg, state.fps); } finally { galOpening = false; } setGalleryCurrent(null, ''); } showHome(); }], // the one that was open: its canvas is cleared too, so it isn't kept again
+      ['Delete', async () => { const m = await galMeta(id); if (!(await askYes(`Delete "${m ? m.name : 'this animation'}"? This can't be undone.${onAndroid && backSet.files[id] ? ' Its backup copy stays in Documents/Animation/Backups.' : ''}`, { yes: 'Delete', danger: true }))) return; await galDelete(id); delete backSet.files[id]; saveBackSet(); if (id === galleryId) { galOpening = true; try { newProject(state.w, state.h, state.bg, state.fps); } finally { galOpening = false; } setGalleryCurrent(null, ''); } showHome(); }], // the one that was open: its canvas is cleared too, so it isn't kept again
     ]);
   }
   function showPop(anchor, items) {
@@ -16723,6 +17605,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     p.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + 'px';
     p.style.top = Math.max(8, Math.min(innerHeight - h - 8, y)) + 'px';
   }
+  let ssWheel = null;
   function showColors() {
     const p = $('ssPop');
     p.classList.remove('ss-wide');
@@ -16731,6 +17614,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       `<label class="ss-pick">More colours <input type="color" id="ssColorIn" value="${state.color}"></label>`;
     p.querySelectorAll('.ss-sw').forEach(b => { b.onclick = () => { useColor(b.dataset.c); p.hidden = true; }; });
     $('ssColorIn').addEventListener('input', () => useColor($('ssColorIn').value));
+    if (!ssWheel) ssWheel = makeWheel(c => useColor(c), 168);
+    p.insertBefore(ssWheel.el, p.querySelector('.ss-pick')); ssWheel.set(state.color);
     placePop($('ssColor'));
   }
   function useColor(c) {
@@ -16761,6 +17646,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       row('Show the frames around this one', sw('onion', $('onion').checked)) +
       row('Frames before', range('onBefore', 0, 10, onionSet.before)) +
       row('Frames after', range('onAfter', 0, 10, onionSet.after)) +
+      row('Go round the ends', sw('onEnds', onionEnds()), 'the first frame shows the last ones') +
       '<button type="button" class="ss-more-btn" data-k="all">All settings…</button>';
     const body = $('ssPropsBody');
     body.querySelectorAll('[data-k]').forEach(c => {
@@ -16770,6 +17656,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
         else if (k === 'fps') { $('fps').value = c.value; $('fps').dispatchEvent(new Event('change')); }
         else if (k === 'bg') { if (c.value !== state.bg) docChange({ bg: c.value }); }
         else if (k === 'loop' || k === 'onion') { if ($(k).checked !== c.checked) $(k).click(); }
+        else if (k === 'onEnds') setOnionEnds(c.checked);
         else if (k === 'onBefore' || k === 'onAfter') { onionUI[k === 'onBefore' ? 'before' : 'after'].value = c.value; readOnionUI(); }
         else if (k === 'all') { $('ssProps').hidden = true; openSimpleSettings(); return; }
         else { $(k).value = c.value; $(k).dispatchEvent(new Event('input')); }
@@ -16825,18 +17712,21 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   function updateSimple() {
     if (!simpleOn || !simpleBuilt) return;
     // tools, colour, size, onion
-    SS_TOOLS.forEach(([t]) => { const on = t === 'shapes' ? SS_SHAPES.some(([k]) => k === state.tool) : state.tool === t; $('ssTool-' + t).classList.toggle('on', on); $('ssTool-' + t).setAttribute('aria-pressed', on); });
+    SS_TOOLS.forEach(([t]) => { const on = t === 'shapes' ? SS_SHAPES.some(([k]) => k === state.tool) : t === 'soften' ? softTool(state.tool) : state.tool === t; $('ssTool-' + t).classList.toggle('on', on); $('ssTool-' + t).setAttribute('aria-pressed', on); });
     $('ssColor').querySelector('span').style.background = state.color;
     $('ssSize').value = $('size').value; $('ssSizeVal').textContent = $('size').value;
     $('ssOnion').classList.toggle('on', $('onion').checked);
+    $('ssOnionEnds').hidden = !$('onion').checked; $('ssOnionEnds').classList.toggle('on', onionEnds()); $('ssOnionEnds').setAttribute('aria-pressed', onionEnds());
+    $('ssSound').classList.toggle('on', state.sounds.length > 0);
     $('ssPlay').innerHTML = SVG(SS_ICONS[state.playing ? 'pause' : 'play']);
     $('ssTitle').textContent = `${state.frame + 1} / ${state.frameCount}`;
     $('ssFps').textContent = `${state.fps} fps`;
     $('ssUndo').disabled = !undoStack.length; $('ssRedo').disabled = !redoStack.length;
     // frame strip: one card per frame, the pictures drawn as they come into view
     const box = $('ssFrames');
-    if (simpleCount !== state.frameCount) {
-      simpleCount = state.frameCount;
+    const shape2 = `${state.frameCount} ${state.w}×${state.h}`; // another size has pictures of another shape
+    if (simpleCount !== shape2) {
+      simpleCount = shape2;
       ssObserver.disconnect();
       const H = 54, W = Math.max(30, Math.round(H * state.w / state.h));
       box.innerHTML = Array.from({ length: state.frameCount }, (_, f) => `<button type="button" class="ss-frame" role="option" data-f="${f}" aria-label="Frame ${f + 1}"><canvas width="${W}" height="${H}"></canvas><span>${f + 1}</span></button>`).join('');
@@ -16928,6 +17818,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   document.addEventListener('visibilitychange', () => { if (!document.hidden) redrawAll(); });
   // The Android Back button: closes the open menu, sheet, panel or dialog, stops playback; true if it did
   window.FreeFrameBack = () => {
+    if (!$('busy').hidden) { $('busyStop').click(); return true; }
     const d = [...document.querySelectorAll('dialog[open]')].pop();
     if (d) { d.close(); return true; }
     if (tour) { endTour(); return true; }
@@ -16945,5 +17836,5 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();

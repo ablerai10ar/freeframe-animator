@@ -2,9 +2,46 @@
 
 A 2D animation app: draw frame by frame, or let the app make the in-between frames. No account and no internet needed.
 
+<!-- build -->
+## How to run
+
+Double-click `index.html`. It opens in your web browser (Chrome, Edge or Firefox).
+
+To share it online for free, upload this folder to GitHub Pages, Netlify or Cloudflare Pages.
+<!-- /build -->
+
 ## Desktop app (Windows)
 
 The same app can also run as a normal desktop program, with a menu bar, a real **Save** that writes to your project file (no more Downloads folder), **Save As** (Ctrl+Shift+S), and a "save changes?" question when you close. `.ffa` files open in it when you double-click them.
+
+<!-- build -->
+It uses Electron, so it needs [Node.js](https://nodejs.org) once to set up. In this folder run:
+
+```
+npm install --save-dev electron electron-builder
+npm start
+```
+
+`npm start` opens the app. To make a Windows installer and a portable `.exe` (in the `release` folder):
+
+```
+npm run dist
+```
+
+On a Mac, `npm run dist:mac` makes a `.dmg`; on Linux, `npm run dist:linux` makes an AppImage and a `.deb`. Each has to be built on that system.
+
+If downloading Electron from GitHub keeps failing, use the npmmirror copy (the download is still checked against Electron's official checksums). In PowerShell:
+
+```
+$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
+node node_modules\electron\install.js
+```
+
+Windows may warn that the installer is from an unknown publisher, because it isn't code-signed. Click **More info → Run anyway**.
+
+The browser version and the desktop app share the same files: everything you change in `app.js` shows up in both.
+<!-- /build -->
 
 ### Safe saving, backups and recent files (desktop app)
 
@@ -13,9 +50,23 @@ The same app can also run as a normal desktop program, with a menu bar, a real *
 - **File → Open Recent** lists the last 10 projects (also in the Windows taskbar jump list).
 - If the app crashes or hangs, it offers to reload; your work up to the last autosave (a few seconds before) then comes back.
 
+<!-- build -->
+### Checking that everything works
+
+```
+npm test
+```
+
+starts the desktop app with its own empty settings (your work and preferences aren't touched), runs 83 checks inside it and prints PASS or FAIL for each: drawing and undo, the timeline keys, symbols, history, scenes, saving and opening, every export format, document settings, moving several frames, gap-closing fill and paint-behind, grouping and joining vector shapes, the turned view, the Zoom tool and exact selection values, bevel and effects between keys, a button in an exported web page, SVG import, tracing and lip sync, SVG export matching the picture, sharp enlarged masks, find and replace, pasting layers into another project, templates, workspaces, names for every control, the manual, the samples (button, shape tween, mask, bones), motion tweens and the camera, dragging the onion-skin range, the timeline's frame marks and frame and time boxes, masks over several layers, the Library tab and the Document section, the Pencil modes, Ink bottle, lock fill, magic wand and polygon lasso, Free transform (scale, distort, envelope) and Gradient transform, Width, Warp, Deco and the 3D tools, editable text with an input box in the web page, the colour, Transform, Info, Frame picker and Brush library panels, classic tweens, edit multiple frames, frame views and onion outlines, publishing and Test movie, transforms on several frames, painting inside a selection, lining up copies, simple buttons, round hit areas, SVG gradients and text, brush tips and textures, curved joins with real holes, SVG masks and tweens, lip sync from speech, SVG effect filters, Lottie shapes, AIFF and AU sound, SVG clips and masks, the timeline from the keyboard, the talking sample, the manual's pictures, packing unused drawings and undo steps in big projects, Simple mode, My animations, the quick brush panel and frame menu, finger-tap undo and redo, the brush and eraser showing only their size circle, the timeline marks for keyframes, blank keyframes and filled and empty frames, see-through layers and Layer properties, the double-tap frame menu, dragging keyframes and blank keyframes, the onion skin on the frame strip, the web version waiting to update until the work is stored, the Lasso and Select tools (freehand, polygon, magnetic, oval, wand, adding and cutting out, handles, growing, feathering, filling, new layers, finding the layer, picking vector lines, the buttons beside a selection with distort and warp), one tap and double tap on tools, the timeline menu and Timeline settings, blank keyframes that own their frames, the Settings sheet and the Simple | Full switch, the Back button, palm rejection, showing packed drawings without unpacking, a 1,500-frame timeline's speed, the tour and safe saving. It quits with exit code 0 when everything passed. Run it before making a new installer. The checks are in `tests/selftest.js`.
+<!-- /build -->
+
 ## Android and iOS apps
 
 The same app also runs on Android and iOS tablets and phones.
+
+<!-- build -->
+It is wrapped with [Capacitor](https://capacitorjs.com). The project files are in `android/` and `ios/`.
+<!-- /build -->
 
 **On a touch screen:**
 - Draw with a finger or a stylus (pen pressure works with a stylus that reports it).
@@ -23,7 +74,7 @@ The same app also runs on Android and iOS tablets and phones.
 - Press and hold for the menus that a right-click opens on a computer.
 - Buttons, fields and tools are bigger, so they're easier to tap.
 - On a phone (a screen narrower than 900 px), the Properties panel starts hidden: the **⟨ Properties** tab on the right edge slides it over the canvas. The tools start as one column.
-- **Exports:** on Android, videos and pictures go to your gallery (the *Animation* album); everything else goes to *Documents/Animation*. On iPhone and iPad they go to the app's folder in *Files*. The share sheet opens too, to send them to Drive, a messenger or another app.
+- **Exports:** on Android, videos and pictures go to your gallery (the *Animation* album); everything else goes to *Documents/Animation*. On iPhone and iPad they go to the app's folder in *Files*. When it is done, the app plays what you made, with **Share…** to send it to Drive, a messenger or another app.
 - **Save** puts the project in *Documents/Animation* under the animation's name; saving again replaces it. **Open** and **Import** use the device's file picker.
 - **Backups:** see *Keeping your animations safe* below.
 - Keyboard shortcuts work with a keyboard attached.
@@ -35,7 +86,61 @@ The same app also runs on Android and iOS tablets and phones.
 
 Tablets work best. On a phone everything is there, but it is a small space for animating.
 
+<!-- build -->
+**Building the Android app** (Windows, Mac or Linux) needs Java 21 and the Android SDK (platform 37, build tools 37, platform-tools). Tell Gradle where the SDK is in `android/local.properties` (`sdk.dir=...`), then run:
+
+```
+npm run android:apk
+```
+
+That copies the web files into `mobile-www/`, updates the Android project and builds a test version, `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+`npm run android:release` builds the **release** version: smaller (about 2.3 MB), optimised, not debuggable, and signed with your release key. It makes `android/app/build/outputs/apk/release/app-release.apk` (install it on a device like any APK) and `android/app/build/outputs/bundle/release/app-release.aab` (the file Google Play asks for). Copies are in `release/` as `Animation-1.0.0-android.apk` and `Animation-1.0.0-android-play.aab`.
+
+**The release key** is a `.jks` file kept outside the project; `android/keystore.properties` (which the build reads) says where it is and holds its password. **Back up both files somewhere safe.** Every update of the app must be signed with the same key, or Android refuses to install it over the old one (and Google Play refuses the update). Never share them or put them in a public repository; `android/.gitignore` keeps them out. To publish on Google Play you also need a Google Play developer account.
+<!-- /build -->
+
+<!-- build -->
+**On iPhone and iPad without a Mac: the web app.** The app can be installed straight from Safari:
+1. Put the `mobile-www/` folder (made by `npm run mobile:sync` or `node tools/mobile-www.js`) on any web host with an https address: GitHub Pages, Netlify, Cloudflare Pages or your own site.
+2. On the iPhone or iPad, open that address in **Safari**, tap **Share** (the square with an arrow), then **Add to Home Screen**.
+3. The app now has its own icon and opens full screen, like an app. After the first start it works offline too: the app keeps its files on the device. When it is online it always opens the newest version, and while it stays open it checks for a new one every 5 minutes (and when you come back to it). It switches over by itself once your work is autosaved and you have stopped for 20 seconds, or the app is in the background, never mid-stroke, during playback or with a dialog open. Your work comes back at the same frame and layer, and a message says it was updated.
+
+It is online at **https://ablerai10ar.github.io/freeframe-animator/** (GitHub Pages, from the repository *ablerai10ar/freeframe-animator*, which holds only the web app; its local copy is the `freeframe-web` folder next to this one). To publish a new version: run `node tools/mobile-www.js`, copy the contents of `mobile-www/` into `freeframe-web/` (keep its `.git` folder and `.nojekyll`; take the parts between the `build` marks out of its `README.md`), then in `freeframe-web` run `git add -A`, `git commit -m "New version"` and `git push`. Copies that are open or installed switch to the new version by themselves within about 5 minutes (GitHub Pages can take a minute or two to publish it first).
+<!-- /build -->
+
 Your work is kept on the device by the autosave. **Save** and **Export** download the file; Safari asks where to put it (*Files*, iCloud Drive…). This also works on Android (Chrome: **Install app**) and on computers. Safari may clear a web app's stored data if it isn't opened for several weeks, so save your projects as files.
+
+<!-- build -->
+**Building the iOS app** needs a Mac with Xcode. On the Mac, in this folder: `npm install`, then `npx cap sync ios` and `npx cap open ios`. In Xcode, pick your team (an Apple ID is enough to try it on your own iPhone or iPad), then Run. For the App Store you need an Apple developer account.
+
+To change the logo, edit the shapes or colours in `tools/logo.js`, run `npm run logo`, then `python tools/mobile-icons.py` for the Android, iOS and web app icons and start screens. `npm run mobile:sync` copies the web files into both projects after changes to the app.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `index.html` | The page layout: menus, toolbar, canvas, timeline |
+| `styles.css` | Colors and layout |
+| `app.js` | The app: drawing tools, layers, timeline, playback, undo, saving |
+| `gif.js` | A small built-in GIF encoder used when exporting an animated GIF |
+| `privacy.html` | The privacy policy, shown in the app and on the web |
+| `video.js` | Video export: H.264 encoding plus a small built-in MP4 writer, with a WebM fallback |
+| `desktop/main.js` | Desktop app: the window, menus, saving and opening files |
+| `desktop/icon.png` | The desktop app icon |
+| `icons/logo.svg`, `icons/logo-full.svg`, `icons/logo-full-dark.svg` | The logo: the icon, and the icon with the name for light and dark backgrounds (also as `.png`) |
+| `tools/logo.js` | Draws the logo files: `npm run logo` |
+| `desktop/preload.js` | The few desktop features the page is allowed to use |
+| `package.json` | Desktop app settings: how to start it, test it and build the installer |
+| `tests/selftest.js` | The checks `npm test` runs inside the app |
+| `docs/manual/` | The pictures in this manual |
+| `android/`, `ios/` | The Android and iOS app projects (Capacitor) |
+| `capacitor.config.json` | The mobile apps' name, id and web folder |
+| `tools/mobile-www.js` | Copies the web files into `mobile-www/` for the mobile apps and the installable web app |
+| `manifest.webmanifest`, `sw.js`, `icons/` | Make the web app installable (Add to Home Screen) and work offline |
+| `tools/mobile-icons.py` | Makes the mobile app icons and start screens |
+| `tools/shots.js` | Takes those pictures from the real app: `npm run shots` (run it again after the look changes) |
+<!-- /build -->
 
 ## Keeping your animations safe
 
@@ -60,6 +165,21 @@ It is **one payment** through Google Play, not a subscription. Try to use one of
 What an animation already has always keeps working in the free version: one with more layers, a camera or bones opens, plays, can be edited and exported. The computer version has everything.
 
 **The web version is a demo** of the app: the same tools with the limits above, and exports up to 1280 pixels (HD), also without a watermark. The **Demo** label tells what the full version has. Saving, opening and backups work as usual, so your animations can move to the app: *Back up all animations* in the demo, then *Restore from a backup…* in the app.
+
+<!-- build -->
+**Setting up the purchase in Google Play** (Play Console, once; the app asks for the product id `full_version`):
+
+1. Set up a payments profile (Settings → Payments profile), so Google can pay you.
+2. Upload `Animation-1.0.0-android-play.aab` to a testing track first. Products can only be made once an app with billing has been uploaded.
+3. Monetize with Play → Products → One-time products → Create. Product ID: `full_version` (exactly this; it can't be changed later). Give it a name, a description and a price, then **activate** it.
+4. Monetize with Play → Monetization setup → Licensing: copy the long key into `LICENSE_KEY` in `AnimationStore.java` and build again. Purchases then only count when Google has signed them.
+5. Settings → License testing: add the Google accounts of your testers. They can buy without being charged, and choose a payment that is approved, declined or slow.
+6. Install the app from the testing track (not the `.apk` by hand), buy it, refund it in Order management, and check that it locks and unlocks.
+
+When the app is on Google Play, put its address in `STORE_URL` in `app.js`: the web demo then has a *Get it on Google Play* button. `DEMO` decides where the demo limits apply (only on a real web address, not on this computer).
+
+The limits are in `app.js` (`FREE_LAYERS`, `FREE_SIZE`, `PRO`), the Google Play part in `AnimationStore.java`.
+<!-- /build -->
 
 ## Reporting a problem, and privacy
 
@@ -89,11 +209,11 @@ A clean screen with just what you need to draw and animate. The **Simple | Full*
 
 ![Simple mode: the tool rail on the left, the canvas, the frame strip along the bottom and the layers sheet](docs/manual/simple.png)
 
-- **My animations** (the home screen): every animation you make is kept on the device as a picture tile, newest first. Tap a tile to open it, **New animation** to start one (Wide, Tall, Square or Small, at 8, 12 or 24 frames a second), and ⋯ (or press and hold) to rename, duplicate or delete. ☰ → *My animations* and the **Back** button (Android) bring you back here; your work is kept as you go, so there is nothing to save. ⋯ at the top opens a file, the samples or the Full interface.
+- **My animations** (the home screen): every animation you make is kept on the device as a picture tile, newest first. The tiles play a short preview. Tap a tile to open it, **New animation** to start one (Wide, Tall, Square or Small, at 8, 12 or 24 frames a second), and ⋯ (or press and hold) to rename, duplicate or delete. ☰ → *My animations* and the **Back** button (Android) bring you back here; your work is kept as you go, so there is nothing to save. ⋯ at the top opens a file, the samples or the Full interface.
 
 ![My animations: the home screen with a New animation tile and two animations](docs/manual/home.png)
 
-- **Tool rail** (left): brush, pencil, eraser, fill, lasso, move, text, shapes (line, rectangle, ellipse, polygon or star) and pick colour. Tap the **brush, pencil or eraser a second time** for the quick panel: ready-made brushes (ink pen, marker, sketch, chalk and more), size, opacity and smoothing, with a preview; *More settings…* opens everything. Tap fill or text a second time for all their settings.
+- **Tool rail** (left): brush, pencil, eraser, fill, lasso, move, text, shapes (line, rectangle, ellipse, polygon or star) and pick colour. Tap the **brush, pencil or eraser a second time** for the quick panel: ready-made brushes with a picture of each, size, opacity, smoothing and natural lines, with a preview; *More settings…* opens everything. Tap fill or text a second time for all their settings.
 
 ![The quick brush panel](docs/manual/brushpanel.png)
  The **colour circle** opens a palette with your recent colours and a full colour picker; the **slider** sets the size.
@@ -137,7 +257,7 @@ Sizes, folded panels, and hidden panels are remembered for next time.
 
 **+ Folder** groups layers, for example all the parts of one character.
 
-- If the current layer is a plain layer, the new folder is made around it. A layer inside a folder is shown indented under the 📁 folder row.
+- If the current layer is a plain layer, the new folder is made around it. A layer inside a folder is shown indented under the folder row.
 - **Hide** or **lock** a folder to hide or lock everything in it. Click **▾ / ▸** to open or close the folder in the timeline.
 - **▲ ▼** move a layer within its folder. At the top or bottom of a folder, the layer steps out of it, and a layer next to an open folder steps into it. With a folder selected, ▲ ▼ move the whole folder and everything in it.
 - **+ Layer** with a layer inside a folder selected adds the new layer to that folder.
@@ -150,7 +270,7 @@ Click the small icon next to a layer's name to switch between its three types:
 | Icon | Type | What it does |
 |---|---|---|
 | ▭ | Normal | A regular layer |
-| 📐 | Guide | Shown while you work but left out of every export. Use it for sketches, reference pictures and layout lines. |
+| ◺ | Guide | Shown while you work but left out of every export. Use it for sketches, reference pictures and layout lines. |
 | ◐ | Mask | The layers under it show only where the mask has paint, like looking through a window. Its own drawing isn't exported. Masked layers are indented with ↳ under it. |
 
 - **Making a mask** locks it and the layer under it, so you see the mask straight away.
@@ -208,6 +328,9 @@ Settings:
 Frames that look exactly like the frame before are joined into one longer frame in GIF, WebP, APNG and the web page, so held drawings don't make the file bigger. Guide layers are never exported. Sound is added only when exporting the whole animation.
 
 Tweens can also use **Custom curve (draw it)**. A small graph appears in the Motion tween panel: drag its two round handles to shape the movement. Left to right is time, bottom to top is how far it has moved. Dragging a handle above the box makes it overshoot, below the box makes it pull back first. The **Smooth**, **Slow start**, **Slow end** and **Overshoot** buttons set a ready-made curve.
+
+
+While something is exported, a box shows how far it is; **Cancel** stops it. On phones and in Simple mode the finished video, GIF or picture is then shown and plays, with **Share…**.
 
 ## Video export
 
@@ -276,7 +399,7 @@ Click **Document…** (Ctrl+J) to change the stage size, background colour and f
 - **Play range:** select some frames, then right-click → *Play only these frames*. Playback (and Loop) then stays inside those frames, which are shaded blue in the ruler. Right-click → *Play every frame* clears it. Exports always use every frame.
 - **Timeline zoom:** the ⇤⇥ and ⇠⇢ buttons, or Ctrl+mouse wheel over the frames, make frames narrower or wider. The setting is remembered.
 - **The timeline toolbar:** over the layer column, buttons for a new layer, vector layer and folder, delete, and move up or down. Then the **current frame**, the **time** and the **frame rate**: type in the frame or time box (for example *37*, or *1.5* seconds) to go there. Then playback (first, previous, play, next, last, loop), the frame buttons (insert frame, keyframe and blank keyframe, remove frame, motion tween, shape tween), onion skin and its settings, add sound and hear sound, and at the right the frame width and the stage zoom. Every button says what it does when you point at it.
-- **Layer column:** each layer shows its type, name, colour, and a dot under 👁 (shown; ✕ when hidden) and 🔒 (unlocked; a lock when locked). Click the 👁, 🔒 or ▢ heading at the top to show or hide, lock or unlock, or outline every layer at once.
+- **Layer column:** each layer shows its type, name, colour, and a dot under the eye (shown; ✕ when hidden) and the lock (unlocked; a lock when locked). Click the eye, lock or ▢ heading at the top to show or hide, lock or unlock, or outline every layer at once.
 - **How frames look:** a filled dot is a keyframe with a drawing, a hollow circle an empty keyframe (every new layer starts with one), a small rectangle the end of a span. Frames inside a layer are lighter; frames after its end are darker.
 - **Onion skin range:** with *Onion skin* on, a grey band over the frame numbers shows which frames are drawn faintly. Drag its blue handle (left) to show more or fewer frames before, and its green handle (right) for frames after, up to 30 each. Double-click a handle to go back to 1.
 - **Onion skin settings:** the ⚙ next to *Onion skin* sets the same numbers, their colours, the strength, whether frames further away fade, and whether to show only the current layer.
@@ -449,8 +572,10 @@ Each point of the drawing follows the bones nearest to it, so the drawing bends 
 - **Transform** (Properties, with the Points, Select, Move or Free transform tool): width and height %, *Keep the shape*, rotation and skew for exactly what you have picked: picked vector lines, every line on the frame, a painted drawing, a selection or a symbol copy. **Apply**, **Apply to a copy** (vector lines and symbol copies), and ⇋ ⇵ to flip.
 - **Info** (Properties): the pointer's X and Y, the colour under the pointer and its opacity, and the size of what is picked.
 - **Frame picker…** (Symbol copy panel): thumbnails of every frame of the symbol; click one and the copy shows that frame from the current frame on.
-- **Brush tip and texture** (Properties → Brush and eraser, paint layers): *Tip roundness* below 100% makes a flat tip, like a calligraphy nib, turned by *Tip angle*. *Texture* paints through a paper texture: grain (charcoal, pastel), canvas weave or spray. The eraser uses the texture too.
-- **Brush library** (Properties → Brush and eraser): ready-made brushes (ink pen, marker, sketch, chalk, calligraphy, flat nib, charcoal, spray, oil on canvas, swell, dashed, dotted, wavy), each with a preview. Click one to use it. **+ Save** keeps the current settings as a brush of your own; right-click one of yours to remove it.
+- **Natural lines** (Properties → Brush and eraser, or the quick brush panel): a finger and a mouse have no pressure, so the app works it out: lines are thinner where you move fast and run out at both ends, like a pen's. A tap is a full dot. A stylus uses its own pressure. Turn it off for lines of one width. Curves are drawn smoothly through the points, and the brush is as you left it the next time.
+- **Soft edge** blurs the edge of the tip, like an airbrush (paint layers).
+- **Brush tip and texture** (Properties → Brush and eraser, paint layers): *Tip roundness* below 100% makes a flat tip, like a calligraphy nib, turned by *Tip angle*. *Texture* paints through a paper texture: grain (charcoal, pastel), canvas weave, spray, or dry bristles that follow the line and run out of paint. The eraser uses the texture too.
+- **Brush library** (Properties → Brush and eraser): 19 ready-made brushes (ink pen, brush pen, fine liner, pencil sketch, marker, highlighter, airbrush, soft shading, charcoal, dry brush, chalk, spray, oil on canvas, calligraphy, flat nib, swell, dashed, dotted, wavy), each with a preview. Click one to use it. **+ Save** keeps the current settings as a brush of your own; right-click one of yours to remove it.
 
 ## Free transform and Gradient transform
 
@@ -527,7 +652,7 @@ Click **Import** (Ctrl+R), or drop files onto the stage. Everything goes in at t
 - **As frames on a new layer:** they are exported, and you can paint on them.
 - Tick *Bring in its sound too* to add the video's sound at the same frame.
 
-Reference layers have a 🎞 mark in the timeline. They show while you work and are never exported. Right-click one and choose *Reference opacity…* to make it stronger or fainter. To trace on it, unlock it, or draw on the layer above.
+Reference layers have a picture mark in the timeline. They show while you work and are never exported. Right-click one and choose *Reference opacity…* to make it stronger or fainter. To trace on it, unlock it, or draw on the layer above.
 
 Pictures bigger than the stage are shrunk to fit. An SVG file brought in any way except *As vector lines* comes in as a picture.
 
@@ -659,7 +784,7 @@ The start screen opens when the app starts (untick *Show this when the app start
 
 ## Screen readers
 
-Every button, field and list has a name a screen reader can say: buttons that only show a symbol (▶, ⟲, 👁) take their name from their tooltip, colour swatches say their colour, and each dialog is named by its heading. The status line at the bottom is announced when it changes. The canvas is drawn for the mouse and pen.
+Every button, field and list has a name a screen reader can say: buttons that only show a symbol (▶, ⟲, the eye) take their name from their tooltip, colour swatches say their colour, and each dialog is named by its heading. The status line at the bottom is announced when it changes. The canvas is drawn for the mouse and pen.
 
 The **timeline grid** works from the keyboard: press Tab until it is outlined, then:
 - **,** and **.** go to the previous/next frame. With the timeline focused, **Alt+Left/Right** do too, **Alt+Up/Down** go to the layer above/below, **Home/End** to the first/last frame.
@@ -710,7 +835,7 @@ The **?** button (and the desktop app's Help menu) has:
 
 **History** (a panel on the right) lists every step you can undo. Click a step to go straight back to it; the steps after it turn grey, and clicking one of those redoes up to there. Doing something new clears the grey steps, as with Undo.
 
-**Preferences** (the ⚙ button, or Ctrl+,) has:
+**Preferences** (the sliders button, or Ctrl+,) has:
 - **Theme:** dark or light.
 - **Interface size:** 90% to 130%. The panels, timeline and dialogs get bigger or smaller; the canvas keeps its own zoom.
 - **Larger text** for the panels.
