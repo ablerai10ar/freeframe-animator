@@ -1125,7 +1125,8 @@
 
   // ---------- Project ----------
   function newProject(w, h, bg, fps) {
-    if (galReady && !galOpening) setGalleryCurrent(null, '');
+    if (galReady && !galOpening) { setGalleryCurrent(null, ''); histFreshCur = true; }
+    if (galReady) histForget(); // a new project: the stored undo steps of the one before are not its own
     projectToken = Math.random();
     state.w = w; state.h = h; state.bg = bg; state.fps = fps;
     state.frameCount = 1; state.frame = 0; state.layer = 0;
@@ -1159,8 +1160,9 @@
   function commit(action) {
     action.do();
     undoStack.push(action);
-    if (!grouping) while (undoStack.length > MAX_HISTORY) undoStack.shift();
+    if (!grouping) while (undoStack.length > MAX_HISTORY) { undoStack.shift(); if (hist) hist.shifted = true; }
     redoStack = [];
+    histNote(action.label);
     markDirty();
     refresh();
   }
@@ -1172,7 +1174,7 @@
     const acts = undoStack.splice(n);
     if (!acts.length) return;
     undoStack.push({ label, do() { acts.forEach(a => a.do()); }, undo() { acts.slice().reverse().forEach(a => a.undo()); } });
-    if (!grouping) while (undoStack.length > MAX_HISTORY) undoStack.shift();
+    if (!grouping) while (undoStack.length > MAX_HISTORY) { undoStack.shift(); if (hist) hist.shifted = true; }
     refresh();
   }
   var grouping = 0;
@@ -1181,15 +1183,15 @@
     if (sel && !selDrag && !marquee) { undoSelection(); return; } // the floating piece first
     if (busy()) return;
     const a = undoStack.pop();
-    if (!a) return;
-    a.undo(); redoStack.push(a); markDirty(); refresh();
+    if (!a) { if (canHistBack()) histStep(-1); return; } // no step of this session left: on to the stored ones (also after a restart)
+    a.undo(); redoStack.push(a); histNote('Undo: ' + a.label); markDirty(); refresh();
     setStatus(`Undo: ${a.label}`);
   }
   function redo() {
     if (busy()) return;
     const a = redoStack.pop();
-    if (!a) return;
-    a.do(); undoStack.push(a); markDirty(); refresh();
+    if (!a) { if (canHistFwd()) histStep(1); return; }
+    a.do(); undoStack.push(a); histNote('Redo: ' + a.label); markDirty(); refresh();
     setStatus(`Redo: ${a.label}`);
   }
   // History panel: jump straight to any step, back or forward.
@@ -1207,10 +1209,11 @@
   function renderHistory() {
     const list = $('histList');
     if (!list) return;
-    const sig = [undoStack.length, redoStack.length, undoStack[undoStack.length - 1], redoStack[redoStack.length - 1]];
+    const back = canHistBack() ? hist.list[hist.base - 1] : null; // a stored step before this session's (see "Undo history that survives a restart")
+    const sig = [undoStack.length, redoStack.length, undoStack[undoStack.length - 1], redoStack[redoStack.length - 1], back ? back.n : 0];
     if (histSig && sig.every((v, i) => v === histSig[i])) return;
     histSig = sig;
-    const items = [{ label: undoStack.length >= MAX_HISTORY ? '… (older steps are forgotten)' : 'Start' }]
+    const items = [{ label: undoStack.length >= MAX_HISTORY ? '… (older steps are forgotten)' : back ? `Start (Undo goes on to ${new Date(back.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${back.label})` : 'Start' }]
       .concat(undoStack, redoStack.slice().reverse());
     const cur = undoStack.length;
     list.innerHTML = '';
@@ -6239,8 +6242,8 @@
     updateCamPanel();
     updateInstPanel();
     if (!state.playing) renderLibrary();
-    $('btnUndo').disabled = !undoStack.length;
-    $('btnRedo').disabled = !redoStack.length;
+    $('btnUndo').disabled = !undoStack.length && !canHistBack(); // (stored steps count too: see "Undo history that survives a restart")
+    $('btnRedo').disabled = !redoStack.length && !canHistFwd();
     renderHistory();
     renderScenes();
     $('btnDelFrame').disabled = state.frameCount <= 1;
@@ -12781,6 +12784,7 @@
     if (galReady && !galOpening && !opt.parseOnly && !opt.same) {
       await parkCurrent(); // what is on screen is kept before something else takes its place
       setGalleryCurrent(null, ''); // opened from somewhere else: not one of My animations (yet)
+      histForget(); histFreshCur = true; // and its stored undo steps are not this project's
     }
     if (!data || data.app !== APP_ID || !Array.isArray(data.layers) || !data.layers.length) {
       throw new Error('Not an Animation project file (.ffa)');
@@ -13142,7 +13146,11 @@
     };
     return p;
   });
-  const galBinPurge = id => dbRun('readwrite', st => { st.delete('bin-proj:' + id); st.delete(IDBKeyRange.bound(`ver:${id}:`, `ver:${id}:￿`)); return st.delete('bin-meta:' + id); });
+  const galBinPurge = id => dbRun('readwrite', st => { // for good: with its earlier versions and its stored undo steps
+    st.delete('bin-proj:' + id); st.delete(IDBKeyRange.bound(`ver:${id}:`, `ver:${id}:￿`));
+    st.delete(IDBKeyRange.bound(`hist:${id}:`, `hist:${id}:￿`)); st.delete(IDBKeyRange.bound(`hb:${id}:`, `hb:${id}:￿`));
+    return st.delete('bin-meta:' + id);
+  });
   async function galBinSweep() { // what has been in the bin longer than 30 days goes for good
     const now = Date.now();
     for (const m of await galBinList().catch(() => [])) if (now - (m.deletedAt || 0) > BIN_DAYS * 864e5) await galBinPurge(m.id).catch(() => {});
@@ -13445,18 +13453,26 @@
   }
   async function autosaveRun() {
     const seq = changeSeq, token = projectToken, gid = galleryId, gname = galleryName;
+    const pk = gid || 'cur', labels = histLabels.splice(0); // the undoable changes since the last checkpoint: they belong to this save
     showAutosave('saving');
     try {
       const meta = gid ? galMetaNow(gid, gname) : null, data = await autosaveData();
+      let hn; // the checkpoint this saved state is equal to: written with the work, so a restart knows where in the history it is
       const write = async () => {
+        if (hn === undefined) {
+          hn = hist && hist.pk === pk ? hist.at : null;
+          if (labels.length) { try { hn = await histRecord(pk, data, labels); } catch (err) { noteError('history: ' + (err && err.message || err)); if (/quota/i.test(`${err && err.name} ${err && err.message}`)) throw err; } }
+        }
         // the work on screen, with the animation it belongs to: at the next start the two can't be mixed up
-        if (projectToken === token) await writeAutosave({ savedAt: Date.now(), data, gid: gid || null, gname: gid ? gname : '' });
-        if (gid) { await galPut(gid, meta, data); if (galleryId === gid && projectToken === token) galKept = gid + ':' + seq; } // and in My animations
+        if (projectToken === token) await writeAutosave({ savedAt: Date.now(), data, gid: gid || null, gname: gid ? gname : '', hn });
+        if (gid) { meta.hn = hn; await galPut(gid, meta, data); if (galleryId === gid && projectToken === token) galKept = gid + ':' + seq; } // and in My animations
       };
       try { await write(); } catch (err) {
         if (freedSpace || !/quota/i.test(`${err && err.name} ${err && err.message}`)) throw err;
-        freedSpace = true; // the device is full: the earlier versions make room, once, and the save is tried again
+        freedSpace = true; // the device is full: the earlier versions and the stored undo steps make room, once, and the save is tried again
         await dropAllVersions();
+        await dbRun('readwrite', st => { st.delete(IDBKeyRange.bound('hist:', 'hist:￿')); st.delete(IDBKeyRange.bound('hb:', 'hb:￿')); });
+        hist = null; hn = null;
         await write();
       }
       if (projectToken !== token) return; // another project is on screen now: its own saves keep the count
@@ -13466,6 +13482,7 @@
       autosaveErrorShown = false;
     } catch (err) {
       if (projectToken !== token) { noteError('autosave (project left): ' + (err && err.message || err)); return; }
+      if (hn === undefined && labels.length) histLabels.unshift(...labels); // no checkpoint was made: the next save makes it
       showAutosave('error', err);
       if (!autosaveErrorShown) {
         autosaveErrorShown = true;
@@ -13480,6 +13497,118 @@
     }
   }
 
+  // ---------- Undo history that survives a restart ----------
+  // The steps Undo keeps while the app is open are made of live objects and can't be stored. What is stored
+  // instead is the animation itself after each autosave that followed an undoable change: a checkpoint.
+  //   'hist:<project>:<number>'  { n, t, label, ids, snap }   the project, with each drawing and sound named by an id
+  //   'hb:<project>:<id>'        the drawing (PNG) or the sound: stored once, however many checkpoints use it
+  // The newest 30 are kept for each animation. Undo first takes back the steps of this session; when there are
+  // none left (also right after a restart), it goes on to the checkpoint before, and Redo comes forward again.
+  // The steps are the saved states in the order they were saved, so nothing made is ever skipped.
+  const HIST_MAX = 30;
+  const histIds = new WeakMap();
+  var histCount = 0, hist = null, histLabels = [], histFreshCur = false, histHint = null, histBusy = false; // (var: the Undo buttons ask about these before this line is reached)
+  const histPk = () => galleryId || 'cur'; // work that is in no list shares one history; it is cleared when another such project starts
+  const histKey = (pk, n) => `hist:${pk}:${String(n).padStart(9, '0')}`;
+  const histRange = pk => IDBKeyRange.bound(`hist:${pk}:`, `hist:${pk}:￿`), hbRange = pk => IDBKeyRange.bound(`hb:${pk}:`, `hb:${pk}:￿`);
+  const histIdOf = o => { let id = histIds.get(o); if (!id) { id = Date.now().toString(36) + (++histCount).toString(36) + Math.random().toString(36).slice(2, 5); histIds.set(o, id); } return id; };
+  function histNote(label) { if (autosaveOn) histLabels.push(label || 'Change'); } // an undoable change was made: the next autosave keeps a checkpoint
+  // The autosave's data with every drawing and sound replaced by its id, and the list of what those ids stand for
+  function histPack(data) {
+    const parts = new Map();
+    const lay = l => ({ ...l, cels: l.cels.map(c => { if (!(c instanceof Blob)) return c; const id = histIdOf(c); parts.set(id, c); return { b: id }; }) });
+    const snd = s => { if (!s || !s.bytes) return s; const id = histIdOf(s.bytes), o = { ...s, s: id }; delete o.bytes; parts.set(id, s.bytes); return o; };
+    const scene = x => ({ ...x, layers: x.layers.map(lay), sounds: (x.sounds || []).map(snd) });
+    return { snap: { ...scene(data), scenes: data.scenes ? data.scenes.map(scene) : undefined, symbols: (data.symbols || []).map(s => ({ ...s, layers: s.layers.map(lay) })) }, parts };
+  }
+  async function histUnpack(pk, snap) {
+    const ids = new Set(), seeL = l => l.cels.forEach(c => { if (c && c.b) ids.add(c.b); }), seeS = x => { x.layers.forEach(seeL); (x.sounds || []).forEach(s => { if (s && s.s) ids.add(s.s); }); };
+    seeS(snap); (snap.scenes || []).forEach(seeS); (snap.symbols || []).forEach(s => s.layers.forEach(seeL));
+    const got = new Map();
+    await dbRun('readonly', st => { ids.forEach(id => { const r = st.get(`hb:${pk}:${id}`); r.onsuccess = () => { if (r.result) got.set(id, r.result); }; }); });
+    if (got.size !== ids.size) throw new Error('part of this earlier step is no longer stored');
+    const lay = l => ({ ...l, cels: l.cels.map(c => (c && c.b ? got.get(c.b) : c)) });
+    const snd = s => { if (!s || !s.s) return s; const o = { ...s, bytes: got.get(s.s) }; delete o.s; return o; };
+    const scene = x => ({ ...x, layers: x.layers.map(lay), sounds: (x.sounds || []).map(snd) });
+    return { ...scene(snap), scenes: snap.scenes ? snap.scenes.map(scene) : undefined, symbols: (snap.symbols || []).map(s => ({ ...s, layers: s.layers.map(lay) })) };
+  }
+  // The stored history of the project on screen. base: the checkpoint the state at the bottom of this session's
+  // undo steps is equal to (-1: none). at: the number of the checkpoint the saved state is equal to.
+  async function histOpen(pk = histPk()) {
+    if (hist && hist.pk === pk) return hist;
+    if (pk === 'cur' && histFreshCur) { // another project that is in no list: the history of the one before it goes
+      histFreshCur = false;
+      await dbRun('readwrite', st => { st.delete(histRange('cur')); st.delete(hbRange('cur')); });
+    }
+    const rows = await dbRun('readonly', st => st.getAll(histRange(pk)));
+    const list = rows.filter(r => r && r.n > 0 && r.snap).map(r => ({ n: r.n, t: r.t || 0, label: r.label || 'Change', ids: Array.isArray(r.ids) ? r.ids : [] }));
+    const hint = histHint && histHint.pk === pk ? histHint.hn : null;
+    let base = hint != null ? list.findIndex(e => e.n === hint) : -1;
+    if (base < 0) base = list.length - 1;
+    const H = { pk, list, base, at: base >= 0 ? list[base].n : null, shifted: false, next: list.length ? list[list.length - 1].n + 1 : 1, stored: new Set(list.flatMap(e => e.ids)) };
+    if (histPk() === pk) hist = H;
+    return H;
+  }
+  function histForget() { hist = null; histLabels = []; } // another project is on screen
+  // A new checkpoint for what the autosave just read. Returns its number; the autosave writes that with the work.
+  async function histRecord(pk, data, labels) {
+    const H = await histOpen(pk);
+    const { snap, parts } = histPack(data), ids = [...parts.keys()], n = H.next++;
+    const label = labels.length === 1 ? labels[0] : `${labels.length} changes: ${[...new Set(labels)].slice(0, 3).join(', ')}${new Set(labels).size > 3 ? '…' : ''}`;
+    const entry = { n, t: Date.now(), label, ids };
+    const gone = H.list.length + 1 > HIST_MAX ? H.list.slice(0, H.list.length + 1 - HIST_MAX) : [];
+    const kept = H.list.slice(gone.length).concat(entry), live = new Set(kept.flatMap(e => e.ids));
+    await dbRun('readwrite', st => {
+      ids.forEach(id => { if (!H.stored.has(id)) st.put(parts.get(id), `hb:${pk}:${id}`); });
+      st.put({ ...entry, snap }, histKey(pk, n));
+      gone.forEach(e => st.delete(histKey(pk, e.n)));
+      H.stored.forEach(id => { if (!live.has(id)) st.delete(`hb:${pk}:${id}`); }); // drawings no kept checkpoint uses any more
+    });
+    H.list = kept; H.stored = live; ids.forEach(id => H.stored.add(id));
+    H.base = H.base - gone.length; if (H.base < 0) H.base = -1;
+    H.at = n;
+    return n;
+  }
+  // Stored steps can be used when the state on screen is exactly a checkpoint: no step of this session is left to
+  // take back, and none was forgotten for being too old (then the bottom of the steps is no longer a known state).
+  function histHere() { return !!(hist && hist.pk === (galleryId || 'cur') && !hist.shifted && !undoStack.length && !histBusy); }
+  function canHistBack() { return histHere() && hist.base > 0; }
+  function canHistFwd() { return histHere() && !redoStack.length && hist.base >= 0 && hist.base < hist.list.length - 1; }
+  // One stored step back (-1) or forward (1): the animation as it was saved then takes the place of the one on screen
+  async function histStep(dir) {
+    if (!(dir < 0 ? canHistBack() : canHistFwd())) return false;
+    histBusy = true;
+    try {
+      await autosaveNow(); // what is on screen now is kept first, with its own checkpoint if it changed
+      const pk = histPk(), H = hist;
+      if (!H || H.pk !== pk) return false;
+      const to = H.base + dir;
+      if (to < 0 || to >= H.list.length) return false;
+      const rec = await dbRun('readonly', st => st.get(histKey(pk, H.list[to].n)));
+      if (!rec || !rec.snap) return false;
+      const data = await histUnpack(pk, rec.snap);
+      const area = $('stageArea'), view = { z: state.zoom, x: area.scrollLeft, y: area.scrollTop, w: state.w, h: state.h };
+      stopPlay(); commitText(); if (sel) dropSelection();
+      const wasOpening = galOpening;
+      galOpening = true;
+      try { await loadProjectData(data, { same: true }); } finally { galOpening = wasOpening; }
+      undoStack = []; redoStack = [];
+      if (view.w === state.w && view.h === state.h) { setZoom(view.z); area.scrollLeft = view.x; area.scrollTop = view.y; } // the same view, not fitted again
+      hist = H; H.base = to; H.at = H.list[to].n; H.shifted = false; histLabels = [];
+      dirty = true; updateTitle();
+      noteChange(); // the autosave now holds this step (no new checkpoint: nothing was made)
+      refresh();
+      const e = H.list[to];
+      const say = `${dir < 0 ? 'Back to' : 'Forward to'} ${new Date(e.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${e.label} (step ${to + 1} of ${H.list.length})`;
+      setStatus(say); if (simpleOn) toast(say, 2600);
+      return true;
+    } catch (err) {
+      noteError('history: ' + (err && err.message || err));
+      setStatus('That earlier step could not be opened: ' + (err && err.message || err));
+      return false;
+    } finally { histBusy = false; refresh(); }
+  }
+  const histDrop = id => dbRun('readwrite', st => { st.delete(histRange(id)); st.delete(hbRange(id)); });
   // Nearly out of room: said once, while there is still time to export or delete something
   let storageWarned = false;
   async function storageCheck() {
@@ -13555,7 +13684,8 @@
     // note of "the animation last open": the two are written at different moments and can disagree after the
     // app was closed in between. (Work stored by an older version has no gid: then the note is all there is.)
     const tagged = !!rec && Object.prototype.hasOwnProperty.call(rec, 'gid');
-    const belongs = () => { if (tagged) setGalleryCurrent(rec.gid || null, rec.gid ? rec.gname || galleryName || 'Animation' : ''); };
+    let broughtBack = false;
+    const belongs = () => { broughtBack = true; if (tagged) setGalleryCurrent(rec.gid || null, rec.gid ? rec.gname || galleryName || 'Animation' : ''); };
     // Work that is turned down or can't be opened is not destroyed: it goes to Recently deleted
     const setAside = async (name) => { try { if (!(tagged && rec.gid)) await stashToBin(rec, name); await clearAutosave(); } catch (e) { noteError('set aside: ' + (e && e.message || e)); } setGalleryCurrent(null, ''); };
     if (hasWork && (simpleWanted() || updatedReload)) { // the simple layout, or back from an update: bring the work back quietly; it is (or becomes) one of My animations
@@ -13600,6 +13730,11 @@
     savedSeq = changeSeq; // what's stored now matches the screen (or there's nothing worth storing)
     autosaveOn = true;
     galReady = true;
+    // the stored undo steps of the work that came back: Undo can go on from where it was left
+    histLabels = [];
+    if (broughtBack) histHint = { pk: histPk(), hn: rec && rec.hn != null ? rec.hn : null }; // at the step it was saved on
+    else if (!galleryId) histFreshCur = true; // a blank canvas: the steps of the work that was not brought back are not its own
+    histOpen().then(() => refresh()).catch(() => {});
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // asks the browser not to clear the animations when space runs low
     setTimeout(autoBackup, 6000);
     setTimeout(() => { galBinSweep().catch(() => {}); storageCheck(); }, 9000);
@@ -17842,6 +17977,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       galOpening = true;
       try { await loadProjectData(rec.data); } finally { galOpening = false; }
       setGalleryCurrent(id, meta ? meta.name : 'Animation');
+      histForget(); histHint = { pk: id, hn: meta && meta.hn != null ? meta.hn : null }; // its own stored undo steps, at the step it was saved on
+      histOpen(id).then(() => refresh()).catch(() => {});
       projectFile = null; dirty = false; updateTitle();
       noteChange(); // the autosave follows the animation now open
       hideHome();
@@ -18058,7 +18195,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssPlay').innerHTML = SVG(SS_ICONS[state.playing ? 'pause' : 'play']);
     $('ssTitle').textContent = `${state.frame + 1} / ${state.frameCount}`;
     $('ssFps').textContent = `${state.fps} fps`;
-    $('ssUndo').disabled = $('ssUndoB').disabled = !undoStack.length; $('ssRedo').disabled = $('ssRedoB').disabled = !redoStack.length;
+    $('ssUndo').disabled = $('ssUndoB').disabled = !undoStack.length && !canHistBack(); $('ssRedo').disabled = $('ssRedoB').disabled = !redoStack.length && !canHistFwd();
     $('ssPaste').disabled = !frameClip;
     barHint();
     { const up = document.body.classList.contains('ss-tl'); $('ssTlPull').classList.toggle('on', up); $('ssTlPull').setAttribute('aria-pressed', up); }
@@ -18190,6 +18327,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();
