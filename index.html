@@ -41,6 +41,7 @@
     </div>
     <span class="autosave" id="autosaveState" title="Your work is kept in this browser automatically">Autosave…</span>
     <input type="file" id="fileInput" accept=".ffa,.json" hidden>
+    <input type="file" id="backupInput" accept=".zip,.ffa" multiple hidden>
     <input type="file" id="importInput" accept="image/*,video/*,.svg,.mp4,.webm,.mov,.m4v" multiple hidden>
   </header>
 
@@ -1069,6 +1070,7 @@
         <select id="pfFinger"><option value="auto">Draws, until a stylus is used</option><option value="on">Always draws</option><option value="off">Moves the view (only the stylus draws)</option></select>
       </label>
       <label class="check pf-native" hidden><input type="checkbox" id="pfAwake"> Keep the screen on while the app is open</label>
+      <label class="check pf-android" hidden><input type="checkbox" id="pfBackup"> Keep backup copies in Documents/Animation/Backups</label>
       <label class="pf-native" hidden>Screen turns
         <select id="pfOrient"><option value="any">Both ways</option><option value="landscape">Landscape only</option><option value="portrait">Portrait only</option></select>
       </label>
@@ -1284,6 +1286,30 @@
         Click the stretch between two keys to choose its curve; with <i>Custom curve</i>, drag the two orange handles.
         Each property has its own curve. The red line is the current frame.</p>
       <menu><button value="ok" class="primary">Done</button></menu>
+    </form>
+  </dialog>
+
+  <dialog id="privacyDialog" class="privacy-dialog">
+    <form method="dialog">
+      <div class="man-head"><h3>Privacy</h3><button value="cancel" title="Close (Esc)">Close</button></div>
+      <iframe id="privacyFrame" title="Privacy policy"></iframe>
+    </form>
+  </dialog>
+
+  <dialog id="reportDialog">
+    <form method="dialog">
+      <h3>Report a problem</h3>
+      <label class="rep-what">What happened? What did you expect?<textarea id="repText" rows="5" maxlength="4000"></textarea></label>
+      <label class="check"><input type="checkbox" id="repMore" checked> Include these details (they help to find the fault)</label>
+      <pre id="repDetails" class="rep-details" tabindex="0"></pre>
+      <p class="hint">Nothing is sent by itself, and your drawings are not included. Reports on the web page can be read by everyone.</p>
+      <div class="rep-go">
+        <button type="button" id="repEmail" class="primary">Email</button>
+        <button type="button" id="repShare">Share…</button>
+        <button type="button" id="repCopy">Copy</button>
+        <button type="button" id="repPage">Open the web page</button>
+      </div>
+      <menu><button value="cancel">Close</button></menu>
     </form>
   </dialog>
 

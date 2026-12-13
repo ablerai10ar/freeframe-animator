@@ -2,6 +2,12 @@
 (function () {
   'use strict';
 
+  const APP_VERSION = '1.0.0';
+  // The last few errors, kept only on this device, for "Report a problem"
+  const recentErrors = [];
+  const noteError = m => { recentErrors.push(`${new Date().toISOString().slice(11, 19)} ${String(m).slice(0, 300)}`); if (recentErrors.length > 10) recentErrors.shift(); };
+  window.addEventListener('error', e => noteError(`${e.message || 'error'} (${String(e.filename || '').split('/').pop()}:${e.lineno || 0})`));
+  window.addEventListener('unhandledrejection', e => noteError(`promise: ${e.reason && e.reason.message || e.reason}`));
   const APP_ID = 'FreeFrame'; // the app's first name: project files and stored settings keep using it, so older ones still open
   const FILE_VERSION = 20; // 20 = scenes, 19 = 3D tilt and movie clips, 18 = effects and blend modes on symbol copies, 17 = reference layers (imported video and pictures), 16 = frame labels, play range, layer colours and outline view, 15 = gradient fills, 14 = line styles and tapered ends, 13 = split curve handles, joint limits on drawing bones, 12 = bones inside a drawing (skins), 11 = shape hints, joint limits, 10 = bones (joints, pivots), 9 = vector layers, shape tweens, 8 = tween keys in the middle, custom ease curves, 2 = tweens, 3 = sounds, 4 = held frames (cel `true`), 5 = layer types, camera, sound trims, 6 = symbols, 7 = folders, parenting
   const EASES = {
@@ -1125,7 +1131,7 @@
   function commit(action) {
     action.do();
     undoStack.push(action);
-    while (undoStack.length > MAX_HISTORY) undoStack.shift();
+    if (!grouping) while (undoStack.length > MAX_HISTORY) undoStack.shift();
     redoStack = [];
     markDirty();
     refresh();
@@ -1133,12 +1139,15 @@
   // Several changes as one undo step: run fn (which may commit several times), then join what it committed
   function groupUndo(label, fn) {
     const n = undoStack.length;
-    fn();
+    grouping++; // nothing is dropped from the history meanwhile, so what fn commits is found again
+    try { fn(); } finally { grouping--; }
     const acts = undoStack.splice(n);
     if (!acts.length) return;
     undoStack.push({ label, do() { acts.forEach(a => a.do()); }, undo() { acts.slice().reverse().forEach(a => a.undo()); } });
+    if (!grouping) while (undoStack.length > MAX_HISTORY) undoStack.shift();
     refresh();
   }
+  var grouping = 0;
   const busy = () => stroke || xform || moving || sel || marquee || camDrag || instDrag || vdrag || pose || boneDrag || hintDrag || skinDrag;
   function undo() {
     if (sel && !selDrag && !marquee) { undoSelection(); return; } // the floating piece first
@@ -6196,12 +6205,12 @@
   const fingerMovesView = () => (prefs.finger === 'off' || (prefs.finger !== 'on' && stylusSeen));
   // A short message over the canvas (what a finger tap undid or redid), gone after a moment
   let toastTimer = 0;
-  function toast(text) {
+  function toast(text, ms = 1300) {
     let t = $('ffToast');
     if (!t) { t = document.createElement('div'); t.id = 'ffToast'; t.className = 'ff-toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.appendChild(t); }
     t.textContent = text;
     t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1300);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
   }
   // Touch: two fingers on the canvas pinch to zoom and drag to move the view. If the first finger had
   // already started drawing, that bit is taken back.
@@ -6282,7 +6291,8 @@
   $('viewRotVal').onclick = () => setViewRot(0);
   function zoomFit() {
     const area = $('stageArea');
-    const z = Math.min((area.clientWidth - 48) / state.w, (area.clientHeight - 48) / state.h);
+    const edge = simpleOn && area.clientWidth < 600 ? 16 : 48; // a phone: use the width there is
+    const z = Math.min((area.clientWidth - edge) / state.w, (area.clientHeight - 48) / state.h);
     setZoom(Math.max(0.1, Math.min(1, z)));
   }
 
@@ -10750,6 +10760,16 @@
       while (l.cels.length < n) l.cels.push(null);
     });
   }
+  // An edit can cut a held drawing in two (a frame put in its middle). The second part then gets its own
+  // copy, so drawing on one part doesn't change the other. (A saved project always had them apart.)
+  function splitShared(l) {
+    const seen = new Set();
+    for (let f = 0; f < l.cels.length; f++) {
+      const c = l.cels[f];
+      if (!c || (f && l.cels[f - 1] === c)) continue;
+      if (seen.has(c)) { const n = copyCanvas(c); for (let g = f; g < l.cels.length && l.cels[g] === c; g++) l.cels[g] = n; seen.add(n); } else seen.add(c);
+    }
+  }
   // Run `mutate` as one undoable step. It returns a minimum length for the animation, or false
   // when nothing changed.
   function frameEdit(label, mutate) {
@@ -10758,6 +10778,7 @@
     if (min === false) { restoreFrames(before); refresh(); return false; }
     // edits never make the animation shorter, except removing frames ({ exact: length })
     fitFrames(min && typeof min === 'object' ? min.exact : Math.max(before.count, min || 1));
+    state.layers.forEach(splitShared);
     const after = snapFrames();
     restoreFrames(before);
     [before, after].forEach(sn => sn.layers.forEach(x => x.cels.forEach(trackCanvas))); // drawings only this undo step keeps can be packed too
@@ -10986,6 +11007,7 @@
   function deletePicked() {
     if (busy() && !sel) return;
     const l = curLayer();
+    if (simpleOn && picking && picked.size && !sel && !vecSelOn()) { emptyDrawings(pickedList()); return; } // several frames picked: their drawings
     if (sel || vecSelOn()) { deleteSelection(); setStatus('Deleted what was selected'); }
     else if (state.tool === 'points' && vselShape()) deleteVecShape();
     else if (soundPicked && selSound) removeSound(selSound);
@@ -11934,16 +11956,63 @@
   // device, and exports open the share sheet (to send them to Drive, a messenger, another app…).
   const nativeApp = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   const nativePlugin = name => { const C = window.Capacitor; return (C.Plugins && C.Plugins[name]) || (C.registerPlugin ? C.registerPlugin(name) : null); };
+  const onAndroid = nativeApp && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'android';
+  const MIMES = { mp4: 'video/mp4', webm: 'video/webm', gif: 'image/gif', png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', svg: 'image/svg+xml', html: 'text/html', json: 'application/json', zip: 'application/zip', wav: 'audio/wav', gpl: 'text/plain', txt: 'text/plain' };
+  const mimeOf = name => MIMES[name.split('.').pop().toLowerCase()] || 'application/octet-stream';
+  const blobBase64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error || new Error('The file could not be read')); r.readAsDataURL(blob); });
+  const SAVE_CHUNK = 768 * 1024; // a multiple of 3, so the pieces join up in base64
+  // Writes a file piece by piece, so a long video is never in memory as one huge text.
+  // Android: videos and pictures go to the gallery, the rest to Documents/Animation. iOS: the app's Documents.
+  // Resolves to { uri, folder, gallery }.
+  let androidAsked = false;
+  async function writeOnDevice(blob, name, { folder = '', replace = false } = {}) {
+    const mime = mimeOf(name);
+    if (onAndroid) {
+      if (!androidAsked) { androidAsked = true; const FS = nativePlugin('Filesystem'); if (FS && FS.requestPermissions) await FS.requestPermissions().catch(() => {}); } // only asks on Android 8 and 9
+      const N = nativePlugin('FreeFrameNative');
+      const { id } = await N.saveBegin({ name, mime, folder, replace });
+      try {
+        for (let at = 0; at < blob.size; at += SAVE_CHUNK) await N.saveChunk({ id, data: await blobBase64(blob.slice(at, at + SAVE_CHUNK)) });
+      } catch (err) { await N.saveCancel({ id }).catch(() => {}); throw err; }
+      return N.saveEnd({ id });
+    }
+    const FS = nativePlugin('Filesystem'), path = `Animation/${folder ? folder + '/' : ''}${name}`;
+    let w = null;
+    for (let at = 0; at < blob.size || !w; at += SAVE_CHUNK) {
+      const part = { path, data: await blobBase64(blob.slice(at, at + SAVE_CHUNK)), directory: 'DOCUMENTS' };
+      if (!w) w = await FS.writeFile({ ...part, recursive: true }); else await FS.appendFile(part);
+    }
+    return { uri: w.uri, folder: 'Documents/Animation' + (folder ? '/' + folder : ''), gallery: false };
+  }
+  async function shareOnDevice(w, name) {
+    if (onAndroid) await nativePlugin('FreeFrameNative').share({ uri: w.uri, mime: mimeOf(name), title: name }).catch(() => {});
+    else { const Sh = nativePlugin('Share'); if (Sh) await Sh.share({ title: name, files: [w.uri] }).catch(() => {}); }
+  }
   async function saveOnDevice(blob, name, share) {
     try {
-      const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(blob); });
-      const FS = nativePlugin('Filesystem');
-      if (FS.requestPermissions) await FS.requestPermissions().catch(() => {}); // only asks on older Android
-      const w = await FS.writeFile({ path: `Animation/${name}`, data, directory: 'DOCUMENTS', recursive: true });
-      setStatus(`Saved ${name} in Documents/Animation`);
-      if (share) { const Sh = nativePlugin('Share'); if (Sh) await Sh.share({ title: name, files: [w.uri] }).catch(() => {}); }
-    } catch (err) { alert('Could not save the file: ' + (err && err.message || err)); }
+      const w = await writeOnDevice(blob, name, { replace: /\.ffa$/i.test(name) });
+      setStatus(w.gallery ? `Saved to your gallery (${w.folder})` : `Saved ${name} in ${w.folder}`);
+      toast(w.gallery ? 'Saved to your gallery' : `Saved in ${w.folder}`, 2600);
+      if (share) await shareOnDevice(w, name);
+    } catch (err) { noteError('save: ' + (err && err.message || err)); alert('Could not save the file: ' + (err && err.message || err)); }
   }
+  // The Android app's own AAC encoder, for web views without one (see video.js)
+  if (onAndroid) window.nativeAac = async (buf, bitrate) => {
+    const N = nativePlugin('FreeFrameNative'), ch = buf.numberOfChannels, chans = Array.from({ length: ch }, (_, i) => buf.getChannelData(i)), samples = [];
+    const take = r => (r.frames || []).forEach(f => samples.push({ data: new Uint8Array(fromBase64(f)) }));
+    await N.aacStart({ sampleRate: buf.sampleRate, channels: ch, bitrate });
+    const STEP = 48000;
+    for (let off = 0; off < buf.length; off += STEP) {
+      const n = Math.min(STEP, buf.length - off), pcm = new Int16Array(n * ch);
+      for (let c = 0; c < ch; c++) for (let i = 0, d = chans[c]; i < n; i++) { const v = Math.max(-1, Math.min(1, d[off + i])); pcm[i * ch + c] = v < 0 ? v * 32768 : v * 32767; }
+      take(await N.aacChunk({ data: toBase64(pcm.buffer) }));
+    }
+    const end = await N.aacEnd();
+    take(end);
+    return { samples, asc: end.config ? new Uint8Array(fromBase64(end.config)) : null };
+  };
+  // Android's file picker doesn't know .ffa files and would grey them out, so there it shows every file
+  if (nativeApp) ['fileInput', 'palInput', 'backupInput'].forEach(id => $(id) && $(id).removeAttribute('accept'));
   function download(blob, name, share) {
     if (publishCollect) { publishCollect.push({ blob, name }); return; }
     const cap = window.FreeFrame && window.FreeFrame.captureDownloads; // the self-test catches files here
@@ -12058,10 +12127,11 @@
         return false;
       }
     }
-    download(new Blob([JSON.stringify(data)], { type: 'application/json' }), 'animation.ffa');
+    const file = galleryId && galleryName ? `${safeName(galleryName)}.ffa` : 'animation.ffa';
+    download(new Blob([JSON.stringify(data)], { type: 'application/json' }), file);
     dirty = false;
     updateTitle();
-    setStatus('Project saved as animation.ffa (check your Downloads folder)');
+    if (!nativeApp) setStatus(`Project saved as ${file} (check your Downloads folder)`);
   }
 
   function loadImage(src) {
@@ -12078,6 +12148,7 @@
   // Drawings may be PNG data URLs (.ffa) or Blobs (autosave); sounds base64 (.ffa) or bytes (autosave).
   let projectToken = Math.random(); // which project is open (changes with every new or opened one)
   async function loadProjectData(data, opt = {}) {
+    if (simpleOn && picking) setPicking(false);
     if (galReady && !galOpening) setGalleryCurrent(null, ''); // opened from somewhere else: not one of My animations (yet)
     if (!data || data.app !== APP_ID || !Array.isArray(data.layers) || !data.layers.length) {
       throw new Error('Not an Animation project file (.ffa)');
@@ -12431,7 +12502,169 @@
   // keep what's on screen in My animations (a new entry if it isn't one yet and has something in it)
   async function galKeepCurrent() {
     if (!galleryId) { if (!hasWork()) return; setGalleryCurrent(newGalleryId(), await galNextName()); }
+    const key = galleryId + ':' + changeSeq;
+    if (galKept === key) return; // kept already, nothing has changed since
     await galWrite(galleryId, galleryName, await autosaveData());
+    galKept = key;
+  }
+  let galKept = '';
+
+  // ---------- Backups: copies of My animations outside the app's own storage ----------
+  // Animations live in the app's storage, which goes when the app is uninstalled or its data is cleared.
+  // "Back up all" puts them in one ZIP file of .ffa projects. The Android app also keeps a copy of each
+  // animation in Documents/Animation/Backups by itself; those files stay when the app is removed.
+  const BACKUP_KEY = 'freeframe-backup';
+  const backSet = (() => { try { return { last: 0, files: {}, ...(JSON.parse(localStorage.getItem(BACKUP_KEY)) || {}) }; } catch (err) { return { last: 0, files: {} }; } })();
+  const saveBackSet = () => { try { localStorage.setItem(BACKUP_KEY, JSON.stringify(backSet)); } catch (err) { /* private browsing */ } };
+  const safeName = n => String(n || '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 60) || 'Animation';
+  // An animation from the app's storage (drawings as Blobs, sounds as bytes) as a .ffa file. It is put
+  // together in pieces, so a big one doesn't need its size in memory several times over.
+  // m: its entry in My animations, kept in the file so that a restored copy is the same animation again
+  async function projectBlob(data, m) {
+    if (m) data = { ...data, gallery: { id: m.id, name: m.name, savedAt: m.savedAt, thumb: m.thumb } };
+    const bins = [], mark = v => { bins.push(v); return `\u0001${bins.length - 1}\u0001`; };
+    const isBytes = v => v instanceof ArrayBuffer || ArrayBuffer.isView(v);
+    const json = JSON.stringify(data, (k, v) => {
+      if (v instanceof Blob) return mark(v);
+      if (v && typeof v === 'object' && isBytes(v.bytes)) { const o = { ...v, data: mark(v.bytes) }; delete o.bytes; return o; }
+      return v;
+    });
+    const parts = json.split(/"\\u0001(\d+)\\u0001"/), out = [];
+    for (let i = 0; i < parts.length; i++) {
+      if (!(i % 2)) { out.push(parts[i]); continue; }
+      const v = bins[+parts[i]];
+      out.push(new Blob(['"', v instanceof Blob ? `data:${v.type || 'image/png'};base64,` : '', await blobBase64(v instanceof Blob ? v : new Blob([v])), '"']));
+    }
+    return new Blob(out, { type: 'application/octet-stream' });
+  }
+  // a ZIP of Blobs, read a piece at a time
+  async function zipBlobs(files) { // files: [{ name, blob }]
+    const enc = new TextEncoder(), parts = [], central = [], d = new Date();
+    const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    let offset = 0;
+    for (const f of files) {
+      let c = 0xffffffff;
+      for (let at = 0; at < f.blob.size; at += 4194304) { const b = new Uint8Array(await f.blob.slice(at, at + 4194304).arrayBuffer()); for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 255] ^ (c >>> 8); }
+      const crc = (c ^ 0xffffffff) >>> 0, name = enc.encode(f.name), size = f.blob.size;
+      // the fields a file's own header and its entry in the list at the end have in common
+      const head = (sig, n, at) => { const v = new DataView(new ArrayBuffer(n)); v.setUint32(0, sig, true); [[0, 20, 2], [2, 0x0800, 2], [6, time, 2], [8, date, 2], [10, crc, 4], [14, size, 4], [18, size, 4], [22, name.length, 2]].forEach(([o, x, w]) => (w === 2 ? v.setUint16(at + o, x, true) : v.setUint32(at + o, x, true))); return v; };
+      parts.push(head(0x04034b50, 30, 4), name, f.blob);
+      const cen = head(0x02014b50, 46, 6); cen.setUint16(4, 20, true); cen.setUint32(42, offset, true);
+      central.push(cen, name);
+      offset += 30 + name.length + size;
+      if (offset > 4e9) throw new Error('Your animations are too big for one backup file. Save the biggest ones on their own (☰ → Save).');
+    }
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+    end.setUint32(12, central.reduce((n, p) => n + p.byteLength, 0), true); end.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, end], { type: 'application/zip' });
+  }
+  async function unzip(blob) { // [{ name, blob() }]
+    const tail = new DataView(await blob.slice(Math.max(0, blob.size - 65557)).arrayBuffer());
+    let e = tail.byteLength - 22;
+    while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error('This is not a backup file, or it is damaged');
+    const n = tail.getUint16(e + 10, true), size = tail.getUint32(e + 12, true), at = tail.getUint32(e + 16, true);
+    const v = new DataView(await blob.slice(at, at + size).arrayBuffer()), out = [];
+    for (let i = 0, p = 0; i < n; i++) {
+      if (p + 46 > v.byteLength || v.getUint32(p, true) !== 0x02014b50) throw new Error('This backup file is damaged');
+      const method = v.getUint16(p + 10, true), packed = v.getUint32(p + 20, true), len = v.getUint16(p + 28, true), local = v.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(new Uint8Array(v.buffer, p + 46, len));
+      out.push({ name, blob: async () => {
+        const h = new DataView(await blob.slice(local, local + 30).arrayBuffer()), from = local + 30 + h.getUint16(26, true) + h.getUint16(28, true), body = blob.slice(from, from + packed);
+        if (method === 0) return body;
+        if (method === 8 && window.DecompressionStream) return new Response(body.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob(); // zipped again by another program
+        throw new Error('This backup was packed in a way the app cannot read');
+      } });
+      p += 46 + len + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    }
+    return out;
+  }
+  async function backupBlob(onStep) {
+    const list = (await galList()).sort((a, b) => b.savedAt - a.savedAt), files = [], index = [];
+    for (const [i, m] of list.entries()) {
+      if (onStep) onStep(i + 1, list.length);
+      const rec = await galRead(m.id);
+      if (!rec || !rec.data) continue;
+      const file = `${String(i + 1).padStart(2, '0')} ${safeName(m.name)}.ffa`;
+      files.push({ name: file, blob: await projectBlob(rec.data, m) });
+      index.push({ file, id: m.id, name: m.name, savedAt: m.savedAt, thumb: m.thumb });
+    }
+    if (!files.length) return null;
+    files.push({ name: 'animations.json', blob: new Blob([JSON.stringify({ app: APP_ID, backup: 1, animations: index })]) });
+    return { blob: await zipBlobs(files), count: index.length };
+  }
+  let backing = false;
+  async function backUpAll() {
+    if (backing) { toast('A backup is being made already'); return; }
+    backing = true;
+    try {
+      await autosaveNow(); await galKeepCurrent();
+      const b = await backupBlob((i, n) => toast(`Backing up ${i} of ${n}…`, 60000));
+      if (!b) { toast('There are no animations to back up yet', 2600); return; }
+      const d = new Date(), name = `Animation backup ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.zip`;
+      if (nativeApp) {
+        const w = await writeOnDevice(b.blob, name, { replace: true });
+        setStatus(`Saved ${name} in ${w.folder}`);
+        await shareOnDevice(w, name); // to put it in Drive, an email…
+      } else if (desk) { if (!(await desk.save(name, await b.blob.arrayBuffer()))) { toast('No backup was made'); return; } } else download(b.blob, name);
+      toast(`Backed up ${b.count} animation${b.count === 1 ? '' : 's'}`, 2600);
+      backSet.last = Date.now(); saveBackSet();
+      if ($('ssHome') && !$('ssHome').hidden) homeNote();
+    } catch (err) { toast('No backup was made'); noteError('backup: ' + (err && err.message || err)); alert('Could not make the backup: ' + (err && err.message || err)); } finally { backing = false; }
+  }
+  // Brings back animations from backup files (.zip) and single projects (.ffa). Nothing is replaced: one
+  // that is here already in the same version is skipped, a different version is added beside it.
+  async function restoreBackup(files) {
+    let added = 0, same = 0; const bad = [];
+    const have = new Map((await galList()).map(m => [m.id, m]));
+    const put = async (blob, m, fallback) => {
+      const data = JSON.parse(await blob.text());
+      if (!data || data.app !== APP_ID || !Array.isArray(data.layers) || !data.layers.length) throw new Error('not a project');
+      if (data.gallery && typeof data.gallery === 'object') { if (!m.id) m = data.gallery; delete data.gallery; }
+      let id = /^p[a-z0-9]{4,40}$/.test(m.id) ? m.id : newGalleryId(), name = String(m.name || fallback || 'Animation').slice(0, 60);
+      const old = have.get(id), savedAt = Number.isFinite(m.savedAt) && m.savedAt > 0 ? m.savedAt : Date.now();
+      if (old) { if (old.savedAt === savedAt) { same++; return; } id = newGalleryId(); name = `${name} (from backup)`; }
+      const meta = { id, name, savedAt, thumb: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(m.thumb) ? m.thumb : '', frames: data.frameCount | 0 || 1, w: data.width | 0, h: data.height | 0, fps: +data.fps || 12 };
+      await dbRun('readwrite', st => { st.put({ data }, 'proj:' + id); return st.put(meta, 'meta:' + id); });
+      have.set(id, meta); added++;
+    };
+    for (const f of files) {
+      toast(`Restoring ${f.name}…`, 60000);
+      try {
+        const sig = new Uint8Array(await f.slice(0, 2).arrayBuffer());
+        if (sig[0] !== 0x50 || sig[1] !== 0x4b) { await put(f, {}, f.name.replace(/( \(\d+\))?\.(ffa|json)$/i, '').replace(/-[a-z0-9]{4}$/, '')); continue; }
+        const list = await unzip(f), idx = list.find(x => x.name === 'animations.json');
+        let info = []; try { info = idx ? JSON.parse(await (await idx.blob()).text()).animations || [] : []; } catch (err) { /* the projects are still there */ }
+        for (const x of list) {
+          if (!/\.ffa$/i.test(x.name)) continue;
+          const base = x.name.split('/').pop();
+          try { await put(await x.blob(), info.find(y => y && y.file === x.name) || {}, base.replace(/^\d+ /, '').replace(/\.ffa$/i, '')); } catch (err) { if (/quota/i.test(`${err && err.name} ${err && err.message}`)) throw new Error('this device is out of space'); bad.push(base); }
+        }
+      } catch (err) { noteError('restore: ' + (err && err.message || err)); bad.push(`${f.name}${err && err.message && err.message !== 'not a project' && !(err instanceof SyntaxError) ? ` (${err.message})` : ''}`); }
+    }
+    const text = [added ? `${added} animation${added === 1 ? '' : 's'} restored` : '', same ? `${same} already here` : ''].filter(Boolean).join(', ') || 'Nothing was restored';
+    toast(text, 2600); setStatus(text);
+    return { added, same, bad };
+  }
+  // The Android app: each changed animation is copied to Documents/Animation/Backups
+  async function autoBackup() {
+    if (!onAndroid || backing || prefs.backup === false) return;
+    backing = true;
+    try {
+      const FS = nativePlugin('Filesystem'); // Android 8 and 9: only once files have been allowed (it asks when you save)
+      const may = FS && FS.checkPermissions ? await FS.checkPermissions().catch(() => null) : null;
+      if (may && may.publicStorage && may.publicStorage !== 'granted') return;
+      for (const m of await galList()) {
+        const was = backSet.files[m.id];
+        if (was && was.at >= m.savedAt) continue;
+        const rec = await galRead(m.id);
+        if (!rec || !rec.data) continue;
+        await writeOnDevice(await projectBlob(rec.data, m), `${safeName(m.name)}-${m.id.slice(-4)}.ffa`, { folder: 'Backups', replace: true });
+        backSet.files[m.id] = { at: m.savedAt }; backSet.auto = Date.now(); delete backSet.fail; saveBackSet();
+      }
+    } catch (err) { noteError('auto backup: ' + (err && err.message || err)); backSet.fail = String(err && err.message || err); saveBackSet(); } finally { backing = false; }
+    if ($('ssHome') && !$('ssHome').hidden) homeNote();
   }
   // A simple layout is wanted: chosen before, or a phone, or the Android and iOS apps (not in the self-test)
   function simpleWanted() {
@@ -12473,7 +12706,7 @@
     try {
       const data = await autosaveData();
       await writeAutosave({ savedAt: Date.now(), data });
-      if (galleryId) await galWrite(galleryId, galleryName, data); // and in My animations
+      if (galleryId) { const id = galleryId; await galWrite(id, galleryName, data); galKept = id + ':' + seq; } // and in My animations
       savedSeq = seq;
       pendingSince = changeSeq === seq ? 0 : Date.now();
       showAutosave(changeSeq === seq ? 'saved' : 'pending');
@@ -12482,7 +12715,10 @@
       showAutosave('error', err);
       if (!autosaveErrorShown) {
         autosaveErrorShown = true;
-        setStatus('Autosave failed: ' + (err && err.message ? err.message : err) + '. Use Save to keep your work.');
+        noteError('autosave: ' + (err && err.message || err));
+        const full = /quota/i.test(`${err && err.name} ${err && err.message}`);
+        setStatus(full ? 'This device is out of space, so your work is not being kept. Free some space, or use Save.' : 'Autosave failed: ' + (err && err.message ? err.message : err) + '. Use Save to keep your work.');
+        if (simpleOn) alert(full ? 'This device is out of space, so your latest work is not being kept. Free some space, then keep drawing.' : 'Your latest work could not be kept. Use ☰ → Save to keep it as a file.');
       }
     } finally {
       autosaving = false;
@@ -12580,6 +12816,8 @@
     savedSeq = changeSeq; // what's stored now matches the screen (or there's nothing worth storing)
     autosaveOn = true;
     galReady = true;
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // asks the browser not to clear the animations when space runs low
+    setTimeout(autoBackup, 6000);
     showAutosave('idle');
     if (simpleWanted() && !updatedReload) setTimeout(() => { if (simpleOn) showHome(); }, 50);
     if (updatedReload) toast('The app was updated to the newest version');
@@ -12700,7 +12938,7 @@
     if (fmt === 'png') from = to = clampF($('exFrame').value, 1, 1) - 1;
     else { from = clampF($('exFrom').value, 1, 1) - 1; to = clampF($('exTo').value, from + 1, total) - 1; }
     const nameOf = x => x.name.replace(/[\\/:*?"<>|]+/g, '').trim().replace(/\s+/g, '-') || 'part';
-    const stem = projectFile ? projectFile.name.replace(/\.ffa$/i, '') : 'animation';
+    const stem = projectFile ? projectFile.name.replace(/\.ffa$/i, '') : galleryId && galleryName ? safeName(galleryName) : 'animation';
     const P = {
       fmt, sym, layer, total, from, to, n: to - from + 1,
       transparent: fmt !== 'video' && S.bg === 'transparent', trim: S.trim,
@@ -13663,16 +13901,18 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       $('status').textContent = 'Exporting video… mixing sound';
       const audio = !P.sym && !P.layer ? await renderMix(frames, P.from, P.n, P.tracks) : null;
       const mbps = +exportSet.mbps;
-      const { blob, ext, audio: hasAudio } = await window.exportVideo({
+      const { blob, ext, audio: hasAudio, width: gotW, height: gotH } = await window.exportVideo({
         width: P.w, height: P.h, fps: state.fps, frameCount: frames, audio,
         prefer: exportSet.codec === 'auto' ? undefined : exportSet.codec,
         bitrate: mbps > 0 ? Math.round(mbps * 1e6) : Math.max(500e3, Math.round(P.w * P.h * state.fps * P.quality.bpp)),
         drawFrame(ctx, i) { exportDraw(ctx, P.from + (i % P.n), P); },
         onProgress(p) { $('status').textContent = `Exporting video… ${Math.round(p * 100)}%`; },
       });
-      download(blob, `${P.base}.${ext}`);
-      setStatus(`Exported ${P.base}.${ext} (${sizeText(blob.size)})` +
-        (audio && !hasAudio ? '. This browser could not add the sound.' : hasAudio ? ' with sound' : ''));
+      download(blob, `${P.base}.${ext}`, true);
+      const smaller = ext === 'mp4' && (gotW < P.w || gotH < P.h) ? ` at ${gotW}×${gotH}, the biggest this device can make` : '';
+      setStatus(`Exported ${P.base}.${ext} (${sizeText(blob.size)})${smaller}` +
+        (audio && !hasAudio ? '. This device could not add the sound.' : hasAudio ? ' with sound' : ''));
+      if (audio && !hasAudio) alert('The video was saved without its sound: this device could not add sound to an MP4. Choose WebM in Export to keep the sound.');
     },
   };
 
@@ -13869,14 +14109,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (fmt !== 'video') return;
     const withSound = !P.sym && !P.layer && P.tracks.some(t => !t.s.muted && t.start <= P.to);
     info.textContent = t + ' Checking video format…';
-    const kind = await window.videoSupport(P.w, P.h, state.fps, withSound);
+    const { kind, width: vw, height: vh } = await window.videoSupport(P.w, P.h, state.fps, withSound, S.codec === 'auto' ? undefined : S.codec);
     if (seq !== infoSeq) return;
-    const snd = withSound ? ' with sound' : '';
-    const auto = kind === 'mp4' ? ` Saves an MP4${snd} that plays on any computer, phone or website.`
-      : kind === 'webm' ? ` This browser can't make ${withSound ? 'MP4 with sound' : 'MP4'}, so it saves a WebM${snd}, recorded in real time (about ${secs} s).`
-      : kind === 'mp4-silent' ? ' Saves an MP4, but this browser cannot add the sound to it.'
-      : ' This browser cannot export video. Try a recent Chrome, Edge or Firefox.';
-    info.textContent = t + (S.codec === 'webm' ? ` Saves a WebM${snd}, recorded in real time (about ${secs} s).` : auto);
+    const snd = withSound ? ' with sound' : '', small = vw < P.w || vh < P.h ? ` This device can't make an MP4 that big, so it will be ${vw}×${vh}.` : '';
+    info.textContent = t + (kind === 'mp4' ? ` Saves an MP4${snd} that plays on any computer, phone or website.${small}`
+      : kind === 'webm' ? `${S.codec === 'webm' ? ' Saves' : ` This device can't make ${withSound ? 'MP4 with sound' : 'MP4'}, so it saves`} a WebM${snd}, recorded in real time (about ${secs} s).`
+      : kind === 'mp4-silent' ? ` Saves an MP4, but this device cannot add the sound to it.${small}`
+      : ' This browser cannot export video. Try a recent Chrome, Edge or Firefox.');
   }
 
   function openExport(format) {
@@ -14393,6 +14632,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     }
     if (e.altKey && !mod && e.key === 'Backspace') { e.preventDefault(); clearFramesSel(); return; }
     if (e.key === 'Escape' && $('frameMenu')) { closeFrameMenu(); return; }
+    if (e.key === 'Escape' && simpleOn && (picking || !$('ssPop').hidden)) { if (!$('ssPop').hidden) $('ssPop').hidden = true; else setPicking(false); return; }
     if (e.key === 'F4' && !mod && !e.altKey) { e.preventDefault(); if (e.shiftKey) toggleAllPanels(); else toggleDock(); return; }
     if (e.key === 'F2' && !mod && !e.altKey) { e.preventDefault(); togglePanel(e.shiftKey ? 'tools' : 'timeline'); return; }
     if (e.key === 'Escape' && editing) { exitSymbol(); return; }
@@ -14778,7 +15018,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     { el: null, title: 'Welcome to Animation', text: 'A quick look round, in 5 short steps. You can start it again from ☰ → Help.' },
     { el: '#ssRail', title: 'Tools', text: 'Brush, pencil, eraser, fill, lasso, move, text and shapes. Tap the colour circle for colours; the slider sets the size. Tap the brush again for all its settings.' },
     { el: '#stageArea', title: 'The canvas', text: 'Draw with a finger or a stylus. Pinch with two fingers to zoom and drag to move. Tap with two fingers to undo, with three to redo.' },
-    { el: '#ssStrip', title: 'Frames', text: 'Each picture is a frame. + adds an empty frame after this one, the copy button copies this frame, and ▶ plays your animation. Turn on onion skin (top right) to see the frames before and after.' },
+    { el: '#ssStrip', title: 'Frames', text: 'Each picture is a frame. + adds an empty one, the next button copies this one, and ▶ plays. Press and hold a button for more choices. The list with ticks picks several frames at once.' },
     { el: '#ssMenuBtn', title: 'Everything else', text: 'Layers are at the top right. ☰ has New, Open, Save, Export, all the settings and "Full interface", the complete layout with the timeline and every tool. Have fun!' },
   ];
   let TOUR = TOUR_FULL;
@@ -15088,7 +15328,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!manualHtml) {
       try {
         const md = desk && desk.readManual ? await desk.readManual() : await (await fetch('README.md')).text();
-        manualHtml = mdToHtml(md);
+        manualHtml = mdToHtml(md.replace(/<!-- build -->[\s\S]*?<!-- \/build -->/g, '')); // without the parts about building the app
       } catch (err) { setStatus('The manual could not be read'); return; }
     }
     $('manText').innerHTML = manualHtml;
@@ -15148,6 +15388,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     item('Manual (F1)', openManual);
     item('Keyboard shortcuts…', openKeys);
     SAMPLES.forEach(S => item(`Sample: ${S.name}`, () => openSample(S.id)));
+    item('Report a problem…', openReport);
+    item('Privacy', openPrivacy);
     document.body.appendChild(pop);
     const r = $('btnHelp').getBoundingClientRect(), z = uiScale;
     pop.style.top = (r.bottom + 4) / z + 'px';
@@ -15163,9 +15405,43 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!seen && !simpleWanted() && !/[?&]selftest\b/.test(location.search) && !document.querySelector('dialog[open]')) startTour();
   }, 900);
 
+  // ---------- Privacy, and reporting a problem ----------
+  function openPrivacy() {
+    if (document.querySelector('dialog[open]')) return;
+    if (!$('privacyFrame').getAttribute('src')) $('privacyFrame').src = 'privacy.html';
+    $('privacyDialog').showModal();
+  }
+  // Nothing is sent by itself: the report is shown here, and you choose how to send it.
+  const SUPPORT_EMAIL = ''; // fill in the address for problem reports: the Email button then shows
+  const SUPPORT_PAGE = 'https://github.com/ablerai10ar/freeframe-animator/issues/new';
+  function reportDetails() {
+    const mem = memoryUse(), where = desk ? 'computer app' : onAndroid ? 'Android app' : nativeApp ? 'iOS app' : 'web app';
+    return [`App: Animation ${APP_VERSION} (${where}${simpleOn ? ', Simple mode' : ''})`, `Device: ${navigator.userAgent}`,
+      `Screen: ${innerWidth}×${innerHeight} at ${devicePixelRatio}×`, `Project: ${state.w}×${state.h}, ${state.fps} fps, ${state.frameCount} frames, ${state.layers.length} layers, ${state.sounds.length} sounds`,
+      `Memory for drawings: ${Math.round((mem.liveBytes || 0) / 1048576)} MB`, `Recent errors: ${recentErrors.length ? '\n  ' + recentErrors.join('\n  ') : 'none'}`].join('\n');
+  }
+  const reportText = () => `${$('repText').value.trim()}${$('repMore').checked ? '\n\n' + $('repDetails').textContent : ''}`.trim();
+  function openReport() {
+    if (document.querySelector('dialog[open]')) return;
+    $('repDetails').textContent = reportDetails();
+    $('repEmail').hidden = !SUPPORT_EMAIL; $('repShare').hidden = !nativeApp && !navigator.share;
+    $('reportDialog').showModal();
+  }
+  const openLink = url => { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.click(); };
+  $('repEmail').onclick = () => openLink(`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Animation: a problem')}&body=${encodeURIComponent(reportText())}`);
+  $('repPage').onclick = () => openLink(`${SUPPORT_PAGE}?title=${encodeURIComponent($('repText').value.trim().split('\n')[0].slice(0, 80) || 'A problem')}&body=${encodeURIComponent(reportText().slice(0, 5000))}`);
+  $('repCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(reportText()); } catch (err) { const t = $('repText'), old = t.value; t.value = reportText(); t.select(); document.execCommand('copy'); t.value = old; }
+    $('repCopy').textContent = 'Copied'; setTimeout(() => { $('repCopy').textContent = 'Copy'; }, 1500);
+  };
+  $('repShare').onclick = () => {
+    const title = 'Animation: a problem', text = reportText();
+    if (onAndroid) nativePlugin('FreeFrameNative').shareText({ title, text }).catch(() => {}); else if (nativeApp) nativePlugin('Share').share({ title, text }).catch(() => {}); else navigator.share({ title, text }).catch(() => {});
+  };
+
   // ---------- Preferences ----------
   const PREFS_KEY = 'freeframe-prefs';
-  const PREFS_DEFAULT = { theme: 'dark', ui: 1, bigText: false, undo: 40, autosave: 2, newW: 960, newH: 540, newFps: 12, newBg: '#ffffff', finger: 'auto', awake: true, orient: 'any' };
+  const PREFS_DEFAULT = { theme: 'dark', ui: 1, bigText: false, undo: 40, autosave: 2, newW: 960, newH: 540, newFps: 12, newBg: '#ffffff', finger: 'auto', awake: true, orient: 'any', backup: true };
   let prefs = { ...PREFS_DEFAULT };
   try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')); } catch (e) { /* defaults */ }
   var uiScale = 1;
@@ -15270,8 +15546,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   function showPrefs(p) {
     $('pfTheme').value = p.theme; $('pfUi').value = String(p.ui); $('pfBigText').checked = !!p.bigText;
-    $('pfFinger').value = p.finger || 'auto'; $('pfAwake').checked = p.awake !== false; $('pfOrient').value = p.orient || 'any';
+    $('pfFinger').value = p.finger || 'auto'; $('pfAwake').checked = p.awake !== false; $('pfBackup').checked = p.backup !== false; $('pfOrient').value = p.orient || 'any';
     document.querySelectorAll('#prefsDialog .pf-native').forEach(e => { e.hidden = !nativeApp; });
+    document.querySelectorAll('#prefsDialog .pf-android').forEach(e => { e.hidden = !onAndroid; });
     $('pfUndo').value = p.undo; $('pfAutosave').value = String(p.autosave);
     $('pfW').value = p.newW; $('pfH').value = p.newH; $('pfFps').value = p.newFps; $('pfBg').value = p.newBg;
   }
@@ -15287,7 +15564,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   onDialogOk('prefsDialog', () => {
     prefs = {
       theme: ['light', 'auto'].includes($('pfTheme').value) ? $('pfTheme').value : 'dark', ui: +$('pfUi').value || 1, bigText: $('pfBigText').checked,
-      finger: ['auto', 'on', 'off'].includes($('pfFinger').value) ? $('pfFinger').value : 'auto', awake: $('pfAwake').checked, orient: ['any', 'portrait', 'landscape'].includes($('pfOrient').value) ? $('pfOrient').value : 'any',
+      finger: ['auto', 'on', 'off'].includes($('pfFinger').value) ? $('pfFinger').value : 'auto', awake: $('pfAwake').checked, backup: $('pfBackup').checked, orient: ['any', 'portrait', 'landscape'].includes($('pfOrient').value) ? $('pfOrient').value : 'any',
       undo: clampN($('pfUndo').value, 10, 500, 40), autosave: clampN($('pfAutosave').value, 1, 60, 2),
       newW: clampN($('pfW').value, 16, 4096, 960), newH: clampN($('pfH').value, 16, 4096, 540),
       newFps: clampN($('pfFps').value, 1, 60, 12), newBg: $('pfBg').value || '#ffffff',
@@ -15739,7 +16016,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   // A slim tool rail, the canvas, a strip of frames with pictures and a layers sheet. Everything else is
   // in the ☰ menu (and "All settings" opens the full Properties panel). It starts on phones; the
   // Simple / Full switch is kept.
-  var simpleOn = false, simpleBuilt = false, simpleTimer = 0, simpleSeq = -1, simpleCount = -1;
+  var simpleOn = false, simpleBuilt = false, simpleTimer = 0, simpleSeq = -1, simpleCount = -1, simpleHeld = -1, shownFrame = -1;
   const SIMPLE_KEY = 'freeframe-simple';
   const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const SS_ICONS = {
@@ -15760,6 +16037,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', eyeOff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7a9.6 9.6 0 0 0 4.4-1.1"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
     wipe: '<rect x="3.5" y="4" width="17" height="16" rx="2.5" stroke-dasharray="3 2.4"/><path d="M9 9l6 6M15 9l-6 6"/>',
+    pick: '<path d="M4 6.5l1.8 1.8L9 5M4 13.5l1.8 1.8L9 12"/><path d="M12.5 7H20M12.5 14H20M12.5 20H20M5 20h3"/>', left: '<path d="M19 12H5M11 6l-6 6 6 6"/>', right: '<path d="M5 12h14M13 6l6 6-6 6"/>', paste: '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2M12 10v6M9 13l3 3 3-3"/>', copy: '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2M12 17v-6M9 14l3-3 3 3"/>', all: '<rect x="4" y="4" width="16" height="16" rx="3" stroke-dasharray="3 2.2"/><path d="M8 12l3 3 5-6"/>',
     home: '<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/>', sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>', speed: '<circle cx="12" cy="13" r="8"/><path d="M12 13l4-3M12 5V3"/>',
     up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
   };
@@ -15781,10 +16059,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       '<button type="button" id="ssColor" class="ss-color" title="Colour" aria-label="Colour"><span></span></button>' +
       '<label class="ss-size" title="Size"><input type="range" id="ssSize" min="1" max="80" aria-label="Size"><span id="ssSizeVal"></span></label>');
     document.querySelector('.main').appendChild(rail);
-    const strip = el('div', { id: 'ssStrip', class: 'ss-strip' }, ico('ssPlay', 'play', 'Play or pause', 'ss-ico ss-play') +
+    const strip = el('div', { id: 'ssStrip', class: 'ss-strip' }, ico('ssPlay', 'play', 'Play or pause. Press and hold for choices', 'ss-ico ss-play ss-has-more') +
       '<div class="ss-frames" id="ssFrames" role="listbox" aria-label="Frames"></div>' +
-      ico('ssAdd', 'add', 'New frame after this one', 'ss-ico ss-add') + ico('ssDup', 'dup', 'Copy this frame') + ico('ssDel', 'del', 'Delete this frame') +
-      '<button type="button" id="ssFps" class="ss-chip" title="Speed: frames per second" aria-label="Speed"></button>');
+      '<div class="ss-bar" id="ssBar">' + ico('ssAdd', 'add', 'New frame after this one. Press and hold for more ways to add frames', 'ss-ico ss-add ss-has-more') + ico('ssDup', 'dup', 'Copy this frame. Press and hold for more copies', 'ss-ico ss-has-more') + ico('ssDel', 'del', 'Delete this frame. Press and hold for more choices', 'ss-ico ss-has-more') +
+      ico('ssPick', 'pick', 'Pick several frames') + ico('ssMore', 'more', 'All choices for frames and playing') +
+      '<button type="button" id="ssFps" class="ss-chip" title="Speed: frames per second, and how long each picture stays" aria-label="Speed"></button></div>' +
+      '<div class="ss-bar ss-pickbar" id="ssPickBar" hidden>' + ico('ssPkDone', 'close', 'Done picking') + '<b id="ssPkCount" role="status"></b>' + ico('ssPkAll', 'all', 'Pick all, or none') + ico('ssPkCopy', 'copy', 'Copy the picked frames, to paste them somewhere') + ico('ssPkPaste', 'paste', 'Paste after the picked frames') +
+      ico('ssPkDup', 'dup', 'Duplicate the picked frames') + ico('ssPkLeft', 'left', 'Move the picked frames left') + ico('ssPkRight', 'right', 'Move the picked frames right') + ico('ssPkDel', 'del', 'Delete the picked frames') + ico('ssPkMore', 'more', 'More for the picked frames') + '</div>');
     document.body.insertBefore(strip, $('status'));
     const sheet = el('div', { id: 'ssLayers', class: 'ss-sheet', hidden: '' }, '<div class="ss-sheet-head"><b>Layers</b><span class="ss-gap"></span>' +
       ico('ssLayerAdd', 'add', 'New layer') + ico('ssLayerUp', 'up', 'Move layer up') + ico('ssLayerDown', 'down', 'Move layer down') + ico('ssLayerDel', 'del', 'Delete layer') + ico('ssLayersClose', 'close', 'Close') +
@@ -15796,7 +16077,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       '<div class="ss-sheet-head"><b>Settings</b><span class="ss-gap"></span>' + ico('ssPropsClose', 'close', 'Close') + '</div><div class="ss-props-body" id="ssPropsBody"></div>');
     document.body.appendChild(props);
     const home = el('div', { id: 'ssHome', class: 'ss-home', hidden: '', role: 'dialog', 'aria-label': 'My animations' },
-      '<div class="ss-home-head"><b>My animations</b><span class="ss-gap"></span>' + ico('ssHomeMenu', 'more', 'More') + '</div><div class="ss-home-grid" id="ssHomeGrid"></div>');
+      '<div class="ss-home-head"><b>My animations</b><span class="ss-gap"></span>' + ico('ssHomeMenu', 'more', 'More') + '</div><div class="ss-home-grid" id="ssHomeGrid"></div><div class="ss-home-note" id="ssHomeNote" hidden></div>');
     document.body.appendChild(home);
     // tools
     SS_TOOLS.forEach(([t]) => {
@@ -15824,22 +16105,33 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssLayersClose').onclick = () => { $('ssLayers').hidden = true; };
     $('ssShare').onclick = () => $('btnExport').click();
     // frames
-    $('ssPlay').onclick = () => togglePlay();
-    $('ssAdd').onclick = () => simpleNewFrame(false);
-    $('ssDup').onclick = () => simpleNewFrame(true);
-    $('ssDel').onclick = () => simpleDeleteFrame();
-    $('ssFrames').addEventListener('click', e => { if (longFired) { longFired = false; return; } const c = e.target.closest('.ss-frame'); if (c) goFrame(+c.dataset.f); });
-    longPress($('ssFrames'), '.ss-frame', card => frameMenu(+card.dataset.f, card));
-    onDoubleTap($('ssFrames'), t => !!t.closest('.ss-frame'), e => { const c = e.target.closest('.ss-frame'); setTimeout(() => frameMenu(+c.dataset.f, c), 30); }); // the same menu
+    barButton('ssPlay', () => togglePlay(), playMenu);
+    barButton('ssAdd', () => simpleNewFrame(false), addMenu);
+    barButton('ssDup', () => simpleNewFrame(true), copyMenu);
+    barButton('ssDel', () => simpleDeleteFrame(), deleteMenu);
+    $('ssPick').onclick = () => setPicking(true);
+    $('ssMore').onclick = () => barMenu($('ssMore'));
+    $('ssPkDone').onclick = () => setPicking(false);
+    $('ssPkAll').onclick = () => { const all = pickedList().length === state.frameCount; picked = new Set(all ? [] : Array.from({ length: state.frameCount }, (_, f) => f)); updateSimple(); };
+    $('ssPkCopy').onclick = () => copyPicked();
+    $('ssPkPaste').onclick = () => pastePicked();
+    $('ssPkDup').onclick = () => needPick(S => dupFrames(S));
+    $('ssPkLeft').onclick = () => needPick(S => movePicked(S, -1));
+    $('ssPkRight').onclick = () => needPick(S => movePicked(S, 1));
+    $('ssPkDel').onclick = () => needPick(S => deleteFrames(S));
+    $('ssPkMore').onclick = () => needPick(() => pickMenu($('ssPkMore')));
+    $('ssFrames').addEventListener('click', e => { if (longFired) { longFired = false; return; } const c = e.target.closest('.ss-frame'); if (c) tapFrame(+c.dataset.f, e); });
+    longPress($('ssFrames'), '.ss-frame', card => { const f = +card.dataset.f; if (picking) pickTo(f); else frameMenu(f, card); });
+    onDoubleTap($('ssFrames'), t => !picking && !!t.closest('.ss-frame'), e => { const c = e.target.closest('.ss-frame'); setTimeout(() => frameMenu(+c.dataset.f, c), 30); }); // the same menu
     onDoubleTap($('ssStrip'), t => !t.closest('button'), () => openTimelineSettings());
     longPress($('ssLayerList'), '.ss-layer', (row, tg) => { const l = state.layers[+row.dataset.l]; if (l && tg && tg.closest && tg.closest('.ss-eye')) { toggleSee(l); refresh(); } else layerMenu(+row.dataset.l, row); });
-    $('ssFps').onclick = () => showPop($('ssFps'), [6, 8, 10, 12, 15, 24, 30].map(v => [`${v} frames a second${v === state.fps ? '  ✓' : ''}`, () => { $('fps').value = v; $('fps').dispatchEvent(new Event('change')); queueSimple(); }]));
-    $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Full interface', () => { hideHome(); setSimple(false); }]]);
+    $('ssFps').onclick = () => speedMenu($('ssFps'));
+    $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Back up all animations', () => backUpAll()], ['Restore from a backup…', () => $('backupInput').click()], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Preferences…', () => $('btnPrefs').click()], ['Report a problem…', () => openReport()], ['Privacy', () => openPrivacy()], ['Full interface', () => { hideHome(); setSimple(false); }]]);
     $('ssHomeGrid').addEventListener('click', e => {
       if (longFired) { longFired = false; return; }
       const more = e.target.closest('.ss-tile-more'); if (more) { tileMenu(more.closest('.ss-tile').dataset.id, more); return; }
-      const t = e.target.closest('.ss-tile'); if (!t) return;
-      if (t.dataset.id === 'new') showNewSheet(); else openGallery(t.dataset.id);
+      const t = e.target.closest('.ss-tile, .ss-welcome-go button'); if (!t) return;
+      if (t.dataset.id === 'new') showNewSheet(); else if (t.dataset.id === 'sample') tryExample(); else openGallery(t.dataset.id);
     });
     longPress($('ssHomeGrid'), '.ss-tile[data-id]:not([data-id="new"])', t => tileMenu(t.dataset.id, t));
     // layers
@@ -15858,28 +16150,40 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       else state.layer = +row.dataset.l;
       refresh();
     });
-    document.addEventListener('pointerdown', e => { const p = $('ssPop'); if (p && !p.hidden && !p.contains(e.target) && !e.target.closest('#ssMenuBtn, #ssColor, #ssTool-shapes')) p.hidden = true; }, true);
+    document.addEventListener('pointerdown', e => { const p = $('ssPop'); if (p && !p.hidden && !p.contains(e.target) && !e.target.closest('#ssMenuBtn, #ssColor, #ssTool-shapes')) { p.hidden = true; } }, true);
     // thumbnails are drawn when their frame scrolls into view
     ssObserver = new IntersectionObserver(list => list.forEach(x => { if (x.isIntersecting) drawFrameThumb(x.target); }), { root: $('ssFrames'), rootMargin: '0px 200px' });
   }
   let ssObserver = null, longFired = false;
   // Press and hold (a finger or a stylus; a right-click with a mouse) on a frame, a layer or an animation
+  // The menu a long press opens is often right under the finger: lifting the finger must not tap it
+  function untilLifted() {
+    const eat = e => { e.preventDefault(); e.stopPropagation(); }, names = ['pointerup', 'pointercancel', 'touchend', 'touchcancel'];
+    let t = 0;
+    const end = () => { clearTimeout(t); document.removeEventListener('click', eat, true); window.removeEventListener('pointerdown', end, true); names.forEach(n => window.removeEventListener(n, lifted, true)); longFired = false; };
+    const lifted = () => { clearTimeout(t); t = setTimeout(end, 350); };
+    document.addEventListener('click', eat, true);
+    window.addEventListener('pointerdown', end, true); // a new touch counts at once
+    names.forEach(n => window.addEventListener(n, lifted, true));
+  }
   function longPress(box, sel, fn) {
     let timer = 0, at = null;
     box.addEventListener('pointerdown', e => {
       const t = e.target.closest(sel); if (!t || e.pointerType === 'mouse') return;
       at = { x: e.clientX, y: e.clientY };
-      const tg = e.target; clearTimeout(timer); timer = setTimeout(() => { longFired = true; fn(t, tg); }, 450);
+      const tg = e.target; clearTimeout(timer); timer = setTimeout(() => { longFired = true; untilLifted(); fn(t, tg); }, 450);
     });
     box.addEventListener('pointermove', e => { if (at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 10) { clearTimeout(timer); at = null; } });
-    ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => box.addEventListener(n, () => { clearTimeout(timer); at = null; if (longFired) setTimeout(() => { longFired = false; }, 60); })); // only the tap that ends a long press is ignored
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => box.addEventListener(n, () => { clearTimeout(timer); at = null; })); // only the tap that ends a long press is ignored
     box.addEventListener('contextmenu', e => { const t = e.target.closest(sel); if (!t) return; e.preventDefault(); if (!longFired) fn(t, e.target); else longFired = false; });
   }
   function frameMenu(f, card) {
     goFrame(f);
     showPop(card, [
+      ['Pick several frames…', () => { setPicking(true); picked = new Set([f]); pickLast = f; updateSimple(); }],
       ['Empty frame before', () => simpleInsertBlank(f)], ['Empty frame after', () => simpleNewFrame(false)], ['Copy frame', () => simpleNewFrame(true)],
-      ['Move left', () => simpleMoveFrame(f, -1)], ['Move right', () => simpleMoveFrame(f, 1)], ['Delete frame', () => simpleDeleteFrame()],
+      ['Move left', () => simpleMoveFrame(f, -1)], ['Move right', () => simpleMoveFrame(f, 1)], ['Delete frame', () => simpleDeleteFrame()], ['Empty the drawing', () => emptyDrawings([f])], ['Stays for…', () => speedMenu(card)],
+      ...(frameClip ? [['Paste frames after', () => pasteAfter(f)]] : []), ...(heldFrame(f) ? [['Make this its own drawing', () => ownDrawing(f)]] : []),
       ['Layer settings…', () => showLayerProps(curLayer())], ['Add a sound here…', () => $('btnAddSound').click()], ['Timeline settings…', () => openTimelineSettings()],
     ]);
   }
@@ -15906,21 +16210,269 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     state.frame = f; refresh();
   }
   // swap frame f with its neighbour, on every drawing layer
-  function simpleMoveFrame(f, dir) {
-    stopPlay();
-    const g = f + dir;
-    if (g < 0 || g >= state.frameCount) { setStatus(dir < 0 ? 'This is the first frame' : 'This is the last frame'); return; }
-    frameEdit(dir < 0 ? 'Move frame left' : 'Move frame right', () => {
-      state.layers.forEach(l => {
-        if (!frameLayer(l) || l.tweens.some(t => (f >= t.start && f <= t.end + 1) || (g >= t.start && g <= t.end + 1))) return;
-        grow(l, state.frameCount);
-        const a = l.cels[f], b = l.cels[g];
-        l.cels[f] = b; l.cels[g] = a;
+  function simpleMoveFrame(f, dir) { movePicked([f], dir); }
+
+  // ---------- Simple mode's frame bar: one frame or several, across all layers ----------
+  // S is always a sorted list of frame numbers; it may have gaps.
+  let picking = false, picked = new Set(), pickLast = null;
+  const pickedList = () => [...picked].filter(f => f >= 0 && f < state.frameCount).sort((a, b) => a - b);
+  const barFrames = () => { const S = picking ? pickedList() : []; return S.length ? S : [state.frame]; }; // what the menus act on
+  const spanText = S => (S.length > 1 ? `frames ${S[0] + 1}–${S[S.length - 1] + 1}` : `frame ${S[0] + 1}`);
+  const manyText = n => `${n} frame${n === 1 ? '' : 's'}`;
+  function setPicking(on) {
+    picking = !!on; picked = new Set(picking ? [state.frame] : []); pickLast = picking ? state.frame : null;
+    if (picking) { stopPlay(); setStatus('Tap frames to pick them. Press and hold a frame (or Shift+click) to pick everything up to it.'); }
+    $('ssPop').hidden = true;
+    updateSimple();
+  }
+  function pickTo(f) { const a = pickLast == null ? state.frame : pickLast; for (let g = Math.min(a, f); g <= Math.max(a, f); g++) picked.add(g); pickLast = f; updateSimple(); }
+  function tapFrame(f, e) {
+    if (!picking && (e.ctrlKey || e.metaKey || e.shiftKey)) { setPicking(true); if (!e.shiftKey) { picked.add(f); pickLast = f; } } // with a mouse: Ctrl+click and Shift+click pick straight away
+    else if (picking && !e.shiftKey) { if (picked.has(f)) picked.delete(f); else picked.add(f); pickLast = f; }
+    if (picking && e.shiftKey) { pickTo(f); return; }
+    if (picking) { updateSimple(); return; }
+    goFrame(f);
+  }
+  function needPick(fn) { const S = pickedList(); if (!S.length) { toast('Tap one or more frames first', 2000); return; } stopPlay(); fn(S); }
+  // after an action: these are the picked frames now, and the first of them is shown
+  function pickNow(S) { if (picking) { picked = new Set(S); pickLast = S.length ? S[S.length - 1] : null; } if (S.length) state.frame = Math.max(0, Math.min(state.frameCount - 1, S[0])); tlSel = null; refresh(); updateSimple(); }
+  const allRows = (a, b, fn) => { tlSel = { a: { row: 0, f: a }, b: { row: tlOrder.length - 1, f: b } }; try { fn(); } finally { tlSel = null; } };
+  // Frame f shows the same picture as the one before it (a held picture, not two empty ones)
+  function heldFrame(f) {
+    if (f < 1 || f >= state.frameCount || state.camera.length > 1) return false;
+    let n = 0;
+    for (const l of state.layers) {
+      if (l.type === 'folder') continue;
+      if (l.skin || tweenAt(l, f) || tweenAt(l, f - 1)) return false;
+      if (l.inst) { const on = g => g >= l.inst.start && g <= l.inst.end; if (on(f) || on(f - 1)) return false; continue; }
+      if (!l.cels.some(Boolean)) continue;
+      if (!l.cels[f] || l.cels[f] !== l.cels[f - 1]) return false;
+      n++;
+    }
+    return n > 0;
+  }
+  // Put other frames' drawings on frames, without changing how many there are. from: Map of frame → the
+  // frame whose drawing it gets (-1: empty). A drawing that ends up in two places becomes two drawings, so
+  // changing one never changes the other; neighbours that were held stay held.
+  function mapFrames(label, from, only) {
+    const skipped = [], cur = curLayer(), src = f => (from.has(f) ? from.get(f) : f), N = state.frameCount;
+    const used = [...from.keys(), ...from.values()].filter(f => f >= 0), lo = Math.min(...used), hi = Math.max(...used);
+    const ok = frameEdit(label, () => {
+      let any = false;
+      editableLayers(only || state.layers, skipped).filter(frameLayer).forEach(l => {
+        if (l.tweens.some(t => t.start <= hi && tweenSpanEnd(t) >= lo)) { skipped.push(`"${l.name}" has a tween there, so it stays as it is`); return; }
+        const end = layerEnd(l); grow(l, N);
+        const old = l.cels.slice(), key = Array.from({ length: N }, (_, f) => f === 0 || isBlankKey(l, f)), out = [], bk = [], taken = new Set();
+        for (let i = 0; i < N; i++) {
+          const a = src(i), c = a < 0 ? null : old[a] || null, p = i ? src(i - 1) : -2;
+          if (!c) { out.push(null); if (i && !out[i - 1] && (a < 0 || a !== p + 1 || key[a])) bk.push(i); continue; }
+          if (i && p >= 0 && old[p] === c && (l !== cur || Math.abs(a - p) === 1)) { out.push(out[i - 1]); continue; }
+          out.push(taken.has(c) ? copyCanvas(c) : c); taken.add(c);
+        }
+        l.cels = out; l.bk = bk; l.tail = Math.max(l.tail == null ? -1 : l.tail, end);
+        any = true;
       });
-      state.frame = g;
-      return 1;
+      return any ? 1 : false;
     });
-    state.frame = g; refresh();
+    if (skipped.length) toast(skipped[0], 2600);
+    return ok;
+  }
+  function dupFrames(S, times = 1) {
+    const at = S[S.length - 1], n = S.length * times, made = Array.from({ length: n }, (_, i) => at + 1 + i);
+    if (state.frameCount + n > 10000) { toast('That would be too many frames (10,000 at most)', 2600); return; }
+    groupUndo(n > 1 ? 'Copy frames' : 'Copy frame', () => {
+      allRows(at, at + n - 1, insertFramesSel);
+      mapFrames('Copy frames', new Map(made.map((f, i) => [f, S[i % S.length]])));
+    });
+    pickNow(made); if (!picking) { state.frame = made[made.length - 1]; refresh(); }
+    toast(`${manyText(n)} added as ${n === 1 ? 'a copy' : 'copies'}`, 1600);
+  }
+  function deleteFrames(S) {
+    const N = state.frameCount, all = S.length >= N, go = all ? S.slice(1) : S;
+    if (all && !confirm(N > 1 ? 'Delete all frames? One empty frame stays.' : 'This is the only frame, so it stays. Empty its drawing?')) return;
+    groupUndo(`Delete ${manyText(S.length)}`, () => {
+      for (let i = go.length - 1; i >= 0;) { let a = i; while (a > 0 && go[a - 1] === go[a] - 1) a--; allRows(go[a], go[i], removeFramesSel); i = a - 1; }
+      if (all) mapFrames('Empty', new Map([[0, -1]]));
+    });
+    pickNow([]); state.frame = Math.min(S[0], state.frameCount - 1); refresh();
+    const gone = N - state.frameCount;
+    toast(gone < go.length ? 'A locked layer keeps the frames: unlock it first' : all ? 'One empty frame is left' : `${manyText(gone)} deleted`, 1800);
+  }
+  // Only the drawings on the current layer go; the frames stay
+  function emptyDrawings(S) {
+    const l = curLayer();
+    if (!frameLayer(l)) { toast('Pick a drawing layer first', 2000); return; }
+    const S2 = S.filter(f => l.cels[f]);
+    if (!S2.length) { toast('There is no drawing on this layer here', 2000); return; }
+    if (mapFrames('Delete drawing', new Map(S2.map(f => [f, -1])), [l])) { pickNow(S); toast(S2.length === 1 ? 'Drawing deleted, the frame stays' : `${S2.length} drawings deleted, the frames stay`, 1800); }
+  }
+  function movePicked(S, dir) {
+    stopPlay();
+    const N = state.frameCount, order = Array.from({ length: N }, (_, f) => f), set = new Set(S);
+    if (dir < 0 ? set.has(0) : set.has(N - 1)) { toast(dir < 0 ? 'Already at the start' : 'Already at the end', 1600); return; }
+    (dir < 0 ? S : S.slice().reverse()).forEach(f => { const g = f + dir; [order[f], order[g]] = [order[g], order[f]]; });
+    const m = new Map(); order.forEach((a, f) => { if (a !== f) m.set(f, a); });
+    if (mapFrames(dir < 0 ? 'Move left' : 'Move right', m)) { const to = S.map(f => f + dir); pickNow(to); }
+  }
+  function reversePicked(S) {
+    if (S.length < 2) { toast('Pick two or more frames to reverse', 2000); return; }
+    if (mapFrames('Reverse frames', new Map(S.map((f, i) => [f, S[S.length - 1 - i]])))) { pickNow(S); toast(`${manyText(S.length)} reversed`, 1600); }
+  }
+  // Copied frames, one row per drawing layer, also for the full timeline's Paste frames
+  function copyPicked(S = barFrames()) {
+    const rows = tlOrder.map(i => state.layers[i]).filter(frameLayer).map(l => {
+      const cels = [], bk = []; let was = null, made = null;
+      S.forEach((f, i) => { const c = l.cels[f] || null; if (!c) { cels.push(null); if (!i || cels[i - 1] || S[i - 1] !== f - 1 || isBlankKey(l, f)) bk.push(i); } else cels.push(c === was && S[i - 1] === f - 1 ? made : (made = copyCanvas(c))); was = c; });
+      return { cels, tweens: [], bk, vector: !!l.vector, was: S.map(f => l.cels[f] || null) };
+    });
+    if (!rows.length) { toast('There are no drawing layers to copy', 2000); return; }
+    frameClip = { rows, all: true };
+    toast(`${manyText(S.length)} copied`, 1600); updateSimple();
+  }
+  function pastePicked() { const S = barFrames(); pasteAfter(S[S.length - 1]); }
+  function pasteAfter(at) {
+    if (!frameClip) { toast('Copy some frames first', 2000); return; }
+    stopPlay();
+    const n = frameClip.rows[0].cels.length, skipped = [], clip = frameClip;
+    groupUndo('Paste frames', () => {
+      allRows(at, at + n - 1, insertFramesSel);
+      frameEdit('Paste frames', () => {
+        const to = tlOrder.map(i => state.layers[i]).filter(frameLayer), first = clip.all ? 0 : Math.max(0, to.indexOf(curLayer()));
+        let any = false;
+        clip.rows.forEach((row, i) => {
+          const l = to[first + i];
+          if (!l || isLocked(l) || !!l.vector !== row.vector) { if (row.cels.some(Boolean)) skipped.push(l ? `"${l.name}"` : 'a missing layer'); return; }
+          if (l !== curLayer() && row.was && row.was.every(c => c && c === l.cels[at])) return; // a background that just goes on
+          pasteRange(l, at + 1, row); any = true;
+        });
+        return any ? 1 : false;
+      });
+    });
+    pickNow(Array.from({ length: n }, (_, i) => at + 1 + i));
+    toast(skipped.length ? `Pasted, but not on ${skipped.join(', ')}` : `${manyText(n)} pasted`, skipped.length ? 2800 : 1600);
+  }
+  // How long pictures stay: each picture in S lasts n frames
+  function holdFor(S, n) {
+    stopPlay();
+    const runs = [];
+    S.forEach(f => { let a = f, b = f; while (heldFrame(a)) a--; while (heldFrame(b + 1)) b++; if (!runs.length || runs[runs.length - 1][0] !== a) runs.push([a, b]); });
+    const want = runs.reduce((k, [a, b]) => k + n - (b - a + 1), state.frameCount);
+    if (want > 10000) { toast('That would be too many frames (10,000 at most)', 2600); return; }
+    const before = state.frameCount;
+    groupUndo(`Each picture stays ${manyText(n)}`, () => runs.slice().reverse().forEach(([a, b]) => {
+      const len = b - a + 1;
+      if (n > len) allRows(b, b + n - len - 1, insertFramesSel); else if (n < len) allRows(a + n, b, removeFramesSel);
+    }));
+    const now = []; let shift = 0; runs.forEach(([a, b]) => { now.push(a + shift); shift += n - (b - a + 1); });
+    pickNow(now.filter(f => f < state.frameCount));
+    toast(`${runs.length === 1 ? 'This picture stays' : `${runs.length} pictures stay`} ${manyText(n)}${before === state.frameCount ? '' : ` · ${(state.frameCount / state.fps).toFixed(1)} s in all`}`, 2000);
+  }
+  const heldFor = f => { let a = f, b = f; while (heldFrame(a)) a--; while (heldFrame(b + 1)) b++; return b - a + 1; };
+  function ownDrawing(f) { // a held frame gets its own copy of the drawing, on the current layer
+    const l = curLayer();
+    if (!frameLayer(l) || isLocked(l) || !isHeld(l, f)) { toast('This layer has nothing held here', 2000); return; }
+    if (frameEdit('Own drawing', () => { const old = l.cels[f], [, b] = heldRun(l, f), c = copyCanvas(old), rest = b > f ? copyCanvas(old) : null; l.cels[f] = c; for (let g = f + 1; g <= b; g++) l.cels[g] = rest; return 1; })) { refresh(); toast('Now you can change this frame on its own', 1800); }
+  }
+  function addFrames(n, where) { // n empty frames on the current layer (the other layers go on)
+    stopPlay();
+    const l = curLayer();
+    if (!l || l.type === 'folder') { toast('Pick a layer first', 2000); return; }
+    if (state.frameCount + n > 10000) { toast('That would be too many frames (10,000 at most)', 2600); return; }
+    const at = where === 'end' ? state.frameCount - 1 : state.frame, made = Array.from({ length: n }, (_, i) => at + 1 + i);
+    groupUndo(`Add ${manyText(n)}`, () => { allRows(at, at + n - 1, insertFramesSel); if (frameLayer(l) && !isLocked(l)) mapFrames('Add frames', new Map(made.map(f => [f, -1])), [l]); });
+    pickNow([made[0]]); toast(`${manyText(n)} added`, 1600);
+  }
+
+  // ----- The menus of the bar -----
+  // A tap does the usual thing; press and hold (or a right-click) opens the choices.
+  function barButton(id, main, menu) {
+    const b = $(id);
+    longPress($('ssStrip'), '#' + id, () => menu(b));
+    b.onclick = () => { if (longFired) { longFired = false; return; } main(); };
+  }
+  // parts: { title }, { items: [[label, fn, off]] }, { chips: [[label, fn, on]], label }, { html, wire(box) }
+  function barPop(anchor, title, parts) {
+    const p = $('ssPop'), close = () => { p.hidden = true; };
+    p.innerHTML = ''; p.classList.add('ss-wide');
+    const add = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; p.appendChild(e); return e; };
+    add('b', 'ss-pop-title', title);
+    parts.forEach(q => {
+      if (!q) return;
+      if (q.label) add('div', 'ss-pop-label', q.label);
+      if (q.items) q.items.forEach(x => { if (!x) return; const b = add('button', 'ss-pop-item', x[0]); b.type = 'button'; b.disabled = !!x[2]; b.onclick = () => { close(); x[1](); }; });
+      if (q.chips) { const box = add('div', 'ss-chips'); q.chips.forEach(([t, fn, on]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'ss-chip' + (on ? ' on' : ''); b.textContent = t; b.setAttribute('aria-pressed', !!on); b.onclick = () => { if (!q.stay) close(); fn(b); }; box.appendChild(b); }); }
+      if (q.html) { const box = add('div', 'ss-pop-part'); box.innerHTML = q.html; q.wire(box); }
+    });
+    placePop(anchor);
+  }
+  async function askCount(title, go, max = 500) { const v = await askText(title, '12'); if (v == null) return; const n = Math.round(+v); if (!(n >= 1 && n <= max)) { toast(`Type a number from 1 to ${max}`, 2400); return; } go(n); }
+  const counts = (list, go, title) => list.map(n => [String(n), () => go(n)]).concat([['…', () => askCount(title, go)]]);
+  function addMenu(a) {
+    barPop(a, 'Add frames', [
+      { items: [['Empty frame after this one', () => simpleNewFrame(false)], ['Empty frame before this one', () => simpleInsertBlank(state.frame)], ['Copy of this frame', () => simpleNewFrame(true)], ['Empty frame at the end', () => addFrames(1, 'end')]] },
+      { label: 'Several empty frames after this one', chips: counts([2, 5, 10, 24], n => addFrames(n), 'How many empty frames?') },
+      { items: [[frameClip ? `Paste ${manyText(frameClip.rows[0].cels.length)} after this one` : 'Paste copied frames', () => pasteAfter(state.frame), !frameClip], ['Pictures or a video…', () => $('btnImport').click()]] },
+    ]);
+  }
+  function copyMenu(a) {
+    barPop(a, 'Copy', [
+      { label: 'Copies of this frame, right after it', chips: counts([1, 2, 3, 5, 10], n => dupFrames([state.frame], n), 'How many copies?') },
+      { items: [['Copy, to paste somewhere else', () => copyPicked([state.frame])], [frameClip ? `Paste ${manyText(frameClip.rows[0].cels.length)} after this one` : 'Paste copied frames', () => pasteAfter(state.frame), !frameClip], ['Repeat the whole animation once more', () => dupFrames(Array.from({ length: state.frameCount }, (_, f) => f))], ['Pick several frames…', () => setPicking(true)]] },
+    ]);
+  }
+  function deleteMenu(a) {
+    const f = state.frame, N = state.frameCount, span = (x, y) => Array.from({ length: y - x + 1 }, (_, i) => x + i);
+    barPop(a, 'Delete', [{ items: [
+      ['This frame', () => simpleDeleteFrame()], ['Only the drawing (the frame stays)', () => emptyDrawings([f])],
+      [`Every frame before this one (${f})`, () => deleteFrames(span(0, f - 1)), f < 1], [`Every frame after this one (${N - f - 1})`, () => deleteFrames(span(f + 1, N - 1)), f >= N - 1],
+      ['Pick several frames to delete…', () => setPicking(true)],
+    ] }]);
+  }
+  const switchRow = (id, label, on) => `<label class="ss-prop"><span>${label}</span><input type="checkbox" class="ss-switch" id="${id}"${on ? ' checked' : ''}></label>`;
+  function playMenu(a) {
+    const R = state.range, S = picking ? pickedList() : [];
+    barPop(a, 'Play', [
+      { items: [['From the start', () => { stopPlay(); state.frame = playLo(); refresh(); play(); }], ['From this frame', () => { stopPlay(); play(); }]] },
+      { html: switchRow('bpLoop', 'Play again and again', state.loop) + switchRow('bpSound', 'Hear the sound', state.soundOn), wire(box) {
+        box.querySelector('#bpLoop').onchange = e => { if ($('loop').checked !== e.target.checked) $('loop').click(); };
+        box.querySelector('#bpSound').onchange = e => { if ($('soundOn').checked !== e.target.checked) $('soundOn').click(); };
+      } },
+      { label: R ? `Plays only frames ${R.a + 1}–${R.b + 1}` : 'Plays all frames', items: [
+        S.length > 1 && [`Only the picked part (${S[0] + 1}–${S[S.length - 1] + 1})`, () => { setPlayRange(S[0], S[S.length - 1]); stopPlay(); state.frame = S[0]; play(); }],
+        ['Only from here to the end', () => { setPlayRange(state.frame, state.frameCount - 1); }, state.frame >= state.frameCount - 1], ['Only from the start to here', () => { setPlayRange(0, state.frame); }, state.frame < 1], R && ['Play all frames again', () => setPlayRange(null)],
+      ] },
+    ]);
+  }
+  // Speed: frames a second, and how many frames each picture stays
+  let holdAll = false;
+  function speedMenu(a) {
+    const S = barFrames(), many = picking && S.length > 1, cur = heldFor(S[0]);
+    const info = () => { const t = state.frameCount / state.fps; return `${manyText(state.frameCount)} at ${state.fps} fps = ${t < 10 ? t.toFixed(1) : Math.round(t)} seconds`; };
+    const setFps = v => { $('fps').value = v; $('fps').dispatchEvent(new Event('change')); queueSimple(); };
+    barPop(a, 'Speed', [
+      { html: `<label class="ss-slider"><span>Frames a second</span><input type="range" min="1" max="60" value="${state.fps}" id="bsFps"><b>${state.fps}</b></label><small id="bsInfo">${info()}</small>`, wire(box) {
+        const R = box.querySelector('#bsFps'); R.oninput = () => { box.querySelector('b').textContent = R.value; }; R.onchange = () => { setFps(R.value); speedMenu(a); };
+      } },
+      { stay: true, chips: [6, 8, 10, 12, 15, 24, 30, 60].map(v => [String(v), () => { setFps(v); speedMenu(a); }, v === state.fps]) },
+      { label: 'Each picture stays for this many frames', stay: true, chips: [[many ? `The ${S.length} picked` : 'This picture', () => { holdAll = false; speedMenu(a); }, !holdAll], ['All pictures', () => { holdAll = true; speedMenu(a); }, holdAll]] },
+      { chips: [1, 2, 3, 4, 6, 8].map(n => [String(n), () => holdFor(holdAll ? Array.from({ length: state.frameCount }, (_, f) => f) : S, n), !holdAll && !many && n === cur]).concat([['…', () => askCount('How many frames should each picture stay?', n => holdFor(holdAll ? Array.from({ length: state.frameCount }, (_, f) => f) : S, n), 240)]]) },
+    ]);
+  }
+  function exportPicked(S) { openExport(); $('exFrom').value = S[0] + 1; $('exTo').value = S[S.length - 1] + 1; updateExportInfo(); }
+  function pickMenu(a) {
+    const S = pickedList(), N = state.frameCount, put = L => { picked = new Set(L); updateSimple(); };
+    barPop(a, `${manyText(S.length)} picked`, [
+      { items: [['Reverse their order', () => reversePicked(S), S.length < 2], ['Only delete the drawings (the frames stay)', () => emptyDrawings(S)], ['How long they stay…', () => speedMenu($('ssPkMore'))],
+        [`Play only ${spanText(S)}`, () => { setPlayRange(S[0], S[S.length - 1]); state.frame = S[0]; play(); }, S.length < 2], [`Export ${spanText(S)}…`, () => exportPicked(S)]] },
+      { label: 'Copies of them, right after', chips: counts([1, 2, 3, 5], n => dupFrames(S, n), 'How many copies?') },
+      { label: 'Pick', chips: [['The others', () => put(Array.from({ length: N }, (_, f) => f).filter(f => !picked.has(f)))], ['Every second', () => put(Array.from({ length: N }, (_, f) => f).filter(f => f % 2 === S[0] % 2))], ['To the start', () => put(Array.from({ length: S[S.length - 1] + 1 }, (_, f) => f))], ['To the end', () => put(Array.from({ length: N - S[0] }, (_, i) => S[0] + i))]] },
+    ]);
+  }
+  function barMenu(a) {
+    barPop(a, 'Frames and playing', [{ items: [
+      ['Add frames…', () => addMenu(a)], ['Copy and paste…', () => copyMenu(a)], ['Delete…', () => deleteMenu(a)], ['Pick several frames…', () => setPicking(true)],
+      ['Play…', () => playMenu(a)], ['Speed, and how long pictures stay…', () => speedMenu(a)], ['Add a sound here…', () => $('btnAddSound').click()], ['Onion skin and timeline settings…', () => openTimelineSettings()],
+    ] }]);
   }
   // Brush, pencil and eraser: a small panel with ready-made brushes, size, opacity, smoothing and a preview
   function showBrushPanel(tool) {
@@ -15954,13 +16506,53 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       `<div class="ss-tile-info"><b>${escHtml(m.name)}</b><small>${m.frames || 1} frame${m.frames === 1 ? '' : 's'} · ${timeAgo(m.savedAt)}</small></div>` +
       `<button type="button" class="ss-tile-more ss-ico" aria-label="More for ${escHtml(m.name)}">${SVG(SS_ICONS.more)}</button></div>`;
     $('ssHomeGrid').innerHTML = `<div class="ss-tile ss-tile-new" role="button" tabindex="0" data-id="new" aria-label="New animation"><div class="ss-tile-pic">${SVG(SS_ICONS.add)}</div><div class="ss-tile-info"><b>New animation</b></div></div>` + list.map(tile).join('');
+    $('ssHomeGrid').classList.toggle('first', !list.length);
+    if (!list.length) $('ssHomeGrid').innerHTML = welcomeHtml();
+    homeNote(list);
+    setTimeout(autoBackup, 800);
     $('ssHome').hidden = false;
     document.body.classList.add('ss-at-home');
   }
-  function hideHome() {
+  // The first start: what the app does, and two ways in
+  const welcomeHtml = () => `<div class="ss-welcome"><img src="icons/logo.svg" alt="" width="72" height="72"><h2>Make your first animation</h2>
+      <ol><li>Draw a picture</li><li>Tap <b>+</b> and draw the next one, a little different</li><li>Tap <b>▶</b> to see it move</li></ol>
+      <div class="ss-welcome-go"><button type="button" class="ss-create" data-id="new">Start drawing</button><button type="button" class="ss-example" data-id="sample">See an example</button></div></div>`;
+  // The example opens playing, and is kept in My animations like any other
+  async function tryExample() {
+    galOpening = true;
+    try { await loadProjectData(sampleProject('ball')); } catch (err) { alert('Could not open the example: ' + (err && err.message || err)); return; } finally { galOpening = false; }
+    projectFile = null; dirty = false;
+    setGalleryCurrent(newGalleryId(), 'Example: bouncing ball');
+    updateTitle(); noteChange();
+    hideHome(false);
+    setStatus('An example: tap ▶ to stop, then change anything you like');
+    setTimeout(() => { if (!state.playing) togglePlay(); }, 500);
+  }
+  // Under My animations: where the backup copies are, or a nudge to make one
+  async function homeNote(list) {
+    const el = $('ssHomeNote');
+    list = list || await galList().catch(() => []);
+    const newest = Math.max(0, ...list.map(m => m.savedAt)), auto = onAndroid && prefs.backup !== false;
+    let text = '', go = '';
+    if (!list.length) go = 'restore';
+    else if (auto && backSet.fail) { text = `Backup copies could not be made: ${backSet.fail}`; go = 'backup'; }
+    else if (auto && backSet.auto) text = `Backup copies are in Documents/Animation/Backups (last one ${timeAgo(backSet.auto)})`;
+    else if (!backSet.last || (newest > backSet.last && Date.now() - backSet.last > 7 * 86400000)) { text = backSet.last ? `Last backup: ${timeAgo(backSet.last)}` : 'Your animations are kept only in this app'; go = 'backup'; }
+    el.innerHTML = (text ? `<span>${escHtml(text)}</span>` : '') + (go ? `<button type="button">${go === 'backup' ? 'Back up now' : 'Restore from a backup'}</button>` : '');
+    el.hidden = !text && !go;
+    const b = el.querySelector('button'); if (b) b.onclick = () => (go === 'backup' ? backUpAll() : $('backupInput').click());
+  }
+  $('backupInput').addEventListener('change', async e => {
+    const files = [...e.target.files]; e.target.value = '';
+    if (!files.length) return;
+    const { bad } = await restoreBackup(files);
+    if (simpleOn) showHome();
+    if (bad.length) alert(`These files could not be restored: ${bad.join(', ')}`);
+  });
+  function hideHome(mayTour = true) {
     $('ssHome').hidden = true; document.body.classList.remove('ss-at-home'); requestAnimationFrame(() => zoomFit());
     let seen = true; try { seen = !!localStorage.getItem(TOUR_KEY); } catch (err) { /* private mode */ }
-    if (!seen && !/[?&]selftest\b/.test(location.search)) setTimeout(() => { if (!document.querySelector('dialog[open]')) startTour(); }, 400); // the first time: the short tour
+    if (mayTour && !seen && !/[?&]selftest\b/.test(location.search)) setTimeout(() => { if (!document.querySelector('dialog[open]')) startTour(); }, 400); // the first time: the short tour
   }
   async function openGallery(id) {
     try {
@@ -16006,7 +16598,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       ['Open', () => openGallery(id)],
       ['Rename…', async () => { const m = await galMeta(id); const n = await askText('Rename the animation', m ? m.name : ''); if (!n || !n.trim() || !m) return; m.name = n.trim(); await dbRun('readwrite', st => st.put(m, 'meta:' + id)); if (id === galleryId) setGalleryCurrent(id, m.name); showHome(); }],
       ['Duplicate', async () => { const [rec, m] = await Promise.all([galRead(id), galMeta(id)]); if (!rec || !m) return; const nid = newGalleryId(); await dbRun('readwrite', st => { st.put(rec, 'proj:' + nid); return st.put({ ...m, id: nid, name: m.name + ' copy', savedAt: Date.now() }, 'meta:' + nid); }); showHome(); }],
-      ['Delete', async () => { const m = await galMeta(id); if (!confirm(`Delete "${m ? m.name : 'this animation'}"? This can't be undone.`)) return; await galDelete(id); if (id === galleryId) { galOpening = true; try { newProject(state.w, state.h, state.bg, state.fps); } finally { galOpening = false; } setGalleryCurrent(null, ''); } showHome(); }], // the one that was open: its canvas is cleared too, so it isn't kept again
+      ['Delete', async () => { const m = await galMeta(id); if (!confirm(`Delete "${m ? m.name : 'this animation'}"? This can't be undone.${onAndroid && backSet.files[id] ? ' Its backup copy stays in Documents/Animation/Backups.' : ''}`)) return; await galDelete(id); delete backSet.files[id]; saveBackSet(); if (id === galleryId) { galOpening = true; try { newProject(state.w, state.h, state.bg, state.fps); } finally { galOpening = false; } setGalleryCurrent(null, ''); } showHome(); }], // the one that was open: its canvas is cleared too, so it isn't kept again
     ]);
   }
   function showPop(anchor, items) {
@@ -16107,12 +16699,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   function simpleDeleteFrame() {
     stopPlay();
-    if (state.frameCount < 2) { setStatus('The animation needs at least one frame'); return; }
-    const f = state.frame;
-    tlSel = { a: { row: 0, f }, b: { row: tlOrder.length - 1, f } };
-    removeFramesSel();
-    tlSel = null;
-    state.frame = Math.min(f, state.frameCount - 1); refresh();
+    if (state.frameCount < 2) { toast('This is the only frame. Press and hold the bin to empty its drawing.', 2600); return; }
+    deleteFrames([state.frame]);
   }
   function drawFrameThumb(card) {
     const f = +card.dataset.f, cv = card.querySelector('canvas');
@@ -16123,7 +16711,11 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     g.setTransform(k, 0, 0, k, 0, 0);
     try { drawFrameLayers(g, f, {}); } catch (err) { /* a picture still loading */ }
   }
-  function queueSimple() { if (!simpleOn) return; clearTimeout(simpleTimer); simpleTimer = setTimeout(updateSimple, 60); }
+  function queueSimple() {
+    if (!simpleOn || (state.playing && simpleTimer)) return; // while playing, every frame asks: the one that is waiting must get its turn
+    clearTimeout(simpleTimer);
+    simpleTimer = setTimeout(() => { simpleTimer = 0; updateSimple(); }, state.playing ? 120 : 60);
+  }
   function updateSimple() {
     if (!simpleOn || !simpleBuilt) return;
     // tools, colour, size, onion
@@ -16143,12 +16735,21 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       const H = 54, W = Math.max(30, Math.round(H * state.w / state.h));
       box.innerHTML = Array.from({ length: state.frameCount }, (_, f) => `<button type="button" class="ss-frame" role="option" data-f="${f}" aria-label="Frame ${f + 1}"><canvas width="${W}" height="${H}"></canvas><span>${f + 1}</span></button>`).join('');
       box.querySelectorAll('.ss-frame').forEach(c => ssObserver.observe(c));
-      simpleSeq = -1;
+      simpleSeq = simpleHeld = shownFrame = -1;
     }
+    if (simpleSeq !== dataSeq || simpleHeld !== state.frameCount) { // pictures that stay: the frames after the first are narrow
+      simpleHeld = state.frameCount;
+      box.querySelectorAll('.ss-frame').forEach(c => { const h = heldFrame(+c.dataset.f); if (c.classList.contains('held') !== h) c.classList.toggle('held', h); });
+    }
+    const pk = picking ? new Set(pickedList()) : null, R0 = state.range;
+    $('ssBar').hidden = picking; $('ssPickBar').hidden = !picking; $('ssStrip').classList.toggle('picking', picking);
+    if (pk) { $('ssPkCount').textContent = pk.size || '0'; $('ssPkCount').title = `${manyText(pk.size)} picked`; $('ssPkPaste').disabled = !frameClip; ['ssPkCopy', 'ssPkDup', 'ssPkLeft', 'ssPkRight', 'ssPkDel', 'ssPkMore'].forEach(id => { $(id).disabled = !pk.size; }); }
+    box.setAttribute('aria-multiselectable', String(picking));
+    box.querySelectorAll('.ss-frame').forEach(c => { const f = +c.dataset.f; c.classList.toggle('picked', !!pk && pk.has(f)); c.classList.toggle('unplayed', !!R0 && (f < R0.a || f > R0.b)); if (pk) c.setAttribute('aria-selected', String(pk.has(f))); });
     if (simpleSeq !== dataSeq) { simpleSeq = dataSeq; box.querySelectorAll('.ss-frame').forEach(c => { const r = c.getBoundingClientRect(), R = box.getBoundingClientRect(); if (r.right > R.left - 200 && r.left < R.right + 200) drawFrameThumb(c); }); }
-    box.querySelectorAll('.ss-frame.on').forEach(c => { c.classList.remove('on'); c.setAttribute('aria-selected', 'false'); });
+    box.querySelectorAll('.ss-frame.on').forEach(c => { c.classList.remove('on'); if (!picking) c.setAttribute('aria-selected', 'false'); });
     const cur = box.querySelector(`.ss-frame[data-f="${state.frame}"]`);
-    if (cur) { cur.classList.add('on'); cur.setAttribute('aria-selected', 'true'); if (!state.playing) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    if (cur) { cur.classList.add('on'); if (!picking) cur.setAttribute('aria-selected', 'true'); if (!picking && shownFrame !== state.frame) { shownFrame = state.frame; const a = cur.offsetLeft - box.offsetLeft, w = cur.offsetWidth; if (a < box.scrollLeft || a + w > box.scrollLeft + box.clientWidth) box.scrollLeft = state.playing ? a - 8 : a - (box.clientWidth - w) / 2; } }
     // onion skin: the frames it shows get its colour (before / after), fainter further away
     box.querySelectorAll('.ss-frame.ss-onion').forEach(c => { c.classList.remove('ss-onion'); c.style.removeProperty('--oc'); c.style.removeProperty('--oo'); c.removeAttribute('data-onion'); });
     if (state.onion && !state.playing) {
@@ -16179,7 +16780,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     }
   }
   function setSimple(on) {
-    simpleOn = !!on;
+    simpleOn = !!on; picking = false; picked = new Set();
     try { localStorage.setItem(SIMPLE_KEY, simpleOn ? '1' : '0'); } catch (err) { /* private browsing */ }
     if (simpleOn) buildSimple();
     document.body.classList.toggle('simple', simpleOn);
@@ -16206,6 +16807,19 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     // the Android and iOS apps start in Simple mode on every device; elsewhere only on phones
     if (saved === '1' || (saved == null && (phone || nativeApp) && !new URLSearchParams(location.search).has('selftest'))) setTimeout(() => setSimple(true), 0);
   }
+  // Turning the phone, a resized window, or coming back to the app: fit the canvas to the new width and draw
+  // everything again (a browser may drop what a canvas shows meanwhile; the drawings themselves are kept)
+  let lastWidth = window.innerWidth, resizeTimer = 0;
+  function redrawAll() {
+    if (simpleOn && window.innerWidth !== lastWidth) { $('ssPop').hidden = true; zoomFit(); } // not for the on-screen keyboard: it only changes the height
+    lastWidth = window.innerWidth;
+    render();
+    if (!simpleOn || !simpleBuilt) return;
+    document.querySelectorAll('#ssFrames canvas').forEach(c => { c._seq = -1; });
+    simpleSeq = shownFrame = -1; updateSimple();
+  }
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redrawAll, 120); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) redrawAll(); });
   // The Android Back button: closes the open menu, sheet, panel or dialog, stops playback; true if it did
   window.FreeFrameBack = () => {
     const d = [...document.querySelectorAll('dialog[open]')].pop();
@@ -16214,6 +16828,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if ($('frameMenu')) { closeFrameMenu(); return true; }
     const pop = document.querySelector('#ssPop:not([hidden]), .help-pop, .ctx-menu'); // floating menus only
     if (pop) { if (pop.id === 'ssPop') pop.hidden = true; else pop.remove(); return true; }
+    if (simpleOn && picking) { setPicking(false); return true; }
     if (simpleOn && document.body.classList.contains('ss-more')) { document.body.classList.remove('ss-more'); return true; }
     if (simpleOn && $('ssLayers') && !$('ssLayers').hidden) { $('ssLayers').hidden = true; return true; }
     if (simpleOn && $('ssProps') && !$('ssProps').hidden) { $('ssProps').hidden = true; return true; }
@@ -16224,5 +16839,5 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, captureDownloads: null };
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();

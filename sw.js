@@ -4,7 +4,7 @@
 // (4 s), and every fresh copy replaces it.
 const CACHE = 'freeframe-v4';
 const FILES = [
-  './', 'index.html', 'app.js', 'styles.css', 'gif.js', 'video.js', 'README.md', 'manifest.webmanifest',
+  './', 'index.html', 'app.js', 'styles.css', 'gif.js', 'video.js', 'README.md', 'privacy.html', 'manifest.webmanifest',
   'desktop/icon.png', 'icons/logo.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'docs/manual/overview.png', 'docs/manual/timeline.png', 'docs/manual/properties.png', 'docs/manual/library.png', 'docs/manual/lipsync.png', 'docs/manual/export.png', 'docs/manual/simple.png', 'docs/manual/home.png', 'docs/manual/brushpanel.png',
 ];

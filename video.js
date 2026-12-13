@@ -26,6 +26,28 @@
     }
     return null;
   }
+  const evenUp = n => n + (n & 1);
+  // The sizes to try for an MP4: the one asked for, then smaller ones, because some phones can't
+  // encode big pictures. Smaller sizes are multiples of 16, which every encoder takes.
+  function mp4Sizes(width, height) {
+    const list = [[evenUp(width), evenUp(height)]];
+    for (const longest of [1920, 1280, 960, 640]) {
+      const k = longest / Math.max(width, height);
+      if (k < 1) list.push([width, height].map(n => Math.max(16, Math.round(n * k / 16) * 16)));
+    }
+    return list;
+  }
+  const h264Config = (w, h, bitrate, fps) => ({ width: w, height: h, bitrate, framerate: fps, avc: { format: 'avc' }, latencyMode: 'quality' });
+  // The first size this device says it can encode: { w, h, vcfg }, or null
+  async function firstMp4Size(width, height, bitrate, fps, after = -1) {
+    const list = mp4Sizes(width, height);
+    for (let i = after + 1; i < list.length; i++) {
+      const [w, h] = list[i], vcfg = await pickH264(h264Config(w, h, Math.round(bitrate * Math.min(1, w * h / (width * height))), fps));
+      if (vcfg) return { i, w, h, vcfg };
+    }
+    return null;
+  }
+  const canAac = async () => !!(await pickAac(48000, 2)) || !!global.nativeAac; // the Android app brings its own sound encoder
 
   async function pickAac(sampleRate, numberOfChannels) {
     if (typeof AudioEncoder === 'undefined') return null;
@@ -44,59 +66,95 @@
     return list.find(m => MediaRecorder.isTypeSupported(m)) || null;
   }
 
-  // What this browser will produce: 'mp4', 'webm', 'mp4-silent' (MP4 but sound can't be added) or null.
-  async function videoSupport(width, height, fps, withAudio) {
-    const even = n => n + (n & 1);
-    const v = await pickH264({ width: even(width), height: even(height), bitrate: 2e6, framerate: fps, avc: { format: 'avc' } });
-    if (v && (!withAudio || await pickAac(48000, 2))) return 'mp4';
-    if (webmMime(withAudio)) return 'webm';
-    return v ? 'mp4-silent' : null;
+  // What this browser will produce: { kind, width, height }. kind: 'mp4', 'webm', 'mp4-silent' (MP4 but
+  // sound can't be added) or null. The size is smaller than asked when the device can't make a bigger MP4.
+  async function videoSupport(width, height, fps, withAudio, prefer) {
+    const v = prefer === 'webm' ? null : await firstMp4Size(width, height, 2e6, fps);
+    const size = v ? { width: v.w, height: v.h } : { width: evenUp(width), height: evenUp(height) };
+    if (v && (!withAudio || await canAac())) return { kind: 'mp4', ...size };
+    if (prefer !== 'mp4' && webmMime(withAudio)) return { kind: 'webm', width: evenUp(width), height: evenUp(height) };
+    return { kind: v ? 'mp4-silent' : null, ...size };
   }
 
   const tick = () => new Promise(r => setTimeout(r, 0));
   const copyBytes = d => new Uint8Array(ArrayBuffer.isView(d)
     ? d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) : d.slice(0));
 
+  // Tries the best way first and falls back when an encoder says no or breaks off half way:
+  // MP4 at the size asked for, MP4 at smaller sizes, then WebM.
+  // Resolves to { blob, ext, audio, width, height }.
   async function exportVideo(opts) {
-    // H.264 needs even dimensions.
-    const width = opts.width + (opts.width & 1), height = opts.height + (opts.height & 1);
-    const canvas = document.createElement('canvas');
-    canvas.width = width; canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    const draw = i => {
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, width, height);
-      opts.drawFrame(ctx, i);
-    };
+    const width = evenUp(opts.width), height = evenUp(opts.height); // H.264 needs even dimensions
+    const audio = opts.audio || null, prefer = opts.prefer;
     const progress = opts.onProgress || (() => {});
-    const audio = opts.audio || null;
+    const stage = (w, h) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      let full = null; // a smaller video: each frame is drawn in full, then shrunk
+      if (w !== width || h !== height) { full = document.createElement('canvas'); full.width = width; full.height = height; }
+      const fctx = full && full.getContext('2d');
+      const draw = i => {
+        const c = fctx || ctx;
+        c.fillStyle = '#000';
+        c.fillRect(0, 0, width, height);
+        opts.drawFrame(c, i);
+        if (full) { ctx.imageSmoothingQuality = 'high'; ctx.drawImage(full, 0, 0, w, h); }
+      };
+      return { canvas, draw };
+    };
+    let failure = null;
 
-    const vcfg = await pickH264({
-      width, height, bitrate: opts.bitrate, framerate: opts.fps,
-      avc: { format: 'avc' }, latencyMode: 'quality',
-    });
-    const acfg = audio ? await pickAac(audio.sampleRate, audio.numberOfChannels) : null;
-
-    if (opts.prefer === 'webm') {
-      const m = webmMime(!!audio);
-      if (!m) throw new Error('This browser cannot make WebM video. Choose MP4 or Automatic.');
-      return { blob: await recordWebm(m, opts, audio, draw, canvas, progress), ext: 'webm', audio: !!audio };
-    }
-    if (opts.prefer === 'mp4') {
-      if (!vcfg) throw new Error('This browser cannot make MP4 video. Choose WebM or Automatic.');
-      return { blob: await encodeMp4(vcfg, acfg, acfg ? audio : null, opts, draw, canvas, progress), ext: 'mp4', audio: !!(audio && acfg) };
-    }
-    if (vcfg && (!audio || acfg)) {
-      return { blob: await encodeMp4(vcfg, acfg, audio, opts, draw, canvas, progress), ext: 'mp4', audio: !!audio };
+    if (prefer !== 'webm') {
+      let sound = null;
+      if (audio) {
+        try { sound = await encodeSound(audio); } catch (e) { failure = e; console.warn('AAC sound failed:', e && e.message); }
+      }
+      // without the sound, a WebM with sound is better than a silent MP4 (unless MP4 was asked for)
+      if (!audio || sound || prefer === 'mp4' || !webmMime(true)) {
+        let v = await firstMp4Size(width, height, opts.bitrate, opts.fps);
+        while (v) {
+          const { canvas, draw } = stage(v.w, v.h);
+          try {
+            return { blob: await encodeMp4(v.vcfg, sound, opts, draw, canvas, progress), ext: 'mp4', audio: !!sound, width: v.w, height: v.h };
+          } catch (e) {
+            failure = e;
+            console.warn(`MP4 at ${v.w}x${v.h} failed:`, e && e.message);
+            v = await firstMp4Size(width, height, opts.bitrate, opts.fps, v.i);
+          }
+        }
+      }
+      if (prefer === 'mp4') throw new Error('This device cannot make this MP4 video. Choose Automatic or WebM, or a smaller size.' + (failure ? ` (${failure.message})` : ''));
     }
     const mime = webmMime(!!audio);
-    if (mime) return { blob: await recordWebm(mime, opts, audio, draw, canvas, progress), ext: 'webm', audio: !!audio };
-    if (vcfg) return { blob: await encodeMp4(vcfg, null, null, opts, draw, canvas, progress), ext: 'mp4', audio: false };
-    throw new Error('This browser cannot record video. Try a recent Chrome, Edge or Firefox.');
+    if (mime) {
+      const { canvas, draw } = stage(width, height);
+      return { blob: await recordWebm(mime, opts, audio, draw, canvas, progress), ext: 'webm', audio: !!audio, width, height };
+    }
+    if (prefer === 'webm') throw new Error('This browser cannot make WebM video. Choose MP4 or Automatic.');
+    throw new Error(failure ? `The video could not be made: ${failure.message}` : 'This browser cannot record video. Try a recent Chrome, Edge or Firefox.');
+  }
+
+  // The sound as AAC: the browser's encoder, or the Android app's own when the browser has none or it fails
+  async function encodeSound(buf) {
+    const cfg = await pickAac(buf.sampleRate, buf.numberOfChannels);
+    if (cfg) {
+      try { return await encodeAac(cfg, buf); } catch (e) { if (!global.nativeAac) throw e; }
+    }
+    if (!global.nativeAac) return null;
+    const a = await global.nativeAac(buf, AUDIO_BITRATE);
+    if (!a || !a.samples.length) return null;
+    return { samples: a.samples, asc: a.asc || makeAsc(buf.sampleRate, buf.numberOfChannels), sampleRate: buf.sampleRate, channels: buf.numberOfChannels, bitrate: AUDIO_BITRATE };
+  }
+  // An encoder that stops answering (it happens on phones when the app was in the background) counts as failed
+  const STALL_MS = 20000;
+  function patient(p, what) {
+    let t;
+    return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`${what} stopped answering`)), STALL_MS * 3); })]).finally(() => clearTimeout(t));
   }
 
   // ---------- MP4 via WebCodecs ----------
-  async function encodeMp4(vcfg, acfg, audioBuffer, opts, draw, canvas, progress) {
+  async function encodeMp4(vcfg, audio, opts, draw, canvas, progress) {
     const { fps, frameCount } = opts;
     const samples = []; // { data: Uint8Array, key: boolean }
     let avcC = null, colorSpace = null, failure = null;
@@ -117,23 +175,26 @@
 
     const frameUs = 1e6 / fps;
     const keyEvery = Math.max(1, Math.round(fps * 2));
-    const share = acfg ? 0.9 : 1; // progress bar share for the picture
     for (let i = 0; i < frameCount; i++) {
       if (failure) break;
       draw(i);
       const frame = new VideoFrame(canvas, { timestamp: Math.round(i * frameUs), duration: Math.round(frameUs) });
       encoder.encode(frame, { keyFrame: i % keyEvery === 0 });
       frame.close();
-      while (encoder.encodeQueueSize > 8 && !failure) await tick();
-      if (i % 5 === 0) { progress(share * i / frameCount); await tick(); }
+      for (let t0 = performance.now(), n = samples.length; encoder.encodeQueueSize > 8 && !failure;) {
+        await tick();
+        if (samples.length !== n) { n = samples.length; t0 = performance.now(); }
+        else if (performance.now() - t0 > STALL_MS) failure = new Error('The video encoder stopped answering');
+      }
+      if (i % 5 === 0) { progress(i / frameCount); await tick(); }
     }
-    if (!failure) await encoder.flush();
-    encoder.close();
+    if (!failure) await patient(encoder.flush(), 'The video encoder').catch(e => { failure = failure || e; });
+    if (encoder.state !== 'closed') encoder.close();
     if (failure) throw failure;
+    if (samples.length !== frameCount) throw new Error(`The video encoder gave ${samples.length} of ${frameCount} frames`);
     if (!avcC) throw new Error('The video encoder did not return its settings (avcC).');
 
     const video = { samples, avcC, colorSpace, width: canvas.width, height: canvas.height, fps };
-    const audio = acfg ? await encodeAac(acfg, audioBuffer) : null;
     progress(1);
     return buildMp4(video, audio);
   }
@@ -168,8 +229,8 @@
       ad.close();
       while (enc.encodeQueueSize > 16 && !failure) await tick();
     }
-    if (!failure) await enc.flush();
-    enc.close();
+    if (!failure) await patient(enc.flush(), 'The sound encoder').catch(e => { failure = failure || e; });
+    if (enc.state !== 'closed') enc.close();
     if (failure) throw failure;
     return { samples, asc: asc || makeAsc(sr, ch), sampleRate: sr, channels: ch, bitrate: cfg.bitrate };
   }

@@ -1,17 +1,20 @@
 # Animation
 
-A free, browser-based 2D frame-by-frame animation tool. No install, no account and no internet needed.
+A 2D animation app: draw frame by frame, or let the app make the in-between frames. No account and no internet needed.
 
+<!-- build -->
 ## How to run
 
 Double-click `index.html`. It opens in your web browser (Chrome, Edge or Firefox).
 
 To share it online for free, upload this folder to GitHub Pages, Netlify or Cloudflare Pages.
+<!-- /build -->
 
 ## Desktop app (Windows)
 
 The same app can also run as a normal desktop program, with a menu bar, a real **Save** that writes to your project file (no more Downloads folder), **Save As** (Ctrl+Shift+S), and a "save changes?" question when you close. `.ffa` files open in it when you double-click them.
 
+<!-- build -->
 It uses Electron, so it needs [Node.js](https://nodejs.org) once to set up. In this folder run:
 
 ```
@@ -38,6 +41,7 @@ node node_modules\electron\install.js
 Windows may warn that the installer is from an unknown publisher, because it isn't code-signed. Click **More info → Run anyway**.
 
 The browser version and the desktop app share the same files: everything you change in `app.js` shows up in both.
+<!-- /build -->
 
 ### Safe saving, backups and recent files (desktop app)
 
@@ -46,17 +50,23 @@ The browser version and the desktop app share the same files: everything you cha
 - **File → Open Recent** lists the last 10 projects (also in the Windows taskbar jump list).
 - If the app crashes or hangs, it offers to reload; your work up to the last autosave (a few seconds before) then comes back.
 
+<!-- build -->
 ### Checking that everything works
 
 ```
 npm test
 ```
 
-starts the desktop app with its own empty settings (your work and preferences aren't touched), runs 73 checks inside it and prints PASS or FAIL for each: drawing and undo, the timeline keys, symbols, history, scenes, saving and opening, every export format, document settings, moving several frames, gap-closing fill and paint-behind, grouping and joining vector shapes, the turned view, the Zoom tool and exact selection values, bevel and effects between keys, a button in an exported web page, SVG import, tracing and lip sync, SVG export matching the picture, sharp enlarged masks, find and replace, pasting layers into another project, templates, workspaces, names for every control, the manual, the samples (button, shape tween, mask, bones), motion tweens and the camera, dragging the onion-skin range, the timeline's frame marks and frame and time boxes, masks over several layers, the Library tab and the Document section, the Pencil modes, Ink bottle, lock fill, magic wand and polygon lasso, Free transform (scale, distort, envelope) and Gradient transform, Width, Warp, Deco and the 3D tools, editable text with an input box in the web page, the colour, Transform, Info, Frame picker and Brush library panels, classic tweens, edit multiple frames, frame views and onion outlines, publishing and Test movie, transforms on several frames, painting inside a selection, lining up copies, simple buttons, round hit areas, SVG gradients and text, brush tips and textures, curved joins with real holes, SVG masks and tweens, lip sync from speech, SVG effect filters, Lottie shapes, AIFF and AU sound, SVG clips and masks, the timeline from the keyboard, the talking sample, the manual's pictures, packing unused drawings and undo steps in big projects, Simple mode, My animations, the quick brush panel and frame menu, finger-tap undo and redo, the brush and eraser showing only their size circle, the timeline marks for keyframes, blank keyframes and filled and empty frames, see-through layers and Layer properties, the double-tap frame menu, dragging keyframes and blank keyframes, the onion skin on the frame strip, the web version waiting to update until the work is stored, the Lasso and Select tools (freehand, polygon, magnetic, oval, wand, adding and cutting out, handles, growing, feathering, filling, new layers, finding the layer, picking vector lines, the buttons beside a selection with distort and warp), one tap and double tap on tools, the timeline menu and Timeline settings, blank keyframes that own their frames, the Settings sheet and the Simple | Full switch, the Back button, palm rejection, showing packed drawings without unpacking, a 1,500-frame timeline's speed, the tour and safe saving. It quits with exit code 0 when everything passed. Run it before making a new installer. The checks are in `tests/selftest.js`.
+starts the desktop app with its own empty settings (your work and preferences aren't touched), runs 80 checks inside it and prints PASS or FAIL for each: drawing and undo, the timeline keys, symbols, history, scenes, saving and opening, every export format, document settings, moving several frames, gap-closing fill and paint-behind, grouping and joining vector shapes, the turned view, the Zoom tool and exact selection values, bevel and effects between keys, a button in an exported web page, SVG import, tracing and lip sync, SVG export matching the picture, sharp enlarged masks, find and replace, pasting layers into another project, templates, workspaces, names for every control, the manual, the samples (button, shape tween, mask, bones), motion tweens and the camera, dragging the onion-skin range, the timeline's frame marks and frame and time boxes, masks over several layers, the Library tab and the Document section, the Pencil modes, Ink bottle, lock fill, magic wand and polygon lasso, Free transform (scale, distort, envelope) and Gradient transform, Width, Warp, Deco and the 3D tools, editable text with an input box in the web page, the colour, Transform, Info, Frame picker and Brush library panels, classic tweens, edit multiple frames, frame views and onion outlines, publishing and Test movie, transforms on several frames, painting inside a selection, lining up copies, simple buttons, round hit areas, SVG gradients and text, brush tips and textures, curved joins with real holes, SVG masks and tweens, lip sync from speech, SVG effect filters, Lottie shapes, AIFF and AU sound, SVG clips and masks, the timeline from the keyboard, the talking sample, the manual's pictures, packing unused drawings and undo steps in big projects, Simple mode, My animations, the quick brush panel and frame menu, finger-tap undo and redo, the brush and eraser showing only their size circle, the timeline marks for keyframes, blank keyframes and filled and empty frames, see-through layers and Layer properties, the double-tap frame menu, dragging keyframes and blank keyframes, the onion skin on the frame strip, the web version waiting to update until the work is stored, the Lasso and Select tools (freehand, polygon, magnetic, oval, wand, adding and cutting out, handles, growing, feathering, filling, new layers, finding the layer, picking vector lines, the buttons beside a selection with distort and warp), one tap and double tap on tools, the timeline menu and Timeline settings, blank keyframes that own their frames, the Settings sheet and the Simple | Full switch, the Back button, palm rejection, showing packed drawings without unpacking, a 1,500-frame timeline's speed, the tour and safe saving. It quits with exit code 0 when everything passed. Run it before making a new installer. The checks are in `tests/selftest.js`.
+<!-- /build -->
 
 ## Android and iOS apps
 
-The same app also runs on Android and iOS tablets and phones, wrapped with [Capacitor](https://capacitorjs.com). The project files are in `android/` and `ios/`.
+The same app also runs on Android and iOS tablets and phones.
+
+<!-- build -->
+It is wrapped with [Capacitor](https://capacitorjs.com). The project files are in `android/` and `ios/`.
+<!-- /build -->
 
 **On a touch screen:**
 - Draw with a finger or a stylus (pen pressure works with a stylus that reports it).
@@ -64,7 +74,9 @@ The same app also runs on Android and iOS tablets and phones, wrapped with [Capa
 - Press and hold for the menus that a right-click opens on a computer.
 - Buttons, fields and tools are bigger, so they're easier to tap.
 - On a phone (a screen narrower than 900 px), the Properties panel starts hidden: the **⟨ Properties** tab on the right edge slides it over the canvas. The tools start as one column.
-- **Save**, **Export** and **Publish** put files in *Documents/Animation* on the device; exports also open the share sheet, to send them to Drive, a messenger or another app. **Open** and **Import** use the device's file picker.
+- **Exports:** on Android, videos and pictures go to your gallery (the *Animation* album); everything else goes to *Documents/Animation*. On iPhone and iPad they go to the app's folder in *Files*. The share sheet opens too, to send them to Drive, a messenger or another app.
+- **Save** puts the project in *Documents/Animation* under the animation's name; saving again replaces it. **Open** and **Import** use the device's file picker.
+- **Backups:** see *Keeping your animations safe* below.
 - Keyboard shortcuts work with a keyboard attached.
 - **Back button** (Android): closes the open menu, sheet, panel or dialog first; with nothing open the app goes to the background (like Home), so the work in progress stays.
 - **With a stylus:** after the stylus has drawn once, a finger moves the view instead of drawing, so a resting hand leaves no marks. Preferences → *Finger on the canvas* sets this: *Draws, until a stylus is used* (the default), *Always draws*, or *Moves the view*.
@@ -74,6 +86,7 @@ The same app also runs on Android and iOS tablets and phones, wrapped with [Capa
 
 Tablets work best. On a phone everything is there, but it is a small space for animating.
 
+<!-- build -->
 **Building the Android app** (Windows, Mac or Linux) needs Java 21 and the Android SDK (platform 37, build tools 37, platform-tools). Tell Gradle where the SDK is in `android/local.properties` (`sdk.dir=...`), then run:
 
 ```
@@ -85,16 +98,20 @@ That copies the web files into `mobile-www/`, updates the Android project and bu
 `npm run android:release` builds the **release** version: smaller (about 2.3 MB), optimised, not debuggable, and signed with your release key. It makes `android/app/build/outputs/apk/release/app-release.apk` (install it on a device like any APK) and `android/app/build/outputs/bundle/release/app-release.aab` (the file Google Play asks for). Copies are in `release/` as `Animation-1.0.0-android.apk` and `Animation-1.0.0-android-play.aab`.
 
 **The release key** is a `.jks` file kept outside the project; `android/keystore.properties` (which the build reads) says where it is and holds its password. **Back up both files somewhere safe.** Every update of the app must be signed with the same key, or Android refuses to install it over the old one (and Google Play refuses the update). Never share them or put them in a public repository; `android/.gitignore` keeps them out. To publish on Google Play you also need a Google Play developer account.
+<!-- /build -->
 
+<!-- build -->
 **On iPhone and iPad without a Mac: the web app.** The app can be installed straight from Safari:
 1. Put the `mobile-www/` folder (made by `npm run mobile:sync` or `node tools/mobile-www.js`) on any web host with an https address: GitHub Pages, Netlify, Cloudflare Pages or your own site.
 2. On the iPhone or iPad, open that address in **Safari**, tap **Share** (the square with an arrow), then **Add to Home Screen**.
 3. The app now has its own icon and opens full screen, like an app. After the first start it works offline too: the app keeps its files on the device. When it is online it always opens the newest version, and while it stays open it checks for a new one every 5 minutes (and when you come back to it). It switches over by itself once your work is autosaved and you have stopped for 20 seconds, or the app is in the background, never mid-stroke, during playback or with a dialog open. Your work comes back at the same frame and layer, and a message says it was updated.
 
 It is online at **https://ablerai10ar.github.io/freeframe-animator/** (GitHub Pages, from the repository *ablerai10ar/freeframe-animator*, which holds only the web app; its local copy is the `freeframe-web` folder next to this one). To publish a new version: run `node tools/mobile-www.js`, copy the contents of `mobile-www/` into `freeframe-web/` (keep its `.git` folder and `.nojekyll`), then in `freeframe-web` run `git add -A`, `git commit -m "New version"` and `git push`. Copies that are open or installed switch to the new version by themselves within about 5 minutes (GitHub Pages can take a minute or two to publish it first).
+<!-- /build -->
 
 Your work is kept on the device by the autosave. **Save** and **Export** download the file; Safari asks where to put it (*Files*, iCloud Drive…). This also works on Android (Chrome: **Install app**) and on computers. Safari may clear a web app's stored data if it isn't opened for several weeks, so save your projects as files.
 
+<!-- build -->
 **Building the iOS app** needs a Mac with Xcode. On the Mac, in this folder: `npm install`, then `npx cap sync ios` and `npx cap open ios`. In Xcode, pick your team (an Apple ID is enough to try it on your own iPhone or iPad), then Run. For the App Store you need an Apple developer account.
 
 To change the logo, edit the shapes or colours in `tools/logo.js`, run `npm run logo`, then `python tools/mobile-icons.py` for the Android, iOS and web app icons and start screens. `npm run mobile:sync` copies the web files into both projects after changes to the app.
@@ -107,6 +124,7 @@ To change the logo, edit the shapes or colours in `tools/logo.js`, run `npm run 
 | `styles.css` | Colors and layout |
 | `app.js` | The app: drawing tools, layers, timeline, playback, undo, saving |
 | `gif.js` | A small built-in GIF encoder used when exporting an animated GIF |
+| `privacy.html` | The privacy policy, shown in the app and on the web |
 | `video.js` | Video export: H.264 encoding plus a small built-in MP4 writer, with a WebM fallback |
 | `desktop/main.js` | Desktop app: the window, menus, saving and opening files |
 | `desktop/icon.png` | The desktop app icon |
@@ -122,6 +140,19 @@ To change the logo, edit the shapes or colours in `tools/logo.js`, run `npm run 
 | `manifest.webmanifest`, `sw.js`, `icons/` | Make the web app installable (Add to Home Screen) and work offline |
 | `tools/mobile-icons.py` | Makes the mobile app icons and start screens |
 | `tools/shots.js` | Takes those pictures from the real app: `npm run shots` (run it again after the look changes) |
+<!-- /build -->
+
+## Keeping your animations safe
+
+*My animations* are kept in the app's own storage. That storage goes when you uninstall the app or clear its data, so keep a copy somewhere else too.
+
+- **Back up all animations:** on *My animations*, ••• → *Back up all animations* puts every animation in one ZIP file, with its drawings and sounds. On a phone the share sheet opens, so you can put it in Drive or send it to yourself.
+- **Restore from a backup:** ••• → *Restore from a backup…* takes those ZIP files, and single `.ffa` projects (you can pick several). Nothing is replaced: animations that are here already are skipped, and one that has changed since is added beside it as "(from backup)".
+- **Automatic copies (Android):** each time you go to *My animations*, the ones that changed are copied to *Documents/Animation/Backups*. These files stay when the app is uninstalled; after installing it again, bring them back with *Restore from a backup…*. Preferences can turn this off. Deleting an animation in the app leaves its backup copy.
+
+## Reporting a problem, and privacy
+
+**Report a problem…** (in the ? menu, or ••• on *My animations*) shows what would be in the report: your words, the device, the project's size and the last error messages, never your drawings. Nothing is sent until you choose how. **Privacy** shows the privacy policy: the app collects nothing.
 
 ## Features
 
@@ -155,7 +186,14 @@ A clean screen with just what you need to draw and animate. The **Simple | Full*
 
 ![The quick brush panel](docs/manual/brushpanel.png)
  The **colour circle** opens a palette with your recent colours and a full colour picker; the **slider** sets the size.
-- **Frame strip** (bottom): a picture of every frame. Tap one to go there. **▶** plays, **+** adds an empty frame after this one, the copy button adds a copy of this frame, the bin deletes it. **Press and hold a frame** (or right-click it) for: empty frame before or after, copy, move left or right, delete. The **fps** button sets the speed. Frames are added, moved and deleted on every layer at once, so the layers stay in step.
+- **Frame bar** (bottom): a picture of every frame. Tap one to go there. On a phone the pictures have a row of their own above the buttons. Frames that hold the same picture are narrow, and frames outside the part that plays are dimmed. A tap on a button does the usual thing; **press and hold it (or right-click) for its choices**, or tap **•••** for all of them:
+  - **▶ Play:** from the start or from this frame, play again and again, hear the sound, play only a part.
+  - **+ Add:** an empty frame after or before this one or at the end, several at once (2, 5, 10, 24 or any number), paste copied frames, or bring in pictures or a video.
+  - **Copy:** one or several copies of this frame, copy it to paste somewhere else, or repeat the whole animation.
+  - **Bin:** this frame, only its drawing (the frame stays), or every frame before or after it.
+  - **fps:** any speed from 1 to 60 frames a second, how long the animation then is, and **how many frames each picture stays**: for this picture, the picked ones or all of them. For example, at 12 fps with 2 frames each you draw 6 pictures a second.
+- **Pick several frames:** tap the **list with ticks**, then tap the frames you want, also with gaps between them. Press and hold a frame to pick everything up to it. With a mouse, **Ctrl+click** and **Shift+click** do the same. The bar then has: pick all or none, copy, paste, duplicate, move left, move right, delete, and ••• for reverse, deleting only the drawings, how long they stay, playing or exporting just that part, several copies, and picking the others, every second one, or up to the start or end. **✕**, Esc or Back ends it.
+- **Press and hold a frame** (or right-click it) for its own menu. Frames are added, moved, copied and deleted on every layer at once, so the layers stay in step; *Only the drawing* works on the current layer. Each of these is one step for Undo. Locked layers are left alone.
 - **Top bar:** ☰ menu (My animations, New animation, Open, Save, Import, Export, Settings, all settings, Help, Full interface), the frame number, Undo and Redo, onion skin, **Layers**, **Settings** and **Export**.
 - **Settings** (the sliders button): the everyday settings in plain words. *This animation*: name, speed (frames a second, with how long it plays), size, background and *Play again from the start*. *Drawing*: brush size, see-through (opacity) and steady lines (smoothing). *Onion skin*: on or off, and how many frames before and after. **All settings…** opens the full Properties panel over the canvas; its **⟩** button (or F4) closes it again.
 - **Layers sheet:** a picture of each layer; tap to pick one, the eye to hide it, the lock to lock it. Add, move up, move down or delete layers at the top. Press and hold a layer to rename, duplicate, hide, lock or delete it.
@@ -267,7 +305,7 @@ Click **Export…**, choose **Video**, pick the size (up to 4K, 3840×2160), the
 - MP4 (H.264) plays on Windows, Mac, phones, YouTube, Instagram, TikTok and video editors.
 - In Chrome and Edge, export is frame-exact and usually faster than the animation itself.
 - **Video format:** *Automatic* makes an MP4 when the browser can. Choose *WebM* to always get a WebM, or type a **Bit rate** in Mbit/s instead of using the quality setting (about 8–20 for 1080p, 35–60 for 4K).
-- If a browser can't make MP4, it saves a `.webm` instead. A WebM is recorded in real time, so a 10-second animation takes about 10 seconds to export. The export window says which format you'll get before you start.
+- If the device can't make an MP4 that big, or its encoder breaks off, a smaller MP4 is made (1920, 1280, 960 or 640 pixels on the longest side) and the message says so. If it can't make MP4 at all, or can't add the sound, it saves a `.webm` instead. The Android app has its own sound encoder for MP4. A WebM is recorded in real time, so a 10-second animation takes about 10 seconds to export. The export window says which format you'll get before you start.
 - Sounds are included automatically (muted sounds are left out).
 
 ## Sound

@@ -396,6 +396,8 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
 dialog h3 { margin: 0 0 12px; }
 dialog form { display: flex; flex-direction: column; gap: 10px; }
 dialog label { justify-content: space-between; }
+dialog label.check { justify-content: flex-start; flex-wrap: nowrap; gap: 8px; }
+dialog label.check input { flex: none; margin: 0; }
 dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 6px 0 0; }
 .hint { color: var(--muted); font-size: 12px; margin: 0; }
 
@@ -1040,6 +1042,8 @@ body.simple .ss-pop:not([hidden]) { display: flex; flex-direction: column; posit
 .ss-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 6px 4px; }
 #btnSimple.on { border-color: var(--accent); color: var(--accent); }
 @media (max-width: 600px) {
+  body.simple #stageArea { margin-left: 56px; } /* the tools stand beside the canvas, not on it */
+  body.simple .stage-wrap { margin: 24px 8px; }
   body.simple .ss-rail { left: 6px; padding: 6px 4px; border-radius: 14px; }
   .ss-tool { width: 40px; height: 40px; }
   .ss-swatches { grid-template-columns: repeat(6, 30px); }
@@ -1051,7 +1055,7 @@ body.simple .ss-pop:not([hidden]) { display: flex; flex-direction: column; posit
   dialog select, dialog input:not([type=checkbox]):not([type=radio]):not([type=color]) { max-width: 100%; min-width: 0; }
   dialog fieldset { min-width: 0; }
   .imp-choices { min-width: 0; }
-  dialog label { flex-wrap: wrap; }
+  dialog label:not(.check) { flex-wrap: wrap; }
   /* the start screen: one column that scrolls */
   .start-dialog { height: 92vh; overflow-y: auto; }
   .start-dialog form { grid-template-columns: minmax(0, 1fr); height: auto; }
@@ -1241,3 +1245,56 @@ body.simple .sel-bar:not([hidden]) { display: flex; flex-direction: column; gap:
 .ts-grid p.hint { margin: -4px 0 0; text-align: right; }
 .tl-ico.del-drawing { color: #f87171; }
 body.light .tl-ico.del-drawing { color: #dc2626; }
+
+/* ---------- First start, backup note, privacy, problem reports ---------- */
+.ss-home-grid.first { display: flex; align-items: center; justify-content: center; }
+.ss-welcome { text-align: center; max-width: 360px; padding: 12px; }
+.ss-welcome h2 { margin: 18px 0 12px; font-size: 22px; }
+.ss-welcome ol { text-align: left; margin: 0 auto 22px; padding-left: 22px; width: fit-content; line-height: 1.9; font-size: 15px; color: var(--muted); }
+.ss-welcome ol b { color: var(--text); }
+.ss-welcome-go { display: flex; flex-direction: column; gap: 10px; }
+.ss-welcome-go button { min-height: 48px; width: 100%; margin: 0; padding: 10px 16px; border-radius: 12px; font-size: 16px; font-weight: 600; text-align: center; }
+.ss-welcome-go .ss-create { background: var(--accent); color: #fff; border: 0; }
+.ss-welcome-go .ss-example { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
+.ss-home-note:not([hidden]) { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 13px; text-align: center; }
+.ss-home-note button { min-height: 36px; padding: 6px 12px; }
+.privacy-dialog[open] { width: min(680px, 94vw); height: min(760px, 88vh); display: flex; overflow: hidden; }
+.privacy-dialog form { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.privacy-dialog .man-head h3 { flex: 1; }
+.privacy-dialog iframe { flex: 1; border: 0; width: 100%; border-radius: 6px; background: #fff; }
+#reportDialog { width: min(520px, 94vw); }
+.rep-what { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.rep-what textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; resize: vertical; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; -webkit-user-select: text; user-select: text; }
+.rep-details { max-height: 130px; overflow: auto; margin: 0; padding: 8px; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.rep-go { display: flex; flex-wrap: wrap; gap: 8px; }
+.rep-go button[hidden] { display: none; }
+
+/* ---------- Simple mode's frame bar ---------- */
+.ss-bar { display: flex; align-items: center; gap: 6px; flex: none; }
+.ss-bar[hidden] { display: none; }
+.ss-has-more { position: relative; }
+.ss-has-more::after { content: ""; position: absolute; right: 4px; bottom: 4px; border: 3px solid; border-color: transparent currentColor currentColor transparent; opacity: .7; } /* a corner: press and hold for more */
+.ss-play.ss-has-more::after { right: 10px; bottom: 7px; }
+.ss-frame.held { width: 22px; overflow: hidden; margin-left: -4px; }
+.ss-frame.held canvas { opacity: .45; }
+.ss-frame.held span { left: 2px; padding: 2px; font-size: 9px; }
+.ss-frame.unplayed { opacity: .4; }
+.ss-frame.picked { border-color: var(--accent); background: var(--accent); }
+.ss-frame.picked canvas { opacity: .75; }
+.ss-strip.picking .ss-frame.on:not(.picked) { border-color: var(--line); }
+.ss-frame.picked:not(.held)::after { content: "\2713"; position: absolute; right: 3px; top: 3px; width: 16px; height: 16px; padding: 0; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; line-height: 16px; text-align: center; opacity: 1; }
+.ss-pickbar { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 12px; padding: 0 4px; gap: 2px; }
+.ss-pickbar b { min-width: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+.ss-pop-label { color: var(--muted); font-size: 12px; padding: 4px 2px 0; }
+.ss-pop .ss-pop-item { min-height: 40px; }
+.ss-pop .ss-pop-item:disabled { opacity: .4; }
+.ss-pop.ss-wide { max-height: calc(100vh - 16px); overflow-y: auto; }
+.ss-pop-part { display: flex; flex-direction: column; gap: 4px; }
+.ss-pop .ss-slider span { white-space: normal; }
+@media (max-width: 720px) { /* the frames get a row of their own above the buttons */
+  body.simple .ss-strip { flex-wrap: wrap; gap: 8px 4px; }
+  .ss-strip .ss-frames { order: -1; flex: 0 0 100%; }
+  .ss-bar { flex: 1; min-width: 0; justify-content: space-between; gap: 2px; }
+  .ss-strip.picking .ss-play { display: none; }
+  .ss-pickbar .ss-ico { flex: 1 1 0; min-width: 28px; width: auto; }
+}
