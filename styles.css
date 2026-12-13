@@ -1327,7 +1327,7 @@ body.light .tl-ico.del-drawing { color: #dc2626; }
   body.simple .ss-strip { flex-wrap: wrap; gap: 8px 4px; }
   .ss-strip .ss-frames { order: -1; flex: 0 0 100%; }
   .ss-bar { flex: 1; min-width: 0; justify-content: space-between; gap: 2px; overflow-x: auto; scrollbar-width: none; }
-  #ssBar .ss-ico { flex: 1 1 0; min-width: 28px; width: auto; }
+  #ssBar .ss-ico { flex: none; min-width: 42px; width: auto; }
   .ss-strip.picking .ss-play { display: none; }
   .ss-pickbar .ss-ico { flex: 1 1 0; min-width: 28px; width: auto; }
 }
@@ -1407,6 +1407,22 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
 
 /* Simple mode on a low screen (a phone held sideways): every tool stays in sight without scrolling,
    and the frames keep half of the bottom bar */
+/* The frame bar's buttons say what they are */
+.ss-ico.ss-lab { flex-direction: column; gap: 1px; width: auto; min-width: 46px; height: 48px; padding: 2px 3px 0; flex: none; }
+.ss-ico.ss-lab svg { width: 20px; height: 20px; }
+.ss-ico.ss-lab small { font-size: 10px; line-height: 1.1; color: var(--muted); white-space: nowrap; }
+.ss-ico.ss-lab.on small, .ss-ico.ss-lab:hover small { color: inherit; }
+.ss-ico.ss-lab.ss-add { min-width: 48px; }
+.ss-ico.ss-lab.ss-has-more::after { right: 3px; bottom: 15px; }
+.ss-bar { overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.ss-bar::-webkit-scrollbar { display: none; }
+body.simple .ss-strip .ss-frames { min-width: 34%; }
+/* The timeline pulled up in Simple mode: the full timeline, as a sheet above the frame bar */
+body.simple.ss-tl #timelinePanel { display: flex !important; position: fixed !important; left: 0 !important; right: 0; top: auto !important; bottom: var(--ss-strip-h, 70px); width: auto !important; max-width: none; z-index: 35;
+  border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 28px rgba(0, 0, 0, .45); max-height: 62vh; overflow: hidden; resize: none; }
+body.simple.ss-tl #timelinePanel .tl-head, body.simple.ss-tl #timelinePanel #tlFloat { display: none; }
+body.simple.ss-tl #timelinePanel .tl-bar { overflow-x: auto; scrollbar-width: thin; }
+body.simple.ss-tl #timelinePanel .tl-resize { top: 0; bottom: auto; }
 .ss-tool-more { display: none; }
 @media (max-height: 480px) {
   body.simple .ss-rail .ss-extra { display: none; }      /* move, text, shapes and pick colour are behind More */
@@ -1433,6 +1449,6 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); }
 @media (max-height: 480px) and (min-width: 721px) {
   .ss-strip .ss-frames { flex: 1 1 46%; min-width: 46%; }
   .ss-bar { flex: 0 1 auto; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
-  #ssBar .ss-ico { width: 36px; flex: none; }
+  #ssBar .ss-ico { min-width: 42px; height: 44px; flex: none; }
   #ssBar .ss-chip { padding: 5px 9px; }
 }

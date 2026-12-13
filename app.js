@@ -16949,6 +16949,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     simpleBuilt = true;
     const el = (tag, attrs, html) => { const e = document.createElement(tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if (html != null) e.innerHTML = html; return e; };
     const ico = (id, name, label, cls = 'ss-ico') => `<button type="button" id="${id}" class="${cls}" title="${label}" aria-label="${label}">${SVG(SS_ICONS[name])}</button>`;
+    const lab = (id, name, label, text, cls = '') => `<button type="button" id="${id}" class="ss-ico ss-lab${cls ? ' ' + cls : ''}" title="${label}" aria-label="${label}">${SVG(SS_ICONS[name])}<small>${text}</small></button>`;
     const top = el('div', { id: 'ssTop', class: 'ss-top' }, ico('ssMenuBtn', 'menu', 'Menu') + '<span class="ss-title" id="ssTitle"></span>' +
       ico('ssUndo', 'undo', 'Undo (or tap with two fingers)') + ico('ssRedo', 'redo', 'Redo (or tap with three fingers)') + ico('ssWipe', 'wipe', 'Delete the drawing, or what is selected (the frame stays)') + '<span class="ss-gap"></span>' +
       ico('ssOnion', 'onion', 'Onion skin: see the frames before and after') + ico('ssOnionEnds', 'ends', 'Onion skin round the ends: at the first frame, also see the last frames') + ico('ssLayersBtn', 'layers', 'Layers') + ico('ssPropsBtn', 'sliders', 'Settings') + ico('ssShare', 'share', 'Export and share'));
@@ -16961,9 +16962,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     document.querySelector('.main').appendChild(rail);
     const strip = el('div', { id: 'ssStrip', class: 'ss-strip' }, ico('ssPlay', 'play', 'Play or pause. Press and hold for choices', 'ss-ico ss-play ss-has-more') +
       '<div class="ss-frames" id="ssFrames" role="listbox" aria-label="Frames"></div>' +
-      '<div class="ss-bar" id="ssBar">' + ico('ssAdd', 'add', 'New frame after this one. Press and hold for more ways to add frames', 'ss-ico ss-add ss-has-more') + ico('ssDup', 'dup', 'Copy this frame. Press and hold for more copies', 'ss-ico ss-has-more') + ico('ssDel', 'del', 'Delete this frame. Press and hold for more choices', 'ss-ico ss-has-more') +
-      ico('ssPick', 'pick', 'Pick several frames') + ico('ssMore', 'more', 'All choices for frames and playing') +
-      ico('ssLayerQ', 'layers', 'Layers: add a layer to draw on, or pick another one') + ico('ssSound', 'sound', 'Sound: add a sound, or remove one') + ico('ssBg', 'image', 'Background: its colour, a picture, or draw one') +
+      // each button of the bar says what it is, under its picture
+      '<div class="ss-bar" id="ssBar">' + lab('ssUndoB', 'undo', 'Undo', 'Undo') + lab('ssRedoB', 'redo', 'Redo', 'Redo') +
+      lab('ssAdd', 'add', 'New frame after this one. Press and hold for more ways to add frames', 'Add', 'ss-add ss-has-more') + lab('ssDup', 'dup', 'A copy of this frame, right after it. Press and hold for more copies', 'Duplicate', 'ss-has-more') + lab('ssDel', 'del', 'Delete this frame. Press and hold for more choices', 'Delete', 'ss-has-more') +
+      lab('ssCopy', 'copy', 'Copy this frame, to paste it somewhere else', 'Copy') + lab('ssPaste', 'paste', 'Paste the copied frames after this one', 'Paste') +
+      lab('ssLayerQ', 'layers', 'Layers: add a layer to draw on, or pick another one', 'Layers') + lab('ssSound', 'sound', 'Sound: add a sound, record your voice, or remove one', 'Sound') + lab('ssBg', 'image', 'Background: its colour, a picture, or draw one', 'Backdrop') +
+      lab('ssTlPull', 'up', 'Timeline: pull up every layer as a row of frames, with all the timeline tools. Again: put it away.', 'Timeline') +
+      lab('ssPick', 'pick', 'Pick several frames', 'Pick') + lab('ssMore', 'more', 'All choices for frames and playing', 'More') +
       '<button type="button" id="ssFps" class="ss-chip" title="Speed: frames per second, and how long each picture stays" aria-label="Speed"></button></div>' +
       '<div class="ss-bar ss-pickbar" id="ssPickBar" hidden>' + ico('ssPkDone', 'close', 'Done picking') + '<b id="ssPkCount" role="status"></b>' + ico('ssPkAll', 'all', 'Pick all, or none') + ico('ssPkCopy', 'copy', 'Copy the picked frames, to paste them somewhere') + ico('ssPkPaste', 'paste', 'Paste after the picked frames') +
       ico('ssPkDup', 'dup', 'Duplicate the picked frames') + ico('ssPkLeft', 'left', 'Move the picked frames left') + ico('ssPkRight', 'right', 'Move the picked frames right') + ico('ssPkDel', 'del', 'Delete the picked frames') + ico('ssPkMore', 'more', 'More for the picked frames') + '</div>');
@@ -17017,6 +17022,11 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     barButton('ssAdd', () => simpleNewFrame(false), addMenu);
     barButton('ssDup', () => simpleNewFrame(true), copyMenu);
     barButton('ssDel', () => simpleDeleteFrame(), deleteMenu);
+    $('ssUndoB').onclick = () => undo();
+    $('ssRedoB').onclick = () => redo();
+    $('ssCopy').onclick = () => { stopPlay(); copyPicked([state.frame]); queueSimple(); };
+    $('ssPaste').onclick = () => { stopPlay(); pasteAfter(state.frame); };
+    $('ssTlPull').onclick = () => pullTimeline();
     $('ssPick').onclick = () => setPicking(true);
     $('ssMore').onclick = () => barMenu($('ssMore'));
     $('ssPkDone').onclick = () => setPicking(false);
@@ -17725,7 +17735,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssPlay').innerHTML = SVG(SS_ICONS[state.playing ? 'pause' : 'play']);
     $('ssTitle').textContent = `${state.frame + 1} / ${state.frameCount}`;
     $('ssFps').textContent = `${state.fps} fps`;
-    $('ssUndo').disabled = !undoStack.length; $('ssRedo').disabled = !redoStack.length;
+    $('ssUndo').disabled = $('ssUndoB').disabled = !undoStack.length; $('ssRedo').disabled = $('ssRedoB').disabled = !redoStack.length;
+    $('ssPaste').disabled = !frameClip;
+    { const up = document.body.classList.contains('ss-tl'); $('ssTlPull').classList.toggle('on', up); $('ssTlPull').setAttribute('aria-pressed', up); }
     // frame strip: one card per frame, the pictures drawn as they come into view
     const box = $('ssFrames');
     const shape2 = `${state.frameCount} ${state.w}×${state.h}`; // another size has pictures of another shape
@@ -17779,7 +17791,21 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       });
     }
   }
+  // The timeline, pulled up over the canvas in Simple mode: every layer as a row of frames, with all the
+  // timeline's own buttons. It is the full timeline itself, so everything done there works as in Full.
+  function pullTimeline(up) {
+    const on = up === undefined ? !document.body.classList.contains('ss-tl') : !!up;
+    if (on && !simpleOn) return;
+    document.documentElement.style.setProperty('--ss-strip-h', ($('ssStrip') ? $('ssStrip').offsetHeight : 70) + 'px');
+    document.body.classList.toggle('ss-tl', on);
+    if (on) { $('ssPop').hidden = true; $('ssLayers').hidden = true; $('ssProps').hidden = true; }
+    tlSig = null; // draw it afresh at its new size
+    renderTimeline();
+    afterLayout();
+    queueSimple();
+  }
   function setSimple(on) {
+    document.body.classList.remove('ss-tl');
     simpleOn = !!on; picking = false; picked = new Set();
     try { localStorage.setItem(SIMPLE_KEY, simpleOn ? '1' : '0'); } catch (err) { /* private browsing */ }
     if (simpleOn) buildSimple();
