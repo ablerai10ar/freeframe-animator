@@ -653,7 +653,7 @@
           <label title="Paint layers: a soft, blurred edge, like an airbrush"><span>Soft edge <span id="tipSoftVal">0</span>%</span><input type="range" id="tipSoft" min="0" max="100" value="0" step="5"></label>
           <label title="Paint layers: how round the brush tip is (lower makes a flat, calligraphy-like tip)"><span>Tip roundness <span id="tipRoundVal">100</span>%</span><input type="range" id="tipRound" min="10" max="100" value="100"></label>
           <label title="Paint layers: which way a flat tip points">Tip angle ° <input type="number" id="tipAngle" min="-180" max="180" step="15" value="0"></label>
-          <label title="Paint layers: a paper texture the brush paints through">Texture <select id="brushTexture"><option value="none">None (smooth)</option><option value="grain">Grain (charcoal, pastel)</option><option value="canvas">Canvas weave</option><option value="spray">Spray</option><option value="dry">Dry bristles</option></select></label>
+          <label title="Paint layers: a paper texture the brush paints through">Texture <select id="brushTexture"><option value="none">None (smooth)</option><option value="grain">Grain (charcoal, pastel)</option><option value="canvas">Canvas weave</option><option value="spray">Spray</option><option value="dry">Dry bristles</option><option value="halftone">Halftone dots</option><option value="hatch">Hatching lines</option></select></label>
           <label><span>Size <span id="sizeVal">6</span></span>
             <input type="range" id="size" min="1" max="80" value="6"></label>
           <label><span>Smoothing <span id="smoothVal">40</span>%</span>
@@ -1279,6 +1279,7 @@
         <label class="wide check"><input type="checkbox" id="onFade" checked> Fade frames further away</label>
         <label class="wide check"><input type="checkbox" id="onCurrent"> Only the current layer</label>
         <label class="wide check"><input type="checkbox" id="onOutline"> Outlines only</label>
+        <label class="wide check" title="On: the frames before and after show in their two colours. Off: they show in their own colours, only fainter."><input type="checkbox" id="onTint" checked> Show them in the two colours</label>
         <label class="wide check" title="At the first frame the onion skin also shows the last frames, and at the last frame the first ones: for animations that play round and round"><input type="checkbox" id="onEnds"> Go round the ends (the first frame shows the last ones)</label>
       </div>
       <p class="hint">The frames it shows are marked on the timeline ruler.</p>

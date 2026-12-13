@@ -1342,24 +1342,24 @@
   function drawFrameLayers(ctx, f, opts = {}, layers = state.layers) {
     const b = bufs(opts.depth || 0);
     if (opts.layers !== layers) opts = { ...opts, layers }; // symbol copies look up their parents here
-    const one = (layer, i) => {
+    const one = (layer, i, t = ctx) => { // t: where it is drawn (the picture, or a buffer for a clipped or pixel layer)
       if (opts.only && layers === state.layers && layer !== opts.only) return; // exporting one layer
       if ((!shown(layer) && layer !== opts.only) || layer.type === 'folder') return;
       if (layer.type === 'mask') { // an unlocked mask is drawn like any layer, so you can see and change it
-        if (opts.live && !isLocked(layer) && !(opts.only && layers === state.layers && layer !== opts.only)) drawLayer(ctx, layer, f, opts);
+        if (opts.live && !isLocked(layer) && !(opts.only && layers === state.layers && layer !== opts.only)) drawLayer(t, layer, f, opts);
         return;
       }
       if (layer.type === 'guide' && !opts.live) return;
-      if (layer.outline && opts.live && layers === state.layers) { drawOutlined(ctx, layer, f, opts); return; }
+      if (layer.outline && opts.live && layers === state.layers) { drawOutlined(t, layer, f, opts); return; }
       if (layer.ref && opts.live) {
-        ctx.save();
-        ctx.globalAlpha = layer.refAlpha != null ? layer.refAlpha : 0.5;
-        drawLayer(ctx, layer, f, opts);
-        ctx.restore();
+        t.save();
+        t.globalAlpha = layer.refAlpha != null ? layer.refAlpha : 0.5;
+        drawLayer(t, layer, f, opts);
+        t.restore();
         return;
       }
       const mask = maskedBy(i, layers);
-      if (!mask || !maskOn(mask, opts)) { drawLayer(ctx, layer, f, opts); return; }
+      if (!mask || !maskOn(mask, opts)) { drawLayer(t, layer, f, opts); return; }
       bufPrep(b.layerX);
       drawLayer(b.layerX, layer, f, opts);
       bufPrep(b.maskX);
@@ -1368,18 +1368,42 @@
       b.layerX.globalCompositeOperation = 'destination-in';
       b.layerX.drawImage(b.maskC, 0, 0);
       b.layerX.globalCompositeOperation = 'source-over';
-      ctx.drawImage(b.layerC, 0, 0, state.w, state.h);
+      t.drawImage(b.layerC, 0, 0, state.w, state.h);
     };
+    // A clipped layer shows only where the layer under it has paint. Several clipped layers in a row all use the
+    // first layer under them that is not clipped itself.
+    const clipBase = i => { let j = i - 1; while (j >= 0 && layers[j].clip && layers[j].type !== 'folder') j--; return j >= 0 && layers[j].type !== 'folder' && layers[j].type !== 'mask' ? j : -1; };
     layers.forEach((layer, i) => {
       // a see-through layer is faded while you work (never in exports), so you can draw against it
       const see = opts.live && layers === state.layers && layer.see;
-      // a layer's own opacity and blending mode are part of the picture: they show in exports too
-      const op = layer.op >= 5 && layer.op < 100 ? layer.op / 100 : 1, mix = layer.mix && layer.mix !== 'normal' && layer.type !== 'mask' && layer.type !== 'folder' ? layer.mix : '';
-      if (!see && op === 1 && !mix) { one(layer, i); return; }
+      // a layer's own opacity, blending mode, clipping and pixel effect are part of the picture: they show in exports too
+      const plain = layer.type === 'mask' || layer.type === 'folder';
+      const op = layer.op >= 5 && layer.op < 100 ? layer.op / 100 : 1, mix = layer.mix && layer.mix !== 'normal' && !plain ? layer.mix : '';
+      const px = !plain && layer.px > 1 ? Math.min(64, layer.px) : 0, base = !plain && layer.clip ? clipBase(i) : -1;
+      if (!see && op === 1 && !mix && !px && base < 0) { one(layer, i); return; }
       ctx.save();
       ctx.globalAlpha *= (see ? see / 100 : 1) * op;
       if (mix) ctx.globalCompositeOperation = mix;
-      one(layer, i);
+      if (px || base >= 0) {
+        const e = bufs(50 + (opts.depth || 0)); // buffers of their own: the layer's own mask uses the usual ones
+        bufPrep(e.layerX);
+        one(layer, i, e.layerX);
+        if (base >= 0) {
+          bufPrep(e.maskX);
+          one(layers[base], base, e.maskX);
+          e.layerX.setTransform(1, 0, 0, 1, 0, 0);
+          e.layerX.globalCompositeOperation = 'destination-in';
+          e.layerX.drawImage(e.maskC, 0, 0);
+          e.layerX.globalCompositeOperation = 'source-over';
+        }
+        if (px) { // made small and big again without smoothing: square pixels of that size
+          const sw = Math.max(1, Math.round(state.w / px)), sh = Math.max(1, Math.round(state.h / px));
+          e.tmpX.setTransform(1, 0, 0, 1, 0, 0); e.tmpX.clearRect(0, 0, e.tmpC.width, e.tmpC.height);
+          e.tmpX.imageSmoothingEnabled = true; e.tmpX.drawImage(e.layerC, 0, 0, sw, sh);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(e.tmpC, 0, 0, sw, sh, 0, 0, state.w, state.h);
+        } else ctx.drawImage(e.layerC, 0, 0, state.w, state.h);
+      } else one(layer, i);
       ctx.restore();
     });
   }
@@ -1435,10 +1459,12 @@
     scratchCtx.clearRect(0, 0, state.w, state.h);
     if (onionSet.current) { const l = curLayer(); if (l && shown(l) && l.type !== 'folder') drawLayer(scratchCtx, l, f, {}); }
     else drawFrameLayers(scratchCtx, f);
-    scratchCtx.globalCompositeOperation = 'source-atop';
-    scratchCtx.fillStyle = tint;
-    scratchCtx.fillRect(0, 0, state.w, state.h);
-    scratchCtx.globalCompositeOperation = 'source-over';
+    if (onionSet.tint !== false) { // in its colour (before, after); with the colours off, the frames show as they are, only fainter
+      scratchCtx.globalCompositeOperation = 'source-atop';
+      scratchCtx.fillStyle = tint;
+      scratchCtx.fillRect(0, 0, state.w, state.h);
+      scratchCtx.globalCompositeOperation = 'source-over';
+    }
     let src = scratch;
     if (onionSet.outline) { // only the edges of the drawing
       if (!onionOutline || onionOutline.width !== state.w || onionOutline.height !== state.h) onionOutline = makeCanvas();
@@ -4579,7 +4605,7 @@
     const tryX = v => { const d = Math.abs(v - p.x); if (d < dx) { dx = d; x = v; hit = true; } };
     const tryY = v => { const d = Math.abs(v - p.y); if (d < dy) { dy = d; y = v; hit = true; } };
     if (V.guides && V.snapGuides) { guidesOf().x.forEach(tryX); guidesOf().y.forEach(tryY); }
-    if (V.grid && V.snapGrid) { const g = Math.max(2, V.gridSize); tryX(Math.round(p.x / g) * g); tryY(Math.round(p.y / g) * g); }
+    if (V.grid && V.snapGrid) { const [gx, gy] = gridXY(); tryX(Math.round(p.x / gx) * gx); tryY(Math.round(p.y / gy) * gy); }
     if (V.snapSymbols) instBoxes().forEach(([l, B]) => { // edges and middles of symbol copies on this frame
       if (skipLayer === l) return;
       [B.x, B.x + B.w / 2, B.x + B.w].forEach(tryX);
@@ -4592,13 +4618,13 @@
   function drawGridGuides() {
     const z = state.zoom, V = viewSet;
     if (V.grid) {
-      const g = Math.max(2, V.gridSize);
-      if (g * z >= 4) {
+      const [gx, gy] = gridXY();
+      if (Math.min(gx, gy) * z >= 4) {
         octx.lineWidth = 1 / z;
-        octx.strokeStyle = 'rgba(79,140,255,.18)';
+        octx.strokeStyle = `rgba(79,140,255,${Math.max(5, Math.min(90, +V.gridAlpha || 18)) / 100})`;
         octx.beginPath();
-        for (let x = g; x < state.w; x += g) { octx.moveTo(x, 0); octx.lineTo(x, state.h); }
-        for (let y = g; y < state.h; y += g) { octx.moveTo(0, y); octx.lineTo(state.w, y); }
+        for (let x = gx; x < state.w; x += gx) { octx.moveTo(x, 0); octx.lineTo(x, state.h); }
+        for (let y = gy; y < state.h; y += gy) { octx.moveTo(0, y); octx.lineTo(state.w, y); }
         octx.stroke();
       }
     }
@@ -4733,20 +4759,50 @@
     drawRulers();
     setStatus(`${label} ${viewSet[key] ? 'on' : 'off'}`);
   }
-  async function setGridSize() {
-    const n = await askText('Grid size (stage pixels)', String(viewSet.gridSize), 'The space between grid lines, from 2 to 500.');
-    if (n == null || !Number.isFinite(+n)) return;
-    viewSet.gridSize = Math.max(2, Math.min(500, Math.round(+n)));
-    viewSet.grid = true;
-    saveView();
-    drawOverlay();
+  // The grid: how far apart its lines are across and down (they can differ), and how strongly they show
+  function gridXY() { return [Math.max(2, +viewSet.gridSize || 20), Math.max(2, +viewSet.gridY || +viewSet.gridSize || 20)]; }
+  function setGridSize() {
+    let d = $('gridDialog');
+    if (!d) {
+      d = document.createElement('dialog');
+      d.id = 'gridDialog';
+      d.className = 'lp-dialog';
+      d.innerHTML = `<form method="dialog">
+        <h3>Grid</h3>
+        <label class="check"><input type="checkbox" id="gdOn"> Show the grid</label>
+        <label title="The space between the upright lines, in stage pixels">Spacing across <span class="lp-range"><input type="range" id="gdX" min="2" max="300"> <b id="gdXVal"></b></span></label>
+        <label title="The space between the level lines, in stage pixels">Spacing down <span class="lp-range"><input type="range" id="gdY" min="2" max="300"> <b id="gdYVal"></b></span></label>
+        <label class="check" title="Off: the two spacings can differ"><input type="checkbox" id="gdSame"> Squares (the same across and down)</label>
+        <label title="How strongly the lines show">Line strength <span class="lp-range"><input type="range" id="gdA" min="5" max="90"> <b id="gdAVal"></b></span></label>
+        <menu><button value="ok" class="primary">Done</button></menu>
+      </form>`;
+      document.body.appendChild(d);
+      const take = () => {
+        const same = $('gdSame').checked;
+        if (same) $('gdY').value = $('gdX').value;
+        viewSet.grid = $('gdOn').checked;
+        viewSet.gridSize = Math.max(2, Math.min(500, Math.round(+$('gdX').value) || 20));
+        viewSet.gridY = same ? 0 : Math.max(2, Math.min(500, Math.round(+$('gdY').value) || 20));
+        viewSet.gridAlpha = Math.max(5, Math.min(90, Math.round(+$('gdA').value) || 18));
+        $('gdXVal').textContent = viewSet.gridSize + ' px'; $('gdYVal').textContent = (viewSet.gridY || viewSet.gridSize) + ' px'; $('gdAVal').textContent = viewSet.gridAlpha + '%';
+        $('gdY').disabled = same;
+        saveView();
+        drawOverlay();
+      };
+      ['gdOn', 'gdX', 'gdY', 'gdSame', 'gdA'].forEach(id => { $(id).addEventListener('input', take); $(id).addEventListener('change', take); });
+    }
+    const [gx, gy] = gridXY();
+    viewSet.grid = true; // opening the box shows the grid, so the changes can be seen
+    $('gdOn').checked = true; $('gdX').value = Math.min(300, gx); $('gdY').value = Math.min(300, gy); $('gdSame').checked = gx === gy; $('gdA').value = Math.max(5, Math.min(90, +viewSet.gridAlpha || 18));
+    $('gdX').dispatchEvent(new Event('input'));
+    if (!d.open) d.showModal();
   }
   function showViewMenu(x, y) {
     const V = viewSet, on = b => (b ? '✓ ' : '');
     showMenu(x, y, [
       [on(V.rulers) + 'Rulers', 'Ctrl+Shift+R', () => toggleView('rulers', 'Rulers'), true],
       [on(V.grid) + 'Grid', "Ctrl+'", () => toggleView('grid', 'Grid'), true],
-      ['Grid size…', '', setGridSize, true],
+      ['Grid: spacing and strength…', '', setGridSize, true],
       [on(V.guides) + 'Guides', 'Ctrl+;', () => toggleView('guides', 'Guides'), true],
       [on(V.lockGuides) + 'Lock guides', '', () => toggleView('lockGuides', 'Guide lock'), true],
       ['Remove all guides', '', () => {
@@ -4923,7 +4979,7 @@
   const LAYER_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#06b6d4', '#3b82f6', '#a855f7', '#ec4899', '#84cc16', '#f97316', '#14b8a6'];
   const layerColor = l => l.color || LAYER_COLORS[(l.id || 0) % LAYER_COLORS.length];
   const TL_WIDTHS = [8, 12, 18, 26, 36];
-  const ONION_DEFAULT = { before: 1, after: 1, colBefore: '#3b82f6', colAfter: '#22c55e', alpha: 0.28, fade: true, current: false, ends: null };
+  const ONION_DEFAULT = { before: 1, after: 1, colBefore: '#3b82f6', colAfter: '#22c55e', alpha: 0.28, fade: true, current: false, ends: null, tint: true };
   const tlPrefs = (() => { try { return JSON.parse(localStorage.getItem('freeframe-tl')) || {}; } catch (e) { return {}; } })();
   let FW = TL_WIDTHS.includes(tlPrefs.fw) ? tlPrefs.fw : 18; // frame width in the timeline, px
   const onionSet = { ...ONION_DEFAULT, ...(tlPrefs.onion || {}) };
@@ -5854,6 +5910,11 @@
           <label title="How the layer mixes with the layers under it">Blending mode
             <select id="lpMix">${BLENDS.map(b => `<option value="${b}">${b === 'lighter' ? 'Add' : b.replace(/-/g, ' ').replace(/^./, c => c.toUpperCase())}</option>`).join('')}</select>
           </label>
+          <label class="check" title="The brush then changes the colour of what is drawn, without painting outside it"><input type="checkbox" id="lpAlock"> Alpha lock: paint only where this layer already has paint</label>
+          <label class="check" title="For shading and patterns on top of a shape: this layer is cut to the shape of the layer under it"><input type="checkbox" id="lpClip"> Clip to the layer below: show only where that layer has paint</label>
+          <label title="Shows the layer in big square pixels, in the picture and in exports">Pixel effect
+            <select id="lpPx"><option value="0">Off</option>${[2, 3, 4, 6, 8, 12, 16, 24, 32].map(n => `<option value="${n}">${n} pixels</option>`).join('')}</select>
+          </label>
           <label>Outline colour <input type="color" id="lpColor"></label>
           <label class="check"><input type="checkbox" id="lpOutline"> Show this layer as outlines</label>
           <label>Row height in the timeline
@@ -5872,6 +5933,8 @@
     }
     $('lpOp').value = l.op >= 5 && l.op < 100 ? l.op : 100; $('lpOpVal').textContent = $('lpOp').value + '%';
     $('lpMix').value = BLENDS.includes(l.mix) ? l.mix : 'normal';
+    $('lpAlock').checked = !!l.alock; $('lpClip').checked = !!l.clip;
+    $('lpPx').value = [...$('lpPx').options].some(o => +o.value === (l.px | 0)) ? String(l.px | 0) : '0';
     const folder = l.type === 'folder';
     $('lpName').value = l.name;
     $('lpLock').checked = !!l.locked;
@@ -5891,6 +5954,7 @@
         name: v.name, locked: !!v.locked, visible: v.visible !== false, see: v.see || 0, type: v.type || 'normal',
         color: v.color || null, outline: !!v.outline, rowH: v.rowH > 1 ? v.rowH : 1,
         op: v.op >= 5 && v.op < 100 ? Math.round(v.op) : 100, mix: BLENDS.includes(v.mix) ? v.mix : 'normal',
+        alock: !!v.alock, clip: !!v.clip, px: v.px > 1 ? Math.round(v.px) : 0,
       });
       const before = norm(l);
       const after = norm({
@@ -5903,6 +5967,7 @@
         outline: !folder && $('lpOutline').checked,
         rowH: +$('lpRowH').value || 1,
         op: folder ? l.op : +$('lpOp').value, mix: folder ? l.mix : $('lpMix').value,
+        alock: folder ? l.alock : $('lpAlock').checked, clip: folder ? l.clip : $('lpClip').checked, px: folder ? l.px : +$('lpPx').value,
       });
       if (Object.keys(after).every(k => after[k] === before[k])) return;
       const set = v => {
@@ -5913,6 +5978,9 @@
         if (v.rowH > 1) l.rowH = v.rowH; else delete l.rowH;
         if (v.op < 100) l.op = v.op; else delete l.op;
         if (v.mix !== 'normal') l.mix = v.mix; else delete l.mix;
+        if (v.alock) l.alock = true; else delete l.alock;
+        if (v.clip) l.clip = true; else delete l.clip;
+        if (v.px > 1) l.px = v.px; else delete l.px;
       };
       const i = state.layers.indexOf(l), below = i > 0 ? state.layers[i - 1] : null, belowLock = below && below.locked;
       commit({
@@ -6035,6 +6103,9 @@
     if (l.see) n.see = l.see;
     if (l.op) n.op = l.op;
     if (l.mix) n.mix = l.mix;
+    if (l.alock) n.alock = true;
+    if (l.clip) n.clip = true;
+    if (l.px) n.px = l.px;
     if (l.rowH) n.rowH = l.rowH;
     if (l.ref) { n.ref = true; n.refAlpha = l.refAlpha; }
     const map = new Map();
@@ -6282,7 +6353,21 @@
 
   // ---------- Zoom ----------
   let viewRot = 0; // the view's turn in degrees (the drawing doesn't change)
+  // While the view is zoomed or turned, a small note says how much (and goes away again)
+  let viewPillTimer = 0;
+  function showViewPill() {
+    if (!sessionLive) return; // not while the app is starting
+    let p = $('viewPill');
+    if (!p) { p = document.createElement('div'); p.id = 'viewPill'; p.className = 'view-pill'; p.setAttribute('role', 'status'); $('stageArea').parentNode.appendChild(p); }
+    p.textContent = `${Math.round(state.zoom * 100)}%${viewRot ? ` · ${viewRot}°` : ''}`;
+    const r = $('stageArea').getBoundingClientRect();
+    p.style.left = r.left + r.width / 2 + 'px'; p.style.top = r.top + 10 + 'px';
+    p.classList.add('on');
+    clearTimeout(viewPillTimer);
+    viewPillTimer = setTimeout(() => p.classList.remove('on'), 1100);
+  }
   function applyZoom() {
+    showViewPill();
     const wrap = $('stageWrap');
     wrap.style.transform = viewRot ? `rotate(${viewRot}deg)` : '';
     if (viewRot) { // room for the turned corners, so it can all be scrolled to
@@ -6732,6 +6817,12 @@
           if (cov > A[at]) A[at] = cov;
         }
       }
+    } else if (kind === 'halftone') { // rows of round dots, as in print
+      const P = 8;
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) A[y * N + x] = Math.max(0, Math.min(1, 3.2 - Math.hypot((x % P) - P / 2 + 0.5, (y % P) - P / 2 + 0.5)));
+    } else if (kind === 'hatch') { // slanted lines, as drawn with a pen
+      const P = 8;
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) A[y * N + x] = Math.max(0, Math.min(1, 1.7 - Math.abs(((x + y) % P) - P / 2)));
     } else if (kind === 'grain') { // the tooth of drawing paper
       const b1 = bumps(2, 2), b2 = bumps(4, 4), b3 = bumps(16, 16);
       for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) A[y * N + x] = 0.12 + 0.88 * smooth(b1(x, y) * 0.42 + b2(x, y) * 0.2 + b3(x, y) * 0.1 + rnd() * 0.28, 0.26, 0.66);
@@ -6766,7 +6857,9 @@
       src = texBuf;
     }
     ctx.globalAlpha = state.alpha;
+    // (a layer with Alpha lock takes paint only where it already has paint, whatever the brush mode)
     ctx.globalCompositeOperation = stroke.tool === 'eraser' ? 'destination-out'
+      : stroke.layer && stroke.layer.alock ? 'source-atop'
       : state.brushMode === 'behind' ? 'destination-over' : state.brushMode === 'inside' ? 'source-atop' : 'source-over';
     const [bx, by, bw, bh] = strokeArea();
     if (ruler && ruler.on && ruler.mode === 'mirror' && rulerTool(stroke.tool)) {
@@ -12656,7 +12749,7 @@
   const layerMeta = l => ({
     name: l.name, visible: l.visible, locked: l.locked, type: l.type || 'normal', vector: l.vector || undefined,
     tail: l.tail != null ? l.tail : undefined, blanks: l.bk && l.bk.length ? l.bk : undefined,
-    color: l.color || undefined, outline: l.outline || undefined, see: l.see || undefined, opacity: l.op >= 5 && l.op < 100 ? l.op : undefined, blend: l.mix && l.mix !== 'normal' ? l.mix : undefined, rowH: l.rowH > 1 ? l.rowH : undefined, masked: l.masked || undefined, textLayer: l.textLayer || undefined,
+    color: l.color || undefined, outline: l.outline || undefined, see: l.see || undefined, opacity: l.op >= 5 && l.op < 100 ? l.op : undefined, blend: l.mix && l.mix !== 'normal' ? l.mix : undefined, alphaLock: l.alock || undefined, clip: l.clip || undefined, pixel: l.px > 1 ? l.px : undefined, rowH: l.rowH > 1 ? l.rowH : undefined, masked: l.masked || undefined, textLayer: l.textLayer || undefined,
     ref: l.ref || undefined, refAlpha: l.ref && l.refAlpha != null ? l.refAlpha : undefined,
     tweens: l.tweens.map(t => ({
       shape: t.shape || undefined, hints: t.hints && t.hints.length ? cloneHints(t.hints) : undefined, start: t.start, end: t.end, ease: t.ease, curve: t.curve, from: { ...t.from }, to: { ...t.to },
@@ -12857,6 +12950,8 @@
         ...(+ld.see >= 5 && +ld.see <= 95 ? { see: Math.round(+ld.see) } : {}),
         ...(+ld.opacity >= 5 && +ld.opacity < 100 ? { op: Math.round(+ld.opacity) } : {}),
         ...(typeof ld.blend === 'string' && BLENDS.includes(ld.blend) && ld.blend !== 'normal' ? { mix: ld.blend } : {}),
+        ...(ld.alphaLock ? { alock: true } : {}), ...(ld.clip ? { clip: true } : {}),
+        ...(+ld.pixel >= 2 && +ld.pixel <= 64 ? { px: Math.round(+ld.pixel) } : {}),
         ...([2, 3].includes(ld.rowH) ? { rowH: ld.rowH } : {}),
         ...(ld.masked ? { masked: true } : {}),
         ...(ld.textLayer ? { textLayer: true } : {}),
@@ -13122,7 +13217,12 @@
   }
   try { const g = JSON.parse(localStorage.getItem('freeframe-gallery-current') || 'null'); if (g && g.id) { galleryId = g.id; galleryName = g.name || ''; } } catch (err) { /* none */ }
   const galList = () => dbRun('readonly', st => st.getAll(IDBKeyRange.bound('meta:', 'meta:\uffff')));
-  const galRead = id => dbRun('readonly', st => st.get('proj:' + id));
+  // An animation as it is stored, with `data` being the whole project (put together from its parts when it is stored that way)
+  async function galRead(id) {
+    const r = await dbRun('readonly', st => st.get('proj:' + id));
+    if (!r) return r;
+    return { data: await recData(r, id) };
+  }
   const galMeta = id => dbRun('readonly', st => st.get('meta:' + id));
   // Deleting does not destroy: the animation moves to "Recently deleted" ('bin-meta:<id>', 'bin-proj:<id>') and
   // stays there for 30 days. Work that was turned down at the start, or could not be opened, goes there as well.
@@ -13183,8 +13283,11 @@
   // finishes after another animation was opened still describes the animation it belongs to.
   function galMetaNow(id, name) { return { id, name, savedAt: Date.now(), thumb: projectThumb(), frames: state.frameCount, w: state.w, h: state.h, fps: state.fps }; }
   // One transaction: the revision counts up, the copy being replaced is kept as an earlier version when it is time, then the new one goes in.
-  async function galPut(id, meta, data) {
+  // body: { man, ids } (the structure, its parts already in the store) or { data } (a project holding its own drawings).
+  // Resolves to true when an earlier version was kept.
+  async function galPut(id, meta, body) {
     const now = Date.now();
+    let kept = false;
     await dbRun('readwrite', st => {
       const g = st.get('meta:' + id);
       g.onsuccess = () => {
@@ -13196,17 +13299,26 @@
           meta.verAt = now;
           const p = st.get('proj:' + id);
           p.onsuccess = () => {
-            if (p.result && p.result.data) st.put({ data: p.result.data, savedAt: old.savedAt || now, name: old.name, frames: old.frames, rev: old.rev || 0 }, `ver:${id}:${String(old.savedAt || now).padStart(15, '0')}`);
-            st.put({ data }, 'proj:' + id);
+            const was = p.result; // the copy being replaced: its structure stays as it is, and its parts stay in the store while this version names them
+            if (was && (was.man || was.data)) { kept = true; st.put({ ...(was.man ? { man: was.man, ids: was.ids || [] } : { data: was.data }), savedAt: old.savedAt || now, name: old.name, frames: old.frames, rev: old.rev || 0 }, `ver:${id}:${String(old.savedAt || now).padStart(15, '0')}`); }
+            st.put(body, 'proj:' + id);
           };
-        } else st.put({ data }, 'proj:' + id);
+        } else st.put(body, 'proj:' + id);
         st.put(meta, 'meta:' + id);
       };
       return g;
     });
-    pruneVersions(id).catch(() => {});
+    await pruneVersions(id).catch(() => {});
+    return kept;
   }
-  async function galWrite(id, name, data, meta) { await galPut(id, meta || galMetaNow(id, name), data); }
+  // The project on screen (read as `data`) into My animations: its new parts, then its structure, then a sweep
+  async function galWrite(id, name, data, meta) {
+    const H = await histOpen(id), saved = await partsSave(H, data, null);
+    if (await galPut(id, meta || galMetaNow(id, name), { man: saved.man, ids: saved.ids })) H.verIds = await verIdsOf(id);
+    else if (H.verIds.size) H.verIds = await verIdsOf(id); // (old versions may have been dropped)
+    H.manIds = new Set(saved.ids);
+    await partsSweep(H).catch(() => {});
+  }
   const hasWork = () => state.frameCount > 1 || state.sounds.length || state.layers.some(l => l.inst || (l.cels || []).some(c => c && (c.vec ? c.vec.length || (c.texts || []).length : contentBox(c))));
   const newGalleryId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   async function galNextName() { const all = await galList().catch(() => []); for (let n = all.length + 1; ; n++) { const nm = `Animation ${n}`; if (!all.some(m => m.name === nm)) return nm; } }
@@ -13216,7 +13328,7 @@
     const id = galleryId, key = id + ':' + changeSeq;
     if (galKept === key) return; // kept already, nothing has changed since
     const meta = galMetaNow(id, galleryName), strip = projectStrip(), reading = autosaveData(); // all read now: they belong to this animation whatever is opened meanwhile
-    await galPut(id, meta, await reading);
+    await galWrite(id, galleryName, await reading, meta);
     if (galleryId === id) galKept = key;
     try { await dbRun('readwrite', st => st.put(strip, 'strip:' + id)); } catch (err) { /* the tile just doesn't play */ }
   }
@@ -13437,6 +13549,7 @@
   // waits, with the data and the picture for its tile. So a save that finishes after another animation was
   // opened still goes to its own animation, and never into the one now on screen.
   let savingNow = null, freedSpace = false;
+  var lastSave = null; // what the last autosave wrote: { parts: drawings and sounds written, of: how many the project has }
   async function autosaveNow() {
     clearTimeout(autosaveTimer);
     if (!autosaveOn) return;
@@ -13457,22 +13570,33 @@
     showAutosave('saving');
     try {
       const meta = gid ? galMetaNow(gid, gname) : null, data = await autosaveData();
-      let hn; // the checkpoint this saved state is equal to: written with the work, so a restart knows where in the history it is
+      let hn; // the undo step this saved state is equal to: written with the work, so a restart knows where in the history it is
+      let saved = null; // the structure and the ids of its parts, once the parts are in the store
       const write = async () => {
-        if (hn === undefined) {
-          hn = hist && hist.pk === pk ? hist.at : null;
-          if (labels.length) { try { hn = await histRecord(pk, data, labels); } catch (err) { noteError('history: ' + (err && err.message || err)); if (/quota/i.test(`${err && err.name} ${err && err.message}`)) throw err; } }
+        if (!gid && projectToken !== token) return; // work that was in no list and has left the screen: it was kept as one of My animations, or given up
+        const H = await histOpen(pk);
+        if (!saved) { // only the drawings and sounds that are not stored yet are written (and the undo step, if a change asks for one)
+          saved = await partsSave(H, data, labels);
+          hn = saved.n != null ? saved.n : H.at;
+          lastSave = { parts: saved.wrote, of: saved.ids.length };
         }
+        const body = { man: saved.man, ids: saved.ids };
         // the work on screen, with the animation it belongs to: at the next start the two can't be mixed up
-        if (projectToken === token) await writeAutosave({ savedAt: Date.now(), data, gid: gid || null, gname: gid ? gname : '', hn });
-        if (gid) { meta.hn = hn; await galPut(gid, meta, data); if (galleryId === gid && projectToken === token) galKept = gid + ':' + seq; } // and in My animations
+        if (projectToken === token) await writeAutosave({ savedAt: Date.now(), pk, ...body, gid: gid || null, gname: gid ? gname : '', hn });
+        if (gid) { // and in My animations
+          meta.hn = hn;
+          if (await galPut(gid, meta, body)) H.verIds = await verIdsOf(gid); // an earlier version was kept: its parts stay
+          if (galleryId === gid && projectToken === token) galKept = gid + ':' + seq;
+        }
+        H.manIds = new Set(saved.ids);
+        await partsSweep(H).catch(err => noteError('sweep: ' + (err && err.message || err)));
       };
       try { await write(); } catch (err) {
         if (freedSpace || !/quota/i.test(`${err && err.name} ${err && err.message}`)) throw err;
         freedSpace = true; // the device is full: the earlier versions and the stored undo steps make room, once, and the save is tried again
         await dropAllVersions();
-        await dbRun('readwrite', st => { st.delete(IDBKeyRange.bound('hist:', 'hist:￿')); st.delete(IDBKeyRange.bound('hb:', 'hb:￿')); });
-        hist = null; hn = null;
+        await dbRun('readwrite', st => { st.delete(IDBKeyRange.bound('hist:', 'hist:￿')); }); // (their parts go with the sweep after the save)
+        hist = null; histOpening = null; if (saved) saved.n = null; hn = null;
         await write();
       }
       if (projectToken !== token) return; // another project is on screen now: its own saves keep the count
@@ -13482,7 +13606,7 @@
       autosaveErrorShown = false;
     } catch (err) {
       if (projectToken !== token) { noteError('autosave (project left): ' + (err && err.message || err)); return; }
-      if (hn === undefined && labels.length) histLabels.unshift(...labels); // no checkpoint was made: the next save makes it
+      if (!saved && labels.length) histLabels.unshift(...labels); // no undo step was made: the next save makes it
       showAutosave('error', err);
       if (!autosaveErrorShown) {
         autosaveErrorShown = true;
@@ -13534,41 +13658,89 @@
   }
   // The stored history of the project on screen. base: the checkpoint the state at the bottom of this session's
   // undo steps is equal to (-1: none). at: the number of the checkpoint the saved state is equal to.
-  async function histOpen(pk = histPk()) {
-    if (hist && hist.pk === pk) return hist;
-    if (pk === 'cur' && histFreshCur) { // another project that is in no list: the history of the one before it goes
-      histFreshCur = false;
-      await dbRun('readwrite', st => { st.delete(histRange('cur')); st.delete(hbRange('cur')); });
-    }
-    const rows = await dbRun('readonly', st => st.getAll(histRange(pk)));
-    const list = rows.filter(r => r && r.n > 0 && r.snap).map(r => ({ n: r.n, t: r.t || 0, label: r.label || 'Change', ids: Array.isArray(r.ids) ? r.ids : [] }));
-    const hint = histHint && histHint.pk === pk ? histHint.hn : null;
-    let base = hint != null ? list.findIndex(e => e.n === hint) : -1;
-    if (base < 0) base = list.length - 1;
-    const H = { pk, list, base, at: base >= 0 ? list[base].n : null, shifted: false, next: list.length ? list[list.length - 1].n + 1 : 1, stored: new Set(list.flatMap(e => e.ids)) };
-    if (histPk() === pk) hist = H;
-    return H;
+  // ---------- Saving only what changed ----------
+  // A saved project is its structure (the "manifest": everything except the drawings and sounds themselves,
+  // which it names by id) plus the parts those ids stand for, each stored once under 'hb:<project>:<id>'.
+  // The work on screen ('current'), the animation in My animations ('proj:<id>'), its earlier versions and its
+  // stored undo steps all share the same parts. So a save writes the drawings that changed and the structure;
+  // the drawings that did not change are not written again. A part is removed once nothing names it any more.
+  // (Work saved by an earlier version of the app holds its drawings inside the record: that is still read.)
+  //
+  // H is what is known about one project's store. stored: the ids of the parts that are there. manIds: the
+  // parts the last saved structure names. verIds: those of its earlier versions. list: its stored undo steps.
+  // base: the step the state at the bottom of this session's undo steps is equal to (-1: none). at: the number
+  // of the step the saved state is equal to.
+  let histOpening = null;
+  function histOpen(pk = histPk()) {
+    if (hist && hist.pk === pk) return Promise.resolve(hist);
+    if (histOpening && histOpening.pk === pk) return histOpening.p;
+    const p = (async () => {
+      if (pk === 'cur' && histFreshCur) { // another project that is in no list: the steps of the one before it go (its parts go once the new work is saved)
+        histFreshCur = false;
+        await dbRun('readwrite', st => { st.delete(histRange('cur')); });
+      }
+      const pre = `hb:${pk}:`;
+      const rows = await dbRun('readonly', st => st.getAll(histRange(pk)));
+      const keys = await dbRun('readonly', st => st.getAllKeys(hbRange(pk)));
+      const man = await dbRun('readonly', st => st.get(pk === 'cur' ? AUTOSAVE_KEY : 'proj:' + pk));
+      const list = rows.filter(r => r && r.n > 0 && r.snap).map(r => ({ n: r.n, t: r.t || 0, label: r.label || 'Change', ids: Array.isArray(r.ids) ? r.ids : [] }));
+      const hint = histHint && histHint.pk === pk ? histHint.hn : null;
+      let base = hint != null ? list.findIndex(e => e.n === hint) : -1;
+      if (base < 0) base = list.length - 1;
+      const H = {
+        pk, list, base, at: base >= 0 ? list[base].n : null, shifted: false, next: list.length ? list[list.length - 1].n + 1 : 1,
+        stored: new Set(keys.map(k => String(k).slice(pre.length))),
+        manIds: new Set(man && man.man && (pk !== 'cur' || man.pk === 'cur') && Array.isArray(man.ids) ? man.ids : []),
+        verIds: pk === 'cur' ? new Map() : await verIdsOf(pk),
+      };
+      if (histPk() === pk) hist = H;
+      return H;
+    })();
+    histOpening = { pk, p };
+    p.finally(() => { if (histOpening && histOpening.p === p) histOpening = null; }).catch(() => {});
+    return p;
+  }
+  async function verIdsOf(id) { // the parts each earlier version names (a version saved by an older app holds its own drawings: none)
+    const keys = await dbRun('readonly', st => st.getAllKeys(verRange(id))), rows = await dbRun('readonly', st => st.getAll(verRange(id)));
+    return new Map(keys.map((k, i) => [k, rows[i] && Array.isArray(rows[i].ids) ? rows[i].ids : []]));
   }
   function histForget() { hist = null; histLabels = []; } // another project is on screen
-  // A new checkpoint for what the autosave just read. Returns its number; the autosave writes that with the work.
-  async function histRecord(pk, data, labels) {
-    const H = await histOpen(pk);
-    const { snap, parts } = histPack(data), ids = [...parts.keys()], n = H.next++;
-    const label = labels.length === 1 ? labels[0] : `${labels.length} changes: ${[...new Set(labels)].slice(0, 3).join(', ')}${new Set(labels).size > 3 ? '…' : ''}`;
-    const entry = { n, t: Date.now(), label, ids };
-    const gone = H.list.length + 1 > HIST_MAX ? H.list.slice(0, H.list.length + 1 - HIST_MAX) : [];
-    const kept = H.list.slice(gone.length).concat(entry), live = new Set(kept.flatMap(e => e.ids));
-    await dbRun('readwrite', st => {
-      ids.forEach(id => { if (!H.stored.has(id)) st.put(parts.get(id), `hb:${pk}:${id}`); });
-      st.put({ ...entry, snap }, histKey(pk, n));
-      gone.forEach(e => st.delete(histKey(pk, e.n)));
-      H.stored.forEach(id => { if (!live.has(id)) st.delete(`hb:${pk}:${id}`); }); // drawings no kept checkpoint uses any more
+  // Puts the parts of `data` that are not stored yet into the store (and, with labels, a new undo step with
+  // them, in the same transaction). Returns the structure, the ids it names, and the step's number if one was made.
+  async function partsSave(H, data, labels) {
+    const pk = H.pk, { snap, parts } = histPack(data), ids = [...parts.keys()];
+    let entry = null, gone = [];
+    if (labels && labels.length) {
+      const names = [...new Set(labels)];
+      entry = { n: H.next++, t: Date.now(), ids, label: labels.length === 1 ? labels[0] : `${labels.length} changes: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}` };
+      if (H.list.length + 1 > HIST_MAX) gone = H.list.slice(0, H.list.length + 1 - HIST_MAX);
+    }
+    const fresh = ids.filter(id => !H.stored.has(id));
+    if (fresh.length || entry) await dbRun('readwrite', st => {
+      fresh.forEach(id => st.put(parts.get(id), `hb:${pk}:${id}`));
+      if (entry) { st.put({ ...entry, snap }, histKey(pk, entry.n)); gone.forEach(e => st.delete(histKey(pk, e.n))); }
     });
-    H.list = kept; H.stored = live; ids.forEach(id => H.stored.add(id));
-    H.base = H.base - gone.length; if (H.base < 0) H.base = -1;
-    H.at = n;
-    return n;
+    fresh.forEach(id => H.stored.add(id));
+    if (entry) {
+      H.list = H.list.slice(gone.length).concat(entry);
+      H.base -= gone.length; if (H.base < 0) H.base = -1;
+      H.at = entry.n;
+    }
+    return { man: snap, ids, n: entry ? entry.n : null, wrote: fresh.length };
   }
+  // Parts that nothing names any more (not the saved structure, not an undo step, not an earlier version) are removed
+  async function partsSweep(H) {
+    const live = new Set(H.manIds);
+    H.list.forEach(e => e.ids.forEach(id => live.add(id)));
+    H.verIds.forEach(ids => ids.forEach(id => live.add(id)));
+    const dead = [...H.stored].filter(id => !live.has(id));
+    if (!dead.length) return 0;
+    await dbRun('readwrite', st => { dead.forEach(id => st.delete(`hb:${H.pk}:${id}`)); });
+    dead.forEach(id => H.stored.delete(id));
+    return dead.length;
+  }
+  // A stored record's project, with its drawings: put together from the parts, or as it is when it holds them itself
+  async function recData(rec, pk) { return !rec ? null : rec.man ? histUnpack(rec.pk || pk, rec.man) : rec.data || null; }
   // Stored steps can be used when the state on screen is exactly a checkpoint: no step of this session is left to
   // take back, and none was forgotten for being too old (then the bottom of the steps is no longer a known state).
   function histHere() { return !!(hist && hist.pk === (galleryId || 'cur') && !hist.shifted && !undoStack.length && !histBusy); }
@@ -13677,6 +13849,13 @@
     if (!(await claimAutosaveTab())) { showAutosave('other'); return; }
     let rec;
     try { rec = await readAutosave(); } catch (err) { showAutosave('off'); return; }
+    if (rec && rec.man) { // stored as a structure and parts: put together; if a part is missing, the copy in My animations is used
+      try { rec.data = await recData(rec); }
+      catch (err) {
+        noteError('restore parts: ' + (err && err.message || err));
+        try { const g = rec.gid ? await galRead(rec.gid) : null; rec.data = g && g.data; } catch (e) { rec.data = null; }
+      }
+    }
     const d = rec && rec.data;
     const hasWork = d && Array.isArray(d.layers) &&
       (d.frameCount > 1 || (d.sounds && d.sounds.length) || d.layers.some(l => (l.cels || []).some(Boolean)));
@@ -15406,6 +15585,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     { name: 'Dry brush', size: 34, alpha: 0.95, smoothing: 0.4, pressure: true, natural: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round', texture: 'dry' },
     { name: 'Chalk', size: 14, alpha: 0.9, smoothing: 0.3, pressure: false, style: 'chalk', taper: [0, 0], profile: '', cap: 'round', texture: 'grain' },
     { name: 'Spray', size: 50, alpha: 1, smoothing: 0.2, pressure: false, style: 'solid', taper: [0, 0], profile: '', cap: 'round', texture: 'spray', tipSoft: 0.8 },
+    { name: 'Halftone', size: 46, alpha: 1, smoothing: 0.3, pressure: false, style: 'solid', taper: [0, 0], profile: '', cap: 'round', texture: 'halftone' },
+    { name: 'Hatching', size: 40, alpha: 1, smoothing: 0.3, pressure: false, style: 'solid', taper: [0, 0], profile: '', cap: 'round', texture: 'hatch' },
     { name: 'Oil on canvas', size: 26, alpha: 0.95, smoothing: 0.4, pressure: true, natural: true, style: 'solid', taper: [0, 0], profile: '', cap: 'round', tipRound: 0.6, tipAngle: -30, texture: 'canvas' },
     { name: 'Calligraphy', size: 12, alpha: 1, smoothing: 0.6, pressure: true, natural: true, style: 'solid', taper: [0.3, 0.3], profile: '', cap: 'round', tipRound: 0.3, tipAngle: 40 },
     { name: 'Flat nib', size: 18, alpha: 1, smoothing: 0.5, pressure: false, style: 'solid', taper: [0, 0], profile: '', cap: 'round', tipRound: 0.2, tipAngle: 45 },
@@ -15699,6 +15880,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     onionUI.alpha.value = Math.round(onionSet.alpha * 100); $('onAlphaVal').textContent = onionUI.alpha.value + '%';
     onionUI.fade.checked = onionSet.fade; onionUI.current.checked = onionSet.current; $('onOutline').checked = !!onionSet.outline;
     $('onEnds').checked = onionEnds();
+    $('onTint').checked = onionSet.tint !== false;
   }
   function readOnionUI() {
     const n = (v, d) => Math.max(0, Math.min(30, Number.isFinite(+v) ? Math.round(+v) : d));
@@ -15714,6 +15896,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   Object.values(onionUI).forEach(el => el.addEventListener('input', readOnionUI));
   $('onOutline').addEventListener('change', readOnionUI);
   $('onEnds').addEventListener('change', e => setOnionEnds(e.target.checked));
+  $('onTint').addEventListener('change', e => { onionSet.tint = e.target.checked; saveTlPrefs(); if (!state.onion) { state.onion = true; $('onion').checked = true; } refresh(); });
   $('btnOnionSet').onclick = () => { showOnionUI(); $('onionDialog').showModal(); };
   $('onionDialog').querySelector('form').addEventListener('submit', e => {
     if (!e.submitter || e.submitter.value !== 'reset') return;
@@ -17356,7 +17539,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const el = (tag, attrs, html) => { const e = document.createElement(tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if (html != null) e.innerHTML = html; return e; };
     const ico = (id, name, label, cls = 'ss-ico') => `<button type="button" id="${id}" class="${cls}" title="${label}" aria-label="${label}">${SVG(SS_ICONS[name])}</button>`;
     const lab = (id, name, label, text, cls = '') => `<button type="button" id="${id}" class="ss-ico ss-lab${cls ? ' ' + cls : ''}" title="${label}" aria-label="${label}">${SVG(SS_ICONS[name])}<small>${text}</small></button>`;
-    const top = el('div', { id: 'ssTop', class: 'ss-top' }, ico('ssMenuBtn', 'menu', 'Menu') + '<span class="ss-title" id="ssTitle"></span>' +
+    const top = el('div', { id: 'ssTop', class: 'ss-top' }, ico('ssMenuBtn', 'menu', 'Menu') + '<span class="ss-title" id="ssTitle"></span><span class="ss-time" id="ssTime" title="Where this frame is in time: minutes, seconds and the frame within the second"></span>' +
       ico('ssUndo', 'undo', 'Undo (or tap with two fingers)') + ico('ssRedo', 'redo', 'Redo (or tap with three fingers)') + ico('ssWipe', 'wipe', 'Delete the drawing, or what is selected (the frame stays)') + '<span class="ss-gap"></span>' +
       ico('ssOnion', 'onion', 'Onion skin: see the frames before and after') + ico('ssOnionEnds', 'ends', 'Onion skin round the ends: at the first frame, also see the last frames') + ico('ssLayersBtn', 'layers', 'Layers') + ico('ssPropsBtn', 'sliders', 'Settings') + ico('ssShare', 'share', 'Export and share'));
     document.body.insertBefore(top, document.body.firstChild);
@@ -18033,7 +18216,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       `${new Date(v.savedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${v.frames || '?'} frame${v.frames === 1 ? '' : 's'}`,
       async () => {
         const nid = newGalleryId(), now = Date.now(), name = `${(m && m.name) || v.name || 'Animation'} (earlier)`;
-        await dbRun('readwrite', st => { st.put({ data: v.data }, 'proj:' + nid); return st.put({ ...(m || {}), id: nid, name, savedAt: now, frames: v.frames, rev: 1, verAt: now, made: now }, 'meta:' + nid); });
+        let data; try { data = await recData(v, id); } catch (err) { toast('That version can no longer be opened', 2800); return; }
+        await dbRun('readwrite', st => { st.put({ data }, 'proj:' + nid); return st.put({ ...(m || {}), id: nid, name, savedAt: now, frames: v.frames, rev: 1, verAt: now, made: now }, 'meta:' + nid); });
         showHome(); toast(`"${name}" is in My animations`, 2800);
       }]) }]);
   }
@@ -18042,7 +18226,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       ['Open', () => openGallery(id)],
       ['Earlier versions…', () => showVersions(id, anchor)],
       ['Rename…', async () => { const m = await galMeta(id); const n = await askText('Rename the animation', m ? m.name : ''); if (!n || !n.trim() || !m) return; m.name = n.trim(); await dbRun('readwrite', st => st.put(m, 'meta:' + id)); if (id === galleryId) setGalleryCurrent(id, m.name); showHome(); }],
-      ['Duplicate', async () => { const [rec, m] = await Promise.all([galRead(id), galMeta(id)]); if (!rec || !m) return; const nid = newGalleryId(); await dbRun('readwrite', st => { st.put(rec, 'proj:' + nid); return st.put({ ...m, id: nid, name: m.name + ' copy', savedAt: Date.now() }, 'meta:' + nid); }); showHome(); }],
+      ['Duplicate', async () => { const [rec, m] = await Promise.all([galRead(id), galMeta(id)]); if (!rec || !m) return; const nid = newGalleryId(); await dbRun('readwrite', st => { st.put({ data: rec.data }, 'proj:' + nid); return st.put({ ...m, id: nid, name: m.name + ' copy', savedAt: Date.now(), rev: 1, hn: null }, 'meta:' + nid); }); showHome(); }], // (the copy holds its own drawings until it is first saved)
       ['Delete', async () => { const m = await galMeta(id); if (!(await askYes(`Delete "${m ? m.name : 'this animation'}"? It stays in Recently deleted for ${BIN_DAYS} days, where you can bring it back.${onAndroid && backSet.files[id] ? ' Its backup copy stays in Documents/Animation/Backups.' : ''}`, { yes: 'Delete', danger: true }))) return; await galDelete(id); delete backSet.files[id]; saveBackSet(); if (id === galleryId) { galOpening = true; try { newProject(state.w, state.h, state.bg, state.fps); } finally { galOpening = false; } setGalleryCurrent(null, ''); } showHome(); }], // the one that was open: its canvas is cleared too, so it isn't kept again
     ]);
   }
@@ -18104,6 +18288,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       row('Frames before', range('onBefore', 0, 10, onionSet.before)) +
       row('Frames after', range('onAfter', 0, 10, onionSet.after)) +
       row('Go round the ends', sw('onEnds', onionEnds()), 'the first frame shows the last ones') +
+      row('In two colours', sw('onTint', onionSet.tint !== false), 'off: their own colours, fainter') +
       '<button type="button" class="ss-more-btn" data-k="all">All settings…</button>';
     const body = $('ssPropsBody');
     body.querySelectorAll('[data-k]').forEach(c => {
@@ -18114,6 +18299,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
         else if (k === 'bg') { if (c.value !== state.bg) docChange({ bg: c.value }); }
         else if (k === 'loop' || k === 'onion') { if ($(k).checked !== c.checked) $(k).click(); }
         else if (k === 'onEnds') setOnionEnds(c.checked);
+        else if (k === 'onTint') { $('onTint').checked = c.checked; $('onTint').dispatchEvent(new Event('change')); }
         else if (k === 'onBefore' || k === 'onAfter') { onionUI[k === 'onBefore' ? 'before' : 'after'].value = c.value; readOnionUI(); }
         else if (k === 'all') { $('ssProps').hidden = true; openSimpleSettings(); return; }
         else { $(k).value = c.value; $(k).dispatchEvent(new Event('input')); }
@@ -18194,6 +18380,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssSound').classList.toggle('on', state.sounds.length > 0);
     $('ssPlay').innerHTML = SVG(SS_ICONS[state.playing ? 'pause' : 'play']);
     $('ssTitle').textContent = `${state.frame + 1} / ${state.frameCount}`;
+    { const fr = state.frame, fps = Math.max(1, state.fps), s = Math.floor(fr / fps); $('ssTime').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}.${String(fr % fps).padStart(2, '0')}`; } // where the frame is in time: minutes, seconds, frame of the second
     $('ssFps').textContent = `${state.fps} fps`;
     $('ssUndo').disabled = $('ssUndoB').disabled = !undoStack.length && !canHistBack(); $('ssRedo').disabled = $('ssRedoB').disabled = !redoStack.length && !canHistFwd();
     $('ssPaste').disabled = !frameClip;
@@ -18327,6 +18514,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();
