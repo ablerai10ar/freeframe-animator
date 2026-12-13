@@ -15425,19 +15425,22 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   // ---------- The full version (Android): one purchase through Google Play ----------
   // Free: every drawing tool, sound, all export formats, no watermark and no ads. The full version adds what
   // PRO lists. What an animation already has always keeps working, so nothing made elsewhere is ever locked.
-  // Only the Android app has the limits; the web and computer versions have everything.
-  const FREE_LAYERS = 4, FREE_SIZE = 1920;
+  // The Android app has the limits until it is unlocked, and the web version is a demo with the same limits
+  // and smaller exports. The computer app, and the page opened as a file or from this computer, have everything.
+  const DEMO = !desk && !nativeApp && /^https?:$/.test(location.protocol) && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  const STORE_URL = ''; // the app's page on Google Play, once it is there; until then the demo says it is coming
+  const FREE_LAYERS = 4, FREE_SIZE = DEMO ? 1280 : 1920, freeName = DEMO ? 'demo' : 'free version';
   const PRO = {
-    layers: ['Unlimited layers', `The free version has up to ${FREE_LAYERS} layers.`],
+    layers: ['Unlimited layers', `The ${freeName} has up to ${FREE_LAYERS} layers.`],
     camera: ['Camera: pan, zoom and turn the view', 'The camera is part of the full version.'],
     bone: ['Bones to pose characters', 'Bones are part of the full version.'],
     lip: ['Automatic lip sync', 'Lip sync is part of the full version.'],
-    size: ['Export up to 4K', `The free version exports up to ${FREE_SIZE} pixels (Full HD), without a watermark.`],
+    size: ['Export up to 4K', `The ${freeName} exports up to ${FREE_SIZE} pixels (${DEMO ? 'HD' : 'Full HD'}), without a watermark.`],
   };
   const FULL_KEY = 'freeframe-full'; // Google Play's last answer, so the app starts right away with the full version
   const shop = { owned: false, pending: false, price: '', error: '' };
   try { shop.owned = localStorage.getItem(FULL_KEY) === '1'; } catch (err) { /* asked again below */ }
-  const full = () => !onAndroid || shop.owned;
+  const full = () => !DEMO && (!onAndroid || shop.owned);
   const store = () => nativePlugin('AnimationStore');
   function takeShop(r) {
     if (!r) return;
@@ -15452,8 +15455,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     offline: 'Google Play can\'t be reached. Check your connection and try again.', noplay: 'Buying needs Google Play, and this device has none or is not signed in to it.',
     noproduct: 'The full version can\'t be bought here yet. Please try again later.', failed: 'Google Play could not finish this. You can try again.', cancelled: '',
   };
-  let proDone = null, shopBusy = false;
+  let proDone = null, shopBusy = false, demoTag = null;
   function showShop(text) {
+    if (DEMO) {
+      $('proRestore').hidden = true; $('proDialog').querySelector('menu button[value=cancel]').textContent = 'Close'; $('proBuy').hidden = !STORE_URL; $('proBuy').textContent = 'Get it on Google Play';
+      $('proState').textContent = (STORE_URL ? '' : 'The Android app is coming to Google Play. ') + 'You can take your animations with you: back them up here, then restore them in the app.';
+      return;
+    }
     $('proState').textContent = text != null ? text : shop.pending ? 'Your payment is on its way. The full version unlocks by itself when Google Play has received it.' : SHOP_SAYS[shop.error] || '';
     $('proBuy').disabled = shopBusy || shop.pending;
     $('proBuy').textContent = shop.pending ? 'Waiting for the payment…' : shop.price ? `Unlock for ${shop.price}` : 'Unlock the full version';
@@ -15463,12 +15471,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   function askPro(why, alt) {
     if (full()) return Promise.resolve('full');
     if (proDone) proDone(null);
-    $('proWhy').textContent = why ? PRO[why][1] : 'You have the free version.';
+    $('proWhy').textContent = why ? PRO[why][1] : `This is the ${freeName}.`;
+    $('proOnce').textContent = DEMO ? 'The full version is an Android app: one payment, no subscription and no ads.' : 'One payment, yours for good. No subscription and no ads.';
     $('proList').innerHTML = Object.keys(PRO).map(k => `<li${k === why ? ' class="on"' : ''}>${escHtml(PRO[k][0])}</li>`).join('');
     $('proAlt').hidden = !alt; $('proAlt').textContent = alt || '';
     shop.error = ''; shopBusy = false; showShop();
     $('proDialog').showModal();
-    store().status({}).then(takeShop).catch(() => {}); // the price, and whether it was bought on another device
+    if (!DEMO) store().status({}).then(takeShop).catch(() => {}); // the price, and whether it was bought on another device
     return new Promise(res => { proDone = v => { proDone = null; if ($('proDialog').open) $('proDialog').close(); res(v); }; });
   }
   async function shopDo(fn, text) {
@@ -15478,7 +15487,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     shopBusy = false; takeShop(r);
     return r;
   }
-  $('proBuy').onclick = () => shopDo(() => store().buy(), 'Opening Google Play…');
+  $('proBuy').onclick = () => (DEMO ? openLink(STORE_URL) : shopDo(() => store().buy(), 'Opening Google Play…'));
   $('proRestore').onclick = async () => { await shopDo(() => store().status({}), 'Asking Google Play…'); if (!shop.owned && !shop.error && !shop.pending) showShop('This Google account has not bought the full version. If you used another account, switch to it in the Google Play app.'); };
   $('proAlt').onclick = () => proDone && proDone('alt');
   $('proDialog').addEventListener('close', () => { if (proDone && !$('proDialog').open) proDone(null); }); // (the event comes late: it may be open again)
@@ -15493,7 +15502,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     askPro('layers');
     return false;
   }
-  const fullItem = () => (!onAndroid ? [] : shop.owned ? [['Full version ✓', () => toast('You have the full version. Thank you!', 2400)]] : [['Get the full version…', () => askPro()]]);
+  // the web demo says what it is, next to the name and on My animations; a tap tells the rest
+  if (DEMO) {
+    const tag = () => { const b = document.createElement('button'); b.type = 'button'; b.className = 'demo-tag'; b.textContent = 'Demo'; b.title = 'This is the demo: see what the full version has'; b.onclick = () => askPro(); return b; };
+    document.querySelector('header .brand').after(tag());
+    demoTag = tag;
+  }
+  const fullItem = () => (DEMO ? [['The full version…', () => askPro()]] : !onAndroid ? [] : shop.owned ? [['Full version ✓', () => toast('You have the full version. Thank you!', 2400)]] : [['Get the full version…', () => askPro()]]);
 
   // ---------- Privacy, and reporting a problem ----------
   function openPrivacy() {
@@ -15505,7 +15520,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   const SUPPORT_EMAIL = ''; // fill in the address for problem reports: the Email button then shows
   const SUPPORT_PAGE = 'https://github.com/ablerai10ar/freeframe-animator/issues/new';
   function reportDetails() {
-    const mem = memoryUse(), where = desk ? 'computer app' : onAndroid ? 'Android app' + (shop.owned ? ', full version' : ', free version') : nativeApp ? 'iOS app' : 'web app';
+    const mem = memoryUse(), where = desk ? 'computer app' : onAndroid ? 'Android app' + (shop.owned ? ', full version' : ', free version') : nativeApp ? 'iOS app' : DEMO ? 'web demo' : 'web page';
     return [`App: Animation ${APP_VERSION} (${where}${simpleOn ? ', Simple mode' : ''})`, `Device: ${navigator.userAgent}`,
       `Screen: ${innerWidth}×${innerHeight} at ${devicePixelRatio}×`, `Project: ${state.w}×${state.h}, ${state.fps} fps, ${state.frameCount} frames, ${state.layers.length} layers, ${state.sounds.length} sounds`,
       `Memory for drawings: ${Math.round((mem.liveBytes || 0) / 1048576)} MB`, `Recent errors: ${recentErrors.length ? '\n  ' + recentErrors.join('\n  ') : 'none'}`].join('\n');
@@ -16169,6 +16184,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const home = el('div', { id: 'ssHome', class: 'ss-home', hidden: '', role: 'dialog', 'aria-label': 'My animations' },
       '<div class="ss-home-head"><b>My animations</b><span class="ss-gap"></span>' + ico('ssHomeMenu', 'more', 'More') + '</div><div class="ss-home-grid" id="ssHomeGrid"></div><div class="ss-home-note" id="ssHomeNote" hidden></div>');
     document.body.appendChild(home);
+    if (DEMO) home.querySelector('.ss-home-head b').after(demoTag());
     // tools
     SS_TOOLS.forEach(([t]) => {
       $('ssTool-' + t).onclick = () => tapTool('ss-' + t, () => {

@@ -2,46 +2,9 @@
 
 A 2D animation app: draw frame by frame, or let the app make the in-between frames. No account and no internet needed.
 
-<!-- build -->
-## How to run
-
-Double-click `index.html`. It opens in your web browser (Chrome, Edge or Firefox).
-
-To share it online for free, upload this folder to GitHub Pages, Netlify or Cloudflare Pages.
-<!-- /build -->
-
 ## Desktop app (Windows)
 
 The same app can also run as a normal desktop program, with a menu bar, a real **Save** that writes to your project file (no more Downloads folder), **Save As** (Ctrl+Shift+S), and a "save changes?" question when you close. `.ffa` files open in it when you double-click them.
-
-<!-- build -->
-It uses Electron, so it needs [Node.js](https://nodejs.org) once to set up. In this folder run:
-
-```
-npm install --save-dev electron electron-builder
-npm start
-```
-
-`npm start` opens the app. To make a Windows installer and a portable `.exe` (in the `release` folder):
-
-```
-npm run dist
-```
-
-On a Mac, `npm run dist:mac` makes a `.dmg`; on Linux, `npm run dist:linux` makes an AppImage and a `.deb`. Each has to be built on that system.
-
-If downloading Electron from GitHub keeps failing, use the npmmirror copy (the download is still checked against Electron's official checksums). In PowerShell:
-
-```
-$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
-$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
-node node_modules\electron\install.js
-```
-
-Windows may warn that the installer is from an unknown publisher, because it isn't code-signed. Click **More info → Run anyway**.
-
-The browser version and the desktop app share the same files: everything you change in `app.js` shows up in both.
-<!-- /build -->
 
 ### Safe saving, backups and recent files (desktop app)
 
@@ -50,23 +13,9 @@ The browser version and the desktop app share the same files: everything you cha
 - **File → Open Recent** lists the last 10 projects (also in the Windows taskbar jump list).
 - If the app crashes or hangs, it offers to reload; your work up to the last autosave (a few seconds before) then comes back.
 
-<!-- build -->
-### Checking that everything works
-
-```
-npm test
-```
-
-starts the desktop app with its own empty settings (your work and preferences aren't touched), runs 81 checks inside it and prints PASS or FAIL for each: drawing and undo, the timeline keys, symbols, history, scenes, saving and opening, every export format, document settings, moving several frames, gap-closing fill and paint-behind, grouping and joining vector shapes, the turned view, the Zoom tool and exact selection values, bevel and effects between keys, a button in an exported web page, SVG import, tracing and lip sync, SVG export matching the picture, sharp enlarged masks, find and replace, pasting layers into another project, templates, workspaces, names for every control, the manual, the samples (button, shape tween, mask, bones), motion tweens and the camera, dragging the onion-skin range, the timeline's frame marks and frame and time boxes, masks over several layers, the Library tab and the Document section, the Pencil modes, Ink bottle, lock fill, magic wand and polygon lasso, Free transform (scale, distort, envelope) and Gradient transform, Width, Warp, Deco and the 3D tools, editable text with an input box in the web page, the colour, Transform, Info, Frame picker and Brush library panels, classic tweens, edit multiple frames, frame views and onion outlines, publishing and Test movie, transforms on several frames, painting inside a selection, lining up copies, simple buttons, round hit areas, SVG gradients and text, brush tips and textures, curved joins with real holes, SVG masks and tweens, lip sync from speech, SVG effect filters, Lottie shapes, AIFF and AU sound, SVG clips and masks, the timeline from the keyboard, the talking sample, the manual's pictures, packing unused drawings and undo steps in big projects, Simple mode, My animations, the quick brush panel and frame menu, finger-tap undo and redo, the brush and eraser showing only their size circle, the timeline marks for keyframes, blank keyframes and filled and empty frames, see-through layers and Layer properties, the double-tap frame menu, dragging keyframes and blank keyframes, the onion skin on the frame strip, the web version waiting to update until the work is stored, the Lasso and Select tools (freehand, polygon, magnetic, oval, wand, adding and cutting out, handles, growing, feathering, filling, new layers, finding the layer, picking vector lines, the buttons beside a selection with distort and warp), one tap and double tap on tools, the timeline menu and Timeline settings, blank keyframes that own their frames, the Settings sheet and the Simple | Full switch, the Back button, palm rejection, showing packed drawings without unpacking, a 1,500-frame timeline's speed, the tour and safe saving. It quits with exit code 0 when everything passed. Run it before making a new installer. The checks are in `tests/selftest.js`.
-<!-- /build -->
-
 ## Android and iOS apps
 
 The same app also runs on Android and iOS tablets and phones.
-
-<!-- build -->
-It is wrapped with [Capacitor](https://capacitorjs.com). The project files are in `android/` and `ios/`.
-<!-- /build -->
 
 **On a touch screen:**
 - Draw with a finger or a stylus (pen pressure works with a stylus that reports it).
@@ -86,61 +35,7 @@ It is wrapped with [Capacitor](https://capacitorjs.com). The project files are i
 
 Tablets work best. On a phone everything is there, but it is a small space for animating.
 
-<!-- build -->
-**Building the Android app** (Windows, Mac or Linux) needs Java 21 and the Android SDK (platform 37, build tools 37, platform-tools). Tell Gradle where the SDK is in `android/local.properties` (`sdk.dir=...`), then run:
-
-```
-npm run android:apk
-```
-
-That copies the web files into `mobile-www/`, updates the Android project and builds a test version, `android/app/build/outputs/apk/debug/app-debug.apk`.
-
-`npm run android:release` builds the **release** version: smaller (about 2.3 MB), optimised, not debuggable, and signed with your release key. It makes `android/app/build/outputs/apk/release/app-release.apk` (install it on a device like any APK) and `android/app/build/outputs/bundle/release/app-release.aab` (the file Google Play asks for). Copies are in `release/` as `Animation-1.0.0-android.apk` and `Animation-1.0.0-android-play.aab`.
-
-**The release key** is a `.jks` file kept outside the project; `android/keystore.properties` (which the build reads) says where it is and holds its password. **Back up both files somewhere safe.** Every update of the app must be signed with the same key, or Android refuses to install it over the old one (and Google Play refuses the update). Never share them or put them in a public repository; `android/.gitignore` keeps them out. To publish on Google Play you also need a Google Play developer account.
-<!-- /build -->
-
-<!-- build -->
-**On iPhone and iPad without a Mac: the web app.** The app can be installed straight from Safari:
-1. Put the `mobile-www/` folder (made by `npm run mobile:sync` or `node tools/mobile-www.js`) on any web host with an https address: GitHub Pages, Netlify, Cloudflare Pages or your own site.
-2. On the iPhone or iPad, open that address in **Safari**, tap **Share** (the square with an arrow), then **Add to Home Screen**.
-3. The app now has its own icon and opens full screen, like an app. After the first start it works offline too: the app keeps its files on the device. When it is online it always opens the newest version, and while it stays open it checks for a new one every 5 minutes (and when you come back to it). It switches over by itself once your work is autosaved and you have stopped for 20 seconds, or the app is in the background, never mid-stroke, during playback or with a dialog open. Your work comes back at the same frame and layer, and a message says it was updated.
-
-It is online at **https://ablerai10ar.github.io/freeframe-animator/** (GitHub Pages, from the repository *ablerai10ar/freeframe-animator*, which holds only the web app; its local copy is the `freeframe-web` folder next to this one). To publish a new version: run `node tools/mobile-www.js`, copy the contents of `mobile-www/` into `freeframe-web/` (keep its `.git` folder and `.nojekyll`), then in `freeframe-web` run `git add -A`, `git commit -m "New version"` and `git push`. Copies that are open or installed switch to the new version by themselves within about 5 minutes (GitHub Pages can take a minute or two to publish it first).
-<!-- /build -->
-
 Your work is kept on the device by the autosave. **Save** and **Export** download the file; Safari asks where to put it (*Files*, iCloud Drive…). This also works on Android (Chrome: **Install app**) and on computers. Safari may clear a web app's stored data if it isn't opened for several weeks, so save your projects as files.
-
-<!-- build -->
-**Building the iOS app** needs a Mac with Xcode. On the Mac, in this folder: `npm install`, then `npx cap sync ios` and `npx cap open ios`. In Xcode, pick your team (an Apple ID is enough to try it on your own iPhone or iPad), then Run. For the App Store you need an Apple developer account.
-
-To change the logo, edit the shapes or colours in `tools/logo.js`, run `npm run logo`, then `python tools/mobile-icons.py` for the Android, iOS and web app icons and start screens. `npm run mobile:sync` copies the web files into both projects after changes to the app.
-
-## Files
-
-| File | What it does |
-|---|---|
-| `index.html` | The page layout: menus, toolbar, canvas, timeline |
-| `styles.css` | Colors and layout |
-| `app.js` | The app: drawing tools, layers, timeline, playback, undo, saving |
-| `gif.js` | A small built-in GIF encoder used when exporting an animated GIF |
-| `privacy.html` | The privacy policy, shown in the app and on the web |
-| `video.js` | Video export: H.264 encoding plus a small built-in MP4 writer, with a WebM fallback |
-| `desktop/main.js` | Desktop app: the window, menus, saving and opening files |
-| `desktop/icon.png` | The desktop app icon |
-| `icons/logo.svg`, `icons/logo-full.svg`, `icons/logo-full-dark.svg` | The logo: the icon, and the icon with the name for light and dark backgrounds (also as `.png`) |
-| `tools/logo.js` | Draws the logo files: `npm run logo` |
-| `desktop/preload.js` | The few desktop features the page is allowed to use |
-| `package.json` | Desktop app settings: how to start it, test it and build the installer |
-| `tests/selftest.js` | The checks `npm test` runs inside the app |
-| `docs/manual/` | The pictures in this manual |
-| `android/`, `ios/` | The Android and iOS app projects (Capacitor) |
-| `capacitor.config.json` | The mobile apps' name, id and web folder |
-| `tools/mobile-www.js` | Copies the web files into `mobile-www/` for the mobile apps and the installable web app |
-| `manifest.webmanifest`, `sw.js`, `icons/` | Make the web app installable (Add to Home Screen) and work offline |
-| `tools/mobile-icons.py` | Makes the mobile app icons and start screens |
-| `tools/shots.js` | Takes those pictures from the real app: `npm run shots` (run it again after the look changes) |
-<!-- /build -->
 
 ## Keeping your animations safe
 
@@ -150,7 +45,7 @@ To change the logo, edit the shapes or colours in `tools/logo.js`, run `npm run 
 - **Restore from a backup:** ••• → *Restore from a backup…* takes those ZIP files, and single `.ffa` projects (you can pick several). Nothing is replaced: animations that are here already are skipped, and one that has changed since is added beside it as "(from backup)".
 - **Automatic copies (Android):** each time you go to *My animations*, the ones that changed are copied to *Documents/Animation/Backups*. These files stay when the app is uninstalled; after installing it again, bring them back with *Restore from a backup…*. Preferences can turn this off. Deleting an animation in the app leaves its backup copy.
 
-## Free and full version (Android)
+## Free, full version and demo
 
 The Android app is free to use, with no ads and no watermark: every drawing tool, sound, backups, and export in every format up to Full HD (1920 pixels). The **full version** adds:
 
@@ -162,20 +57,9 @@ The Android app is free to use, with no ads and no watermark: every drawing tool
 
 It is **one payment** through Google Play, not a subscription. Try to use one of these and the app shows the price, or choose *Get the full version…* in ☰, ••• on *My animations* or the ? menu. **Restore purchase** asks Google Play again, for example on a new phone; normally the app finds a purchase by itself. The full version also works without a connection.
 
-What an animation already has always keeps working in the free version: one with more layers, a camera or bones opens, plays, can be edited and exported. The web and computer versions have everything.
+What an animation already has always keeps working in the free version: one with more layers, a camera or bones opens, plays, can be edited and exported. The computer version has everything.
 
-<!-- build -->
-**Setting up the purchase in Google Play** (Play Console, once; the app asks for the product id `full_version`):
-
-1. Set up a payments profile (Settings → Payments profile), so Google can pay you.
-2. Upload `Animation-1.0.0-android-play.aab` to a testing track first. Products can only be made once an app with billing has been uploaded.
-3. Monetize with Play → Products → One-time products → Create. Product ID: `full_version` (exactly this; it can't be changed later). Give it a name, a description and a price, then **activate** it.
-4. Monetize with Play → Monetization setup → Licensing: copy the long key into `LICENSE_KEY` in `AnimationStore.java` and build again. Purchases then only count when Google has signed them.
-5. Settings → License testing: add the Google accounts of your testers. They can buy without being charged, and choose a payment that is approved, declined or slow.
-6. Install the app from the testing track (not the `.apk` by hand), buy it, refund it in Order management, and check that it locks and unlocks.
-
-The limits are in `app.js` (`FREE_LAYERS`, `FREE_SIZE`, `PRO`), the Google Play part in `AnimationStore.java`.
-<!-- /build -->
+**The web version is a demo** of the app: the same tools with the limits above, and exports up to 1280 pixels (HD), also without a watermark. The **Demo** label tells what the full version has. Saving, opening and backups work as usual, so your animations can move to the app: *Back up all animations* in the demo, then *Restore from a backup…* in the app.
 
 ## Reporting a problem, and privacy
 

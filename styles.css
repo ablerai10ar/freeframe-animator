@@ -1314,3 +1314,7 @@ body.light .tl-ico.del-drawing { color: #dc2626; }
 .pro-dialog #proState { color: var(--text); font-size: 13px; }
 .pro-dialog .pro-once { font-size: 13px; }
 .pro-dialog menu { align-self: stretch; justify-content: space-between; }
+.demo-tag { flex: none; min-height: 0; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font-size: 12px; font-weight: 600; }
+.ss-home-head .demo-tag { margin-left: 8px; }
+.pro-dialog button[hidden] { display: none !important; }
+.pro-dialog menu button[value=cancel] { margin-left: auto; }
