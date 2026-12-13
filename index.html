@@ -649,7 +649,7 @@
           <div class="tp-title">Brush and eraser</div>
           <div class="sw-label">Brush library <button type="button" id="brushSave" title="Keep the current brush settings as a brush of your own. Right-click one of yours to remove it.">+ Save</button></div>
           <div class="brush-lib" id="brushLib"></div>
-          <label class="check" title="Lines get thick and thin like a pen's, also with a finger or a mouse: thinner where you move fast, running out at both ends"><input type="checkbox" id="natural" checked> Natural lines (finger and mouse)</label>
+          <label class="check" title="A mouse and a finger have no pressure. Off: their lines have one even width, exactly the brush size. On: the app imitates pressure, thinner where you move fast and running out at both ends. A pen with Pen pressure on always uses its own, real pressure."><input type="checkbox" id="natural"> Simulated pressure (mouse and finger)</label>
           <label title="How a natural line begins and ends. Automatic: softly for a finger, to a point for a mouse or a pen. Soft: it only narrows a little. Full width: no narrowing at all.">Line ends <select id="lineEnds"><option value="auto">Automatic (soft for a finger)</option><option value="pointed">Pointed</option><option value="soft">Soft</option><option value="blunt">Full width</option></select></label>
           <label title="Paint layers: a soft, blurred edge, like an airbrush"><span>Soft edge <span id="tipSoftVal">0</span>%</span><input type="range" id="tipSoft" min="0" max="100" value="0" step="5"></label>
           <label title="Paint layers: how round the brush tip is (lower makes a flat, calligraphy-like tip)"><span>Tip roundness <span id="tipRoundVal">100</span>%</span><input type="range" id="tipRound" min="10" max="100" value="100"></label>
@@ -661,7 +661,7 @@
             <input type="range" id="smoothing" min="0" max="90" value="40"
               title="Evens out shaky lines for the brush and eraser"></label>
           <label class="check" title="With a drawing tablet or stylus, pressing harder makes the brush bigger. Off: the pen draws a line of one width, shaped like a finger's or a mouse's.">
-            <input type="checkbox" id="pressure" checked> Pen pressure</label>
+            <input type="checkbox" id="pressure" checked> Pen pressure (real, from the pen)</label>
           <label title="Paint layers: Normal paints on top; Behind paints only where nothing is drawn yet (under the drawing); Inside paints only over what is already drawn. On vector layers, Behind puts new lines under the others.">Brush mode
             <select id="brushMode"><option value="normal">Normal</option><option value="behind">Paint behind</option><option value="inside">Paint inside (over the drawing only)</option></select></label>
           <label title="On vector layers: what the eraser takes away from the shapes it touches. On paint layers it always rubs out pixels.">Eraser on vector layers
@@ -1355,25 +1355,6 @@
         <button type="button" id="closeDiscard"><b>Close without saving</b><span>The app keeps this work and offers it back next time</span></button>
         <button type="button" id="closeCancel" class="cd-cancel">Keep working</button>
       </div>
-    </form>
-  </dialog>
-
-  <dialog id="proDialog" class="pro-dialog" aria-labelledby="proTitle">
-    <form method="dialog">
-      <img src="icons/logo.svg" alt="" width="56" height="56">
-      <h3 id="proTitle">Animation: full version</h3>
-      <p id="proWhy"></p>
-      <ul id="proList"></ul>
-      <p class="pro-once" id="proOnce">One payment, yours for good. No subscription and no ads.</p>
-      <p id="proCode" class="pro-code" hidden>This computer's code: <b id="proCodeText"></b> <button type="button" id="proCodeCopy" title="Copy the code, to send it to the seller">Copy</button><br><small>A licence key is made for one computer. Send this code when you buy, and you get the key for it.</small></p>
-      <textarea id="proKey" rows="3" hidden placeholder="Paste your licence key here (ANIM-…)" aria-label="Licence key" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
-      <button type="button" id="proBuy" class="primary">Unlock the full version</button>
-      <button type="button" id="proAlt" hidden>Go on with the free version</button>
-      <p id="proState" role="status"></p>
-      <menu>
-        <button type="button" id="proRestore" title="Bought it before, or on another device? Google Play is asked again.">Restore purchase</button>
-        <button value="cancel">Not now</button>
-      </menu>
     </form>
   </dialog>
 

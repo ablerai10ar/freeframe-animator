@@ -111,7 +111,7 @@
     profile: '',      // new vector lines: how the width changes along them
     pencilMode: 'smooth', lockFill: false, wandTol: 24,
     ends: 'auto', // how a natural line begins and ends: 'auto' (soft for a finger, pointed for a mouse or pen), 'pointed', 'soft', 'blunt'
-    natural: true, tipSoft: 0, // brush: finger and mouse lines get thick and thin like a pen's; a soft edge
+    natural: false, tipSoft: 0, // brush: simulated pressure (off unless asked for: a mouse or finger line then gets thick and thin as if pressed); a soft edge
     tipRound: 1, tipAngle: 0, texture: 'none', // paint layers: the brush tip and paper texture
     decoMode: 'symmetry', decoCopies: 6, decoMirror: true, decoGap: 40, decoShape: 'square', decoLeaf: '#22c55e', decoLen: 600,
     taper: [0, 0],   // new vector lines: share of the length that narrows at the start / end
@@ -3188,7 +3188,6 @@
     if (layer.tweens.some(t => t.start <= f1 && tweenSpanEnd(t) >= f0)) return say('These frames have a tween: convert it to frames first');
     const cels = layer.cels.slice(f0, f1 + 1);
     if (!cels.some(Boolean)) return say('These frames are empty: draw on them first');
-    if (!layerRoom()) return false;
     const n = cels.length, symLayer = makeLayer('Layer 1');
     if (isVector(layer)) symLayer.vector = true;
     symLayer.cels = cels;
@@ -3924,7 +3923,7 @@
     const l = curLayer();
     if (!l || !l.inst) return;
     if (!state.sounds.length) { setStatus('Add a sound first (the ♪ Sound button under the timeline), then lip sync to it'); return; }
-    if (!full() && !l.inst.keys.some(k => k.sf != null)) { askPro('lip').then(v => { if (v) $('ipLip').click(); }); return; }
+    
     const n = symFrames(l.inst.sym);
     $('lipSound').innerHTML = '';
     state.sounds.forEach((snd, i) => { const o = document.createElement('option'); o.value = i; o.textContent = `${snd.name} (from frame ${snd.start + 1})`; $('lipSound').appendChild(o); });
@@ -5880,7 +5879,6 @@
       setStatus(`Pasted "${fresh[0] ? fresh[0].name : ''}" into the Library${fresh.length > 1 ? ` (with ${fresh.length - 1} symbol${fresh.length > 2 ? 's' : ''} inside it)` : ''}`);
       return;
     }
-    if (!layerRoom(parsed.scenes[0].d.layers.filter(l => l.type !== 'folder').length)) return;
     const layers = parsed.scenes[0].d.layers, { fresh, fix } = clipSymbols(clip, parsed, true);
     fresh.forEach(x => { x.id = symSeq++; });
     fix(layers);
@@ -6166,7 +6164,6 @@
     if (!l) return;
     const inside = x => { for (let p = x; p; p = p.folder) if (p === l) return true; return false; };
     const group = state.layers.filter(inside); // in list order: a folder comes after its layers
-    if (!layerRoom(group.filter(x => x.type !== 'folder').length)) return;
     const copies = group.map(x => cloneLayer(x, x === l ? `${l.name} copy` : x.name));
     layerEdit(l.type === 'folder' ? 'Duplicate folder' : 'Duplicate layer', () => {
       const at = state.layers.indexOf(l) + 1;
@@ -12221,8 +12218,7 @@
     return [bottom, top];
   }
 
-  function addLayer() { // false: the free version has no room for more
-    if (!layerRoom()) return false;
+  function addLayer() {
     const layer = makeLayer();
     layerEdit('New layer', () => {
       const cur = curLayer();
@@ -14232,9 +14228,6 @@
     let scale = S.size === 'w' ? (+S.width || P.cw) / P.cw : (+S.size || 1);
     const max = P.fmt === 'video' ? 4096 : 8192;
     P.fitted = scale > Math.min(max / P.cw, max / P.ch);
-    const free = FREE_SIZE / Math.max(P.cw, P.ch);
-    P.limited = !full() && scale > free * 1.0001 && !/^(svg|svgframes|lottie)$/.test(P.fmt); // the free version: up to Full HD
-    if (P.limited) scale = free;
     scale = Math.max(0.01, Math.min(scale, max / P.cw, max / P.ch));
     P.scale = scale;
     P.w = Math.max(1, Math.round(P.cw * scale));
@@ -15358,12 +15351,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   async function runExport() {
     if (exporting) return;
     readExportForm();
-    let P = exportPlan();
-    if (P.limited) {
-      const v = await askPro('size', `Export at ${P.w}×${P.h}, free`);
-      if (!v) return;
-      P = exportPlan();
-    }
+    const P = exportPlan();
     exporting = true;
     $('btnExport').disabled = true;
     readyFile = null;
@@ -15439,7 +15427,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (fmt === 'sheet') t += ' All frames in one PNG, and a JSON file saying where each frame is (for games).';
     if ((P.sym || P.layer) && (fmt === 'video' || fmt === 'html')) t += ' Sound is only added when exporting whole scenes.';
     if (P.parts.length > 1) t += ` The ${P.parts.length} scenes play one after another.`;
-    if (P.limited) t += ` The full version makes bigger files, up to 4K.`;
     const info = $('exInfo'), seq = ++infoSeq;
     info.textContent = t;
     if (fmt !== 'video') return;
@@ -15488,7 +15475,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     else if (t === 'select' && isLasso()) setSelMode(selSet.shape);
     if (pen && t !== 'pen') finishPen(false);
     if (t === 'camera' && editing) { setStatus('The camera belongs to the main timeline. Click Done to leave the symbol first.'); return; }
-    if (((t === 'camera' && !state.camera.length) || (t === 'bone' && !hasBones())) && !full()) { askPro(t).then(v => { if (v) setTool(t); }); return; }
+    
     const painting = ['brush', 'eraser', 'pencil', 'deco'].includes(t);
     if (t !== 'select') {
       if (sel) { // switching from a selection to a brush or the eraser: they only paint inside it
@@ -15776,7 +15763,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   const myBrushes = () => { try { return JSON.parse(localStorage.getItem(BRUSH_KEY)) || []; } catch (err) { return []; } };
   function brushPreview(b) {
     const c2 = makeCanvas(128, 44), g = c2.getContext('2d');
-    const pts = Array.from({ length: 9 }, (_, i) => [10 + i * 13.5, 22 + Math.sin(i / 8 * Math.PI * 2) * 9, b.natural ? 0.2 + 0.8 * Math.sin(i / 8 * Math.PI) : b.pressure ? 0.5 + 0.5 * Math.sin(i / 8 * Math.PI) : 1]);
+    const pts = Array.from({ length: 9 }, (_, i) => [10 + i * 13.5, 22 + Math.sin(i / 8 * Math.PI * 2) * 9, b.pressure ? 0.5 + 0.5 * Math.sin(i / 8 * Math.PI) : 1]);
     const sh = { pts, color: '#111827', size: Math.min(16, b.size * 1.4), alpha: b.alpha, closed: false, smooth: true, line: true, fill: null, ...(b.style !== 'solid' ? { style: b.style } : {}), ...(b.taper[0] || b.taper[1] ? { taper: b.taper } : {}), ...(b.profile ? { profile: b.profile } : {}), ...(b.cap !== 'round' ? { cap: b.cap } : {}) };
     if (b.tipSoft || (b.tipRound || 1) < 0.99 || (b.texture && b.texture !== 'none')) { // a paint-layer brush: stamps through the texture
       const w = Math.min(16, b.size * 1.2), P = flattenPts(sh);
@@ -15811,7 +15798,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const set = (id, v, ev) => { $(id).value = v; $(id).dispatchEvent(new Event(ev)); };
     set('size', b.size, 'input'); set('alpha', Math.round(b.alpha * 100), 'input'); set('smoothing', Math.round(b.smoothing * 100), 'input');
     $('pressure').checked = !!b.pressure; $('pressure').dispatchEvent(new Event('change'));
-    $('natural').checked = !!b.natural; $('natural').dispatchEvent(new Event('change')); set('tipSoft', Math.round((b.tipSoft || 0) * 100), 'input');
+    set('tipSoft', Math.round((b.tipSoft || 0) * 100), 'input');
     set('lineStyle', b.style, 'change'); set('taperA', Math.round(b.taper[0] * 100), 'input'); set('taperB', Math.round(b.taper[1] * 100), 'input');
     set('lineProfile', b.profile || '', 'change'); set('lineCap', b.cap || 'round', 'change');
     set('tipRound', Math.round((b.tipRound || 1) * 100), 'input'); set('tipAngle', b.tipAngle || 0, 'change'); set('brushTexture', b.texture || 'none', 'change');
@@ -15845,7 +15832,15 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   });
   $('pressure').addEventListener('change', e => { state.pressure = e.target.checked; });
   $('lineEnds').addEventListener('change', e => { state.ends = ['pointed', 'soft', 'blunt'].includes(e.target.value) ? e.target.value : 'auto'; });
-  $('natural').addEventListener('change', e => { state.natural = e.target.checked; });
+  // Simulated pressure used to be on for everyone and was remembered so. It is now off unless you switch it on:
+  // what an earlier version remembered is not brought back (once; your own choice from now on is kept).
+  const SIM_KEY = 'freeframe-sim-pressure';
+  let simOld = false; try { simOld = !localStorage.getItem(SIM_KEY); } catch (err) { /* private mode */ }
+  $('natural').addEventListener('change', e => {
+    if (simOld && !e.isTrusted && performance.now() < 8000) e.target.checked = false;
+    state.natural = e.target.checked;
+  });
+  setTimeout(() => { simOld = false; try { localStorage.setItem(SIM_KEY, '1'); } catch (err) { /* private mode */ } }, 8000);
   $('tipSoft').addEventListener('input', e => { state.tipSoft = Math.max(0, Math.min(1, +e.target.value / 100)); $('tipSoftVal').textContent = e.target.value; });
   // The brush is as you left it the next time
   const BRUSH_NOW = 'freeframe-brush-now', NOW_IDS = ['size', 'alpha', 'smoothing', 'pressure', 'natural', 'tipSoft', 'tipRound', 'tipAngle', 'brushTexture'];
@@ -16021,7 +16016,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const clickIt = id => () => { const b = $(id); if (b && !b.disabled) b.click(); };
     const commands = {
       new: clickIt('btnNew'), open: openAny, save: () => saveProject(), 'save-as': () => saveProject(true),
-      export: () => openExport(), prefs: () => openPrefs(), document: () => openDoc(), shortcuts: () => openKeys(), tour: () => startTour(), license: () => openLicence(), sample: id => openSample(id), manual: () => openManual(), 'export-video': () => openExport('video'), 'export-gif': () => openExport('gif'),
+      export: () => openExport(), prefs: () => openPrefs(), document: () => openDoc(), shortcuts: () => openKeys(), tour: () => startTour(), sample: id => openSample(id), manual: () => openManual(), 'export-video': () => openExport('video'), 'export-gif': () => openExport('gif'),
       'export-webp': () => openExport('webp'), 'export-html': () => openExport('html'), 'export-svg': () => openExport('svg'), 'export-lottie': () => openExport('lottie'),
       find: () => openFind(), 'publish-settings': () => openPublish(), publish: () => publishNow(), 'test-movie': () => testMovie(), 'copy-layers': () => copyLayers(), 'paste-layers': () => pasteLayers(), 'save-template': () => { fillNewDefaults(); $('newDialog').showModal(); $('newSaveTpl').click(); },
       'export-png': () => openExport('png'), 'export-frames': () => openExport('frames'),
@@ -16952,7 +16947,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     item('Manual (F1)', openManual);
     item('Keyboard shortcuts…', openKeys);
     SAMPLES.forEach(S => item(`Sample: ${S.name}`, () => openSample(S.id)));
-    fullItem().forEach(([t, fn]) => item(t, fn));
     item('Report a problem…', openReport);
     item('Privacy', openPrivacy);
     document.body.appendChild(pop);
@@ -16970,139 +16964,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!seen && !simpleWanted() && !/[?&]selftest\b/.test(location.search) && !document.querySelector('dialog[open]')) startTour();
   }, 900);
 
-  // ---------- The full version (Android): one purchase through Google Play ----------
-  // Free: every drawing tool, sound, all export formats, no watermark and no ads. The full version adds what
-  // PRO lists. What an animation already has always keeps working, so nothing made elsewhere is ever locked.
-  // The Android app has the limits until it is unlocked, and the web version is a demo with the same limits
-  // and smaller exports. The computer app, and the page opened as a file or from this computer, have everything.
-  // The app is free: every feature for everyone, on computers, phones and the web. Nothing below asks for
-  // money or a key while PAID is false. (true would bring back the licence key on computers, the one-time
-  // purchase on Android and the limits of the web demo; the Android purchase code was taken out with it.)
-  const PAID = false;
-  const DEMO = PAID && !desk && !nativeApp && /^https?:$/.test(location.protocol) && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
-  const STORE_URL = ''; // the app's page on Google Play, once it is there; until then the demo says it is coming
-  const FREE_LAYERS = 4, FREE_SIZE = DEMO ? 1280 : 1920, freeName = DEMO ? 'demo' : 'free version';
-  const PRO = {
-    layers: ['Unlimited layers', `The ${freeName} has up to ${FREE_LAYERS} layers.`],
-    camera: ['Camera: pan, zoom and turn the view', 'The camera is part of the full version.'],
-    bone: ['Bones to pose characters', 'Bones are part of the full version.'],
-    lip: ['Automatic lip sync', 'Lip sync is part of the full version.'],
-    size: ['Export up to 4K', `The ${freeName} exports up to ${FREE_SIZE} pixels (${DEMO ? 'HD' : 'Full HD'}), without a watermark.`],
-  };
-  const FULL_KEY = 'freeframe-full'; // Google Play's last answer, so the app starts right away with the full version
-  const shop = { owned: false, pending: false, price: '', error: '' };
-  try { shop.owned = localStorage.getItem(FULL_KEY) === '1'; } catch (err) { /* asked again below */ }
-  // The computer app: the full version with a licence key (desktop/main.js checks it), else the free version
-  const BUY_URL = ''; // the page where a licence for the computer app is sold: the Buy button then shows
-  let deskLic = { ok: false, name: '' };
-  const readLicence = () => { try { deskLic = (desk && desk.license && desk.license()) || { ok: false, name: '' }; } catch (err) { deskLic = { ok: false, name: '' }; } return deskLic; };
-  readLicence();
-  const full = () => !PAID || (!DEMO && (desk ? deskLic.ok : !onAndroid || shop.owned));
-  const store = () => nativePlugin('AnimationStore');
-  function takeShop(r) {
-    if (!r) return;
-    const was = shop.owned;
-    shop.owned = !!r.owned; shop.pending = !!r.pending; shop.price = r.price || shop.price; shop.error = r.error || '';
-    try { localStorage.setItem(FULL_KEY, shop.owned ? '1' : '0'); } catch (err) { /* asked again next time */ }
-    if (shop.owned && !was) { toast('Full version unlocked. Thank you!', 3000); setStatus('The full version is unlocked. Thank you!'); }
-    showShop();
-    if (shop.owned && proDone) proDone('full');
-  }
-  const SHOP_SAYS = {
-    offline: 'Google Play can\'t be reached. Check your connection and try again.', noplay: 'Buying needs Google Play, and this device has none or is not signed in to it.',
-    noproduct: 'The full version can\'t be bought here yet. Please try again later.', failed: 'Google Play could not finish this. You can try again.', cancelled: '',
-  };
-  let proDone = null, shopBusy = false, demoTag = null;
-  function showShop(text) {
-    if (desk) { // the computer app: a licence key instead of Google Play
-      $('proKey').hidden = false; $('proKey').disabled = shopBusy;
-      $('proCode').hidden = !deskLic.code; $('proCodeText').textContent = deskLic.code || '';
-      $('proRestore').hidden = !BUY_URL; $('proRestore').textContent = 'Buy a licence…'; $('proRestore').title = 'Opens the page where the licence is sold';
-      $('proBuy').disabled = shopBusy; $('proBuy').textContent = 'Unlock with this key';
-      $('proState').textContent = text || '';
-      return;
-    }
-    if (DEMO) {
-      $('proRestore').hidden = true; $('proDialog').querySelector('menu button[value=cancel]').textContent = 'Close'; $('proBuy').hidden = !STORE_URL; $('proBuy').textContent = 'Get it on Google Play';
-      $('proState').textContent = (STORE_URL ? '' : 'The Android app is coming to Google Play. ') + 'You can take your animations with you: back them up here, then restore them in the app.';
-      return;
-    }
-    $('proState').textContent = text != null ? text : shop.pending ? 'Your payment is on its way. The full version unlocks by itself when Google Play has received it.' : SHOP_SAYS[shop.error] || '';
-    $('proBuy').disabled = shopBusy || shop.pending;
-    $('proBuy').textContent = shop.pending ? 'Waiting for the payment…' : shop.price ? `Unlock for ${shop.price}` : 'Unlock the full version';
-    $('proRestore').disabled = shopBusy;
-  }
-  // Shows what the full version has. Resolves to 'full' (unlocked), 'alt' (the free way, if there is one) or null.
-  function askPro(why, alt) {
-    if (full()) return Promise.resolve('full');
-    if (proDone) proDone(null);
-    $('proWhy').textContent = why ? PRO[why][1] : `This is the ${freeName}.`;
-    $('proOnce').textContent = DEMO ? 'The full version is an Android app: one payment, no subscription and no ads.' : 'One payment, yours for good. No subscription and no ads.';
-    $('proList').innerHTML = Object.keys(PRO).map(k => `<li${k === why ? ' class="on"' : ''}>${escHtml(PRO[k][0])}</li>`).join('');
-    $('proAlt').hidden = !alt; $('proAlt').textContent = alt || '';
-    shop.error = ''; shopBusy = false; showShop();
-    $('proDialog').showModal();
-    if (desk) { $('proKey').value = ''; $('proKey').focus(); }
-    else if (!DEMO) store().status({}).then(takeShop).catch(() => {}); // the price, and whether it was bought on another device
-    return new Promise(res => { proDone = v => { proDone = null; if ($('proDialog').open) $('proDialog').close(); res(v); }; });
-  }
-  async function shopDo(fn, text) {
-    shopBusy = true; showShop(text);
-    let r = null;
-    try { r = await fn(); } catch (err) { noteError('store: ' + (err && err.message || err)); r = { ...shop, error: 'failed' }; }
-    shopBusy = false; takeShop(r);
-    return r;
-  }
-  async function deskUnlock() {
-    const key = $('proKey').value.trim();
-    if (shopBusy) return;
-    if (!key) { showShop('Paste your licence key in the box first.'); $('proKey').focus(); return; }
-    shopBusy = true; showShop('Checking the key…');
-    let r = null;
-    try { r = await desk.enterLicense(key); } catch (err) { noteError('licence: ' + (err && err.message || err)); }
-    shopBusy = false;
-    if (r && r.ok) {
-      deskLic = r; showShop('');
-      toast('Full version unlocked. Thank you!', 3000); setStatus(`The full version is unlocked${r.name ? ', licensed to ' + r.name : ''}. Thank you!`);
-      if (proDone) proDone('full');
-    } else {
-      showShop(r && r.why === 'computer' ? 'This key was made for another computer. Send the seller this computer\'s code (above) for a key that works here.' : 'This key is not valid. Copy the whole key, from ANIM- to its last letter.');
-      $('proKey').focus();
-    }
-  }
-  $('proCodeCopy').onclick = async () => {
-    try { await navigator.clipboard.writeText(deskLic.code || ''); } catch (err) { const s = getSelection(), g = document.createRange(); g.selectNodeContents($('proCodeText')); s.removeAllRanges(); s.addRange(g); document.execCommand('copy'); }
-    $('proCodeCopy').textContent = 'Copied'; setTimeout(() => { $('proCodeCopy').textContent = 'Copy'; }, 1500);
-  };
-  $('proKey').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); deskUnlock(); } });
-  function openLicence() {
-    if (document.querySelector('dialog[open]')) return;
-    if (!PAID) sayBox('Animation is free: every feature is included, and no key is needed.');
-    else if (full()) sayBox(`You have the full version${deskLic.name ? ', licensed to ' + deskLic.name : ''}. Thank you!`); else askPro();
-  }
-  $('proBuy').onclick = () => (desk ? deskUnlock() : DEMO ? openLink(STORE_URL) : shopDo(() => store().buy(), 'Opening Google Play…'));
-  $('proRestore').onclick = async () => { if (desk) { openLink(BUY_URL); return; } await shopDo(() => store().status({}), 'Asking Google Play…'); if (!shop.owned && !shop.error && !shop.pending) showShop('This Google account has not bought the full version. If you used another account, switch to it in the Google Play app.'); };
-  $('proAlt').onclick = () => proDone && proDone('alt');
-  $('proDialog').addEventListener('close', () => { if (proDone && !$('proDialog').open) proDone(null); }); // (the event comes late: it may be open again)
-  if (PAID && onAndroid) {
-    const S = store();
-    try { S.addListener('change', r => { if (r && r.event && SHOP_SAYS[r.event] != null) r = { ...r, error: r.event }; takeShop(r); }); } catch (err) { noteError('store: ' + err.message); }
-    S.status({}).then(takeShop).catch(() => {});
-  }
-  // Room for n more layers? Folders don't count, and layers inside a symbol don't either.
-  function layerRoom(n = 1) {
-    if (full() || editing || state.layers.filter(l => l.type !== 'folder').length + n <= FREE_LAYERS) return true;
-    askPro('layers');
-    return false;
-  }
-  // the web demo says what it is, next to the name and on My animations; a tap tells the rest
-  if (DEMO) {
-    const tag = () => { const b = document.createElement('button'); b.type = 'button'; b.className = 'demo-tag'; b.textContent = 'Demo'; b.title = 'This is the demo: see what the full version has'; b.onclick = () => askPro(); return b; };
-    document.querySelector('header .brand').after(tag());
-    demoTag = tag;
-  }
-  const fullItem = () => (!PAID ? [] : desk ? [[deskLic.ok ? 'Licence ✓' : 'Enter a licence key…', () => openLicence()]] : DEMO ? [['The full version…', () => askPro()]] : !onAndroid ? [] : shop.owned ? [['Full version ✓', () => toast('You have the full version. Thank you!', 2400)]] : [['Get the full version…', () => askPro()]]);
-
   // ---------- Privacy, and reporting a problem ----------
   function openPrivacy() {
     if (document.querySelector('dialog[open]')) return;
@@ -17113,7 +16974,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   const SUPPORT_EMAIL = ''; // fill in the address for problem reports: the Email button then shows
   const SUPPORT_PAGE = 'https://github.com/ablerai10ar/freeframe-animator/issues/new';
   function reportDetails() {
-    const mem = memoryUse(), where = desk ? 'computer app' + (!PAID ? '' : deskLic.ok ? ', full version' : ', free version') : onAndroid ? 'Android app' + (!PAID ? '' : shop.owned ? ', full version' : ', free version') : nativeApp ? 'iOS app' : DEMO ? 'web demo' : 'web page';
+    const mem = memoryUse(), where = desk ? 'computer app' : onAndroid ? 'Android app' : nativeApp ? 'iOS app' : 'web page';
     return [`App: Animation ${APP_VERSION} (${where}${simpleOn ? ', Simple mode' : ''})`, `Device: ${navigator.userAgent}`,
       `Screen: ${innerWidth}×${innerHeight} at ${devicePixelRatio}×`, `Project: ${state.w}×${state.h}, ${state.fps} fps, ${state.frameCount} frames, ${state.layers.length} layers, ${state.sounds.length} sounds`,
       `Memory for drawings: ${Math.round((mem.liveBytes || 0) / 1048576)} MB`, `Recent errors: ${recentErrors.length ? '\n  ' + recentErrors.join('\n  ') : 'none'}`].join('\n');
@@ -17798,7 +17659,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const home = el('div', { id: 'ssHome', class: 'ss-home', hidden: '', role: 'dialog', 'aria-label': 'My animations' },
       '<div class="ss-home-head"><b>My animations</b><span class="ss-gap"></span>' + ico('ssHomeMenu', 'more', 'More') + '</div><div class="ss-home-grid" id="ssHomeGrid"></div><div class="ss-home-note" id="ssHomeNote" hidden></div>');
     document.body.appendChild(home);
-    if (DEMO) home.querySelector('.ss-home-head b').after(demoTag());
     // tools
     SS_TOOLS.forEach(([t]) => {
       $('ssTool-' + t).onclick = () => tapTool('ss-' + t, () => {
@@ -17815,7 +17675,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssMenuBtn').onclick = () => showPop($('ssMenuBtn'), [
       ['My animations', () => showHome()], ['New animation…', () => showNewSheet()], ['Open…', () => $('btnOpen').click()], ['Save', () => $('btnSave').click()], ['Import…', () => $('btnImport').click()],
       ['Export…', () => $('btnExport').click()], ['Settings', () => showSimpleProps()], ['All settings (Properties)', () => openSimpleSettings()],
-      ['Help and samples', () => $('btnHelp').click()], ...fullItem(), ['Full interface', () => setSimple(false)],
+      ['Help and samples', () => $('btnHelp').click()], ['Full interface', () => setSimple(false)],
     ]);
     $('ssUndo').onclick = () => undo();
     $('ssRedo').onclick = () => redo();
@@ -17864,8 +17724,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     onDoubleTap($('ssStrip'), t => !t.closest('button'), () => openTimelineSettings());
     longPress($('ssLayerList'), '.ss-layer', (row, tg) => { const l = state.layers[+row.dataset.l]; if (l && tg && tg.closest && tg.closest('.ss-eye')) { toggleSee(l); refresh(); } else layerMenu(+row.dataset.l, row); });
     $('ssFps').onclick = () => speedMenu($('ssFps'));
-    $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Back up all animations', () => backUpAll()], ['Restore from a backup…', () => $('backupInput').click()], ['Recently deleted…', () => showBin()], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Preferences…', () => $('btnPrefs').click()], ...fullItem(), ['Report a problem…', () => openReport()], ['Privacy', () => openPrivacy()], ['Full interface', () => { hideHome(); setSimple(false); }]]);
-    $('ssHomeGrid').addEventListener('click', e => {
+    $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Back up all animations', () => backUpAll()], ['Restore from a backup…', () => $('backupInput').click()], ['Recently deleted…', () => showBin()], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Preferences…', () => $('btnPrefs').click()], ['Report a problem…', () => openReport()], ['Privacy', () => openPrivacy()], ['Full interface', () => { hideHome(); setSimple(false); }]]);
+    // a tile plays while it is pressed and held (under a mouse it plays by hovering: see the styles)
+  { const letGo = () => document.querySelectorAll('#ssHomeGrid .ss-tile.held').forEach(t => t.classList.remove('held'));
+    $('ssHomeGrid').addEventListener('pointerdown', e => { letGo(); const t = e.target.closest('.ss-tile'); if (t && !e.target.closest('.ss-tile-more')) t.classList.add('held'); });
+    ['pointerup', 'pointercancel', 'pointerleave', 'scroll'].forEach(n => $('ssHomeGrid').addEventListener(n, letGo, true));
+    window.addEventListener('blur', letGo); }
+  $('ssHomeGrid').addEventListener('click', e => {
       if (longFired) { longFired = false; return; }
       const more = e.target.closest('.ss-tile-more'); if (more) { tileMenu(more.closest('.ss-tile').dataset.id, more); return; }
       const t = e.target.closest('.ss-tile, .ss-welcome-go button'); if (!t) return;
@@ -18237,7 +18102,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       return true;
     }
     if (editing) { toast('Leave the symbol first (Done)', 2200); return false; }
-    if (!layerRoom()) return false;
     const layer = makeLayer('Background');
     layer.cels = new Array(state.frameCount).fill(cel || makeCanvas());
     commit({
@@ -18285,10 +18149,10 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   function showBrushPanel(tool) {
     const p = $('ssPop');
     const slider = (id, label, min, max) => `<label class="ss-slider"><span>${label}</span><input type="range" min="${min}" max="${max}" data-for="${id}" value="${$(id).value}"><b>${$(id).value}</b></label>`;
-    const isNow = b => b.size === +$('size').value && Math.round(b.alpha * 100) === +$('alpha').value && (b.texture || 'none') === state.texture && (b.tipSoft || 0) === state.tipSoft && (b.tipRound || 1) === state.tipRound && !!b.natural === !!state.natural && (b.profile || '') === (state.profile || '') && b.style === (state.lineStyle || 'solid');
+    const isNow = b => b.size === +$('size').value && Math.round(b.alpha * 100) === +$('alpha').value && (b.texture || 'none') === state.texture && (b.tipSoft || 0) === state.tipSoft && (b.tipRound || 1) === state.tipRound && (b.profile || '') === (state.profile || '') && b.style === (state.lineStyle || 'solid');
     const all = BRUSHES.concat(myBrushes());
     const brushes = tool === 'eraser' ? '' : `<div class="ss-brushes">${all.map((b, i) => `<button type="button" class="ss-chip ss-brush${isNow(b) ? ' on' : ''}" data-b="${i}"><span>${escHtml(b.name)}</span></button>`).join('')}</div>`;
-    p.innerHTML = `<canvas class="ss-preview" width="260" height="64"></canvas>${brushes}` + slider('size', 'Size', 1, 80) + (tool === 'eraser' ? '' : slider('alpha', 'Opacity', 5, 100) + slider('smoothing', 'Smoothing', 0, 90) + (tool === 'brush' ? `<label class="ss-prop" title="Thick and thin like a pen, also with a finger or a mouse"><span>Natural lines</span><input type="checkbox" class="ss-switch" id="ssNatural"${state.natural ? ' checked' : ''}></label>` +
+    p.innerHTML = `<canvas class="ss-preview" width="260" height="64"></canvas>${brushes}` + slider('size', 'Size', 1, 80) + (tool === 'eraser' ? '' : slider('alpha', 'Opacity', 5, 100) + slider('smoothing', 'Smoothing', 0, 90) + (tool === 'brush' ? `<label class="ss-prop" title="Thick and thin like a pen, also with a finger or a mouse"><span>Simulated pressure</span><input type="checkbox" class="ss-switch" id="ssNatural"${state.natural ? ' checked' : ''}></label>` +
         `<label class="ss-prop" title="How a line begins and ends: softly for a finger, to a point for a mouse or pen"><span>Line ends</span><select id="ssEnds">${[['auto', 'Automatic'], ['pointed', 'Pointed'], ['soft', 'Soft'], ['blunt', 'Full width']].map(([v, n]) => `<option value="${v}"${(state.ends || 'auto') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : '') +
         `<label class="ss-prop" title="With a stylus, pressing harder makes the line thicker. Off: one width"><span>Pen pressure</span><input type="checkbox" class="ss-switch" id="ssPressure"${state.pressure ? ' checked' : ''}></label>`) +
       `<label class="ss-prop" title="A guide the stroke follows"><span>Ruler</span><select id="ssRuler">${[['', 'Off'], ['line', 'Line'], ['circle', 'Circle'], ['box', 'Box'], ['mirror', 'Mirror']].map(([v, n]) => `<option value="${v}"${(ruler.on ? ruler.mode : '') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` +
@@ -18740,6 +18604,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, runAt, resizeRun, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, runAt, resizeRun, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();
