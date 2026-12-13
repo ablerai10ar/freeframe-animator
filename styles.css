@@ -1487,3 +1487,37 @@ body.simple.ss-tl #timelinePanel .tl-resize { top: 0; bottom: auto; }
   #ssBar .ss-ico { min-width: 42px; height: 44px; flex: none; }
   #ssBar .ss-chip { padding: 5px 9px; }
 }
+
+/* ---------- Every dialog: one look (the closing dialog's) ---------- */
+dialog { --dlg-x: 24px; --dlg-y: 22px; padding: var(--dlg-y) var(--dlg-x); border-radius: 16px; border-color: color-mix(in srgb, var(--line) 80%, transparent); box-shadow: 0 24px 70px rgba(0, 0, 0, .5); }
+body.light dialog { box-shadow: 0 24px 70px rgba(20, 30, 60, .28); }
+dialog::backdrop { background: rgba(10, 11, 14, .6); backdrop-filter: blur(3px); }
+body.light dialog::backdrop { background: rgba(40, 46, 60, .45); }
+dialog h3 { font-size: 18px; line-height: 1.2; letter-spacing: -.005em; margin: 0 0 14px; }
+dialog h4 { font-size: 13px; margin: 6px 0 2px; }
+dialog .hint { line-height: 1.45; }
+dialog button { border-radius: 8px; padding: 6px 12px; transition: background-color .12s, border-color .12s, filter .12s; }
+dialog button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+dialog button:focus-visible, dialog select:focus-visible, dialog input:focus-visible, dialog textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+dialog select, dialog input[type=text], dialog input[type=number], dialog input[type=search], dialog textarea { border-radius: 7px; }
+dialog fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px 12px; margin: 2px 0; }
+dialog legend { padding: 0 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+dialog menu button { min-height: 38px; min-width: 88px; padding: 8px 18px; border-radius: 10px; font-weight: 600; }
+/* the buttons at the foot sit on their own band, and stay in view when a long dialog scrolls */
+dialog:not(.manual-dialog, .start-dialog, .test-dialog, .close-dialog, .pro-dialog, .ready-dialog, .privacy-dialog) > form > menu:last-child {
+  position: sticky; bottom: calc(-1 * var(--dlg-y)); z-index: 2;
+  margin: 12px calc(-1 * var(--dlg-x)) calc(-1 * var(--dlg-y)); padding: 14px var(--dlg-x);
+  background: var(--panel2); border-top: 1px solid var(--line);
+}
+.manual-dialog, .start-dialog, .test-dialog, .close-dialog { padding: 0; }
+.say-dialog p { color: var(--text); }
+@media (max-width: 600px) {
+  dialog { --dlg-x: 16px; --dlg-y: 16px; }
+  dialog menu button { flex: 1; }
+}
+dialog input[type=search] { background: var(--panel2); color: var(--text); border: 1px solid var(--line); padding: 7px 10px; font: inherit; }
+
+/* The end of a keyframe is a handle: drag it to make the keyframe longer or shorter */
+#tlGrid.size-hover .cell, #tlGrid.sizing .cell { cursor: ew-resize; }
+.cell.size-hot { box-shadow: inset -3px 0 0 var(--accent); }
+.cell.size-cut { box-shadow: inset 0 0 0 2px #ef4444; }

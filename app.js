@@ -5372,7 +5372,12 @@
     const p = cellPos(c);
     if (p.row < 0) return;
     const pl = state.layers[tlOrder[p.row]], multi = inTlSel(p) && (selInfo().f1 > selInfo().f0 || selInfo().rows.length > 1);
-    if (!e.shiftKey && !e.altKey && !multi && keyDragRange(pl, p.f)) { // Alt+drag still copies the frame
+    const edge = !e.shiftKey && !e.altKey && !multi ? sizeEdge(c, e) : null;
+    if (edge) { // the end of a keyframe: dragging it makes the keyframe longer or shorter
+      tlSel = { a: p, b: { ...p } };
+      tlDrag = { mode: 'size', l: pl, f: p.f, a: edge.a, b: edge.b, to: edge.b, blank: !edge.c };
+      tlGrid.classList.add('sizing');
+    } else if (!e.shiftKey && !e.altKey && !multi && keyDragRange(pl, p.f)) { // Alt+drag still copies the frame
       tlSel = { a: p, b: { ...p } };
       tlDrag = { mode: 'key', from: p, to: p.f, l: pl };
     } else if (inTlSel(p) && !e.shiftKey && (multi || isKey(pl, p.f))) {
@@ -5388,8 +5393,42 @@
     refresh();
     scrubAudio(Math.min(state.frame, state.frameCount - 1));
   });
+  // The last few pixels of a keyframe's (or blank keyframe's) last frame are its handle: drag it right for
+  // more frames, left for fewer. A pen or a finger gets a wider handle than a mouse.
+  function sizeEdge(c, e) {
+    if (!c || c.dataset.l === undefined || c.classList.contains('ghost')) return null;
+    const box = c.getBoundingClientRect(), zone = e.pointerType === 'mouse' ? Math.min(6, box.width * 0.4) : Math.min(11, box.width * 0.48);
+    if (e.clientX < box.right - zone) return null;
+    const l = state.layers[+c.dataset.l], r = runAt(l, +c.dataset.f);
+    return r && r.b === +c.dataset.f && !isLocked(l) ? r : null;
+  }
+  let sizeHot = null;
+  const sizeHover = c => {
+    if (sizeHot === c) return;
+    if (sizeHot) sizeHot.classList.remove('size-hot');
+    sizeHot = c;
+    if (c) c.classList.add('size-hot');
+    tlGrid.classList.toggle('size-hover', !!c);
+  };
+  tlGrid.addEventListener('pointerleave', () => sizeHover(null));
   tlGrid.addEventListener('pointermove', e => {
-    if (!tlDrag) return;
+    if (!tlDrag) { // the handle shows under a mouse or a hovering pen
+      const c = e.pointerType === 'touch' ? null : e.target.closest && e.target.closest('.cell[data-l]');
+      sizeHover(c && sizeEdge(c, e) ? c : null);
+      return;
+    }
+    if (tlDrag.mode === 'size') { // the frame under the pointer becomes the keyframe's last (ones past the end count too)
+      const d = tlDrag, row = tlGrid.querySelector(`.cell[data-l="${state.layers.indexOf(d.l)}"]`), w = row ? row.getBoundingClientRect() : null;
+      if (!w || !w.width) return;
+      const f0 = +row.dataset.f, t = Math.max(d.a, Math.min(tlCount - 1, f0 + Math.floor((e.clientX - w.left) / w.width)));
+      if (t === d.to) return;
+      d.to = t;
+      const i = state.layers.indexOf(d.l), now = t - d.a + 1, was = d.b - d.a + 1;
+      tlGrid.querySelectorAll('.cell.drop, .cell.size-cut').forEach(el => el.classList.remove('drop', 'size-cut'));
+      for (let f = Math.min(t, d.b) + 1; f <= Math.max(t, d.b); f++) { const el = tlGrid.querySelector(`.cell[data-l="${i}"][data-f="${f}"]`); if (el) el.classList.add(t > d.b ? 'drop' : 'size-cut'); }
+      setStatus(now === was ? '' : `Let go: the ${d.blank ? 'blank keyframe' : 'keyframe'} will last ${now} frame${now === 1 ? '' : 's'} (now ${was})`);
+      return;
+    }
     const c = cellAt(e.clientX, e.clientY);
     if (!c) return;
     const p = cellPos(c);
@@ -5422,7 +5461,9 @@
     if (!tlDrag) return;
     const d = tlDrag;
     tlDrag = null;
-    if (d.mode === 'move' && d.df) moveFramesSel(d.df, e.altKey);
+    tlGrid.classList.remove('sizing');
+    if (d.mode === 'size') { if (e.type === 'pointercancel' || d.to === d.b || !resizeRun(d.l, d.f, d.to - d.a + 1)) refresh(); }
+    else if (d.mode === 'move' && d.df) moveFramesSel(d.df, e.altKey);
     else if (d.mode === 'key' && d.to !== d.from.f) moveKeyframe(d.l, d.from.f, d.to, d.from.row);
     else refresh();
   };
@@ -6935,14 +6976,18 @@
     // far: how far such a slip goes at most (a few points on the screen, or a part of the brush width). Only a
     // last moment in which the finger went less far than that is a slip: a line drawn quickly to its end is
     // moving all the time, and is left exactly as it was drawn.
-    const far = Math.max(6 / Math.max(0.2, state.zoom), state.size * 0.4), span = (a, b) => { let d = 0; for (let i = a + 1; i <= b; i++) d += Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y); return d; };
+    // (measured where the finger was, not where the smoothed line had got to: that trails behind and would add to it)
+    const fx = q => (q.fx != null ? q.fx : q.x), fy = q => (q.fy != null ? q.fy : q.y);
+    const far = Math.max(8 / Math.max(0.2, state.zoom), state.size * 0.5), span = (a, b) => { let d = 0; for (let i = a + 1; i <= b; i++) d += Math.hypot(fx(P[i]) - fx(P[i - 1]), fy(P[i]) - fy(P[i - 1])); return d; };
     const n = P.length, tEnd = P[n - 1].t, t0 = P[0].t;
     let b = n - 1, a = 0;
     if (tEnd != null) { let k = n - 1; while (k > 0 && P[k - 1].t != null && tEnd - P[k - 1].t < 45) k--; if (k >= 5 && k < n && span(k - 1, n - 1) < far) b = k - 1; } // k: the first point of the last moment
     if (t0 != null) { let j = 0; while (j < b && P[j + 1].t != null && P[j + 1].t - t0 < 30) j++; if (j > 0 && b - j >= 4 && span(0, j + 1 <= b ? j + 1 : j) < far * 0.7) a = j; } // j: the last point of the first moment
     if (b === n - 1 && a === 0) return P;
     // the slip is dropped: the line ends (and begins) where the finger really was before it slipped
-    return P.slice(a, b + 1);
+    const Q = P.slice(a, b + 1), e = Q[Q.length - 1];
+    if (b < n - 1 && e.fx != null && Math.hypot(e.fx - e.x, e.fy - e.y) > 0.5) Q.push({ ...e, x: e.fx, y: e.fy }); // a smoothed line is taken up to where the finger was
+    return Q;
   }
   // The finished line of a finger, evened out: each point moves towards the middle of its two neighbours, twice.
   // Small wobbles go; the shape of the line, its ends, its corners (a sharp turn stays a turn) do not.
@@ -7389,7 +7434,7 @@
         if (stroke.byHand) { const h = handPressure(raw, ev); stroke.len += Math.hypot(raw.x - stroke.last.x, raw.y - stroke.last.y) * (1 - k); raw.p = h * runIn(stroke.len); raw.h = h; raw.t = ev.timeStamp; }
         const a = stroke.last;
         const p = k ? { x: a.x + (raw.x - a.x) * (1 - k), y: a.y + (raw.y - a.y) * (1 - k), p: a.p + (raw.p - a.p) * (1 - k) } : raw;
-        if (stroke.byHand && p !== raw) { p.h = a.h != null ? a.h + (raw.h - a.h) * (1 - k) : raw.h; p.t = raw.t; } // (the hand's own thick and thin, and when: the finished line is shaped from these)
+        if (stroke.byHand && p !== raw) { p.h = a.h != null ? a.h + (raw.h - a.h) * (1 - k) : raw.h; p.t = raw.t; p.fx = raw.x; p.fy = raw.y; } // (the hand's own thick and thin, and when: the finished line is shaped from these)
         if (rulerFor(stroke.tool)) { Object.assign(raw, rulerSnap(raw)); if (p !== raw) Object.assign(p, rulerSnap(p)); } // and stays on it
         if (stroke.tool === 'brush' || stroke.tool === 'eraser') strokeTo(p); else { segment(a, p); stroke.last = p; stroke.pts.push(p); }
         stroke.raw = raw;
@@ -11602,11 +11647,10 @@
   }
   function keyframesSel(blank) {
     const { layers, f0, f1 } = selInfo(), skipped = [], single = f0 === f1 && layers.length === 1, l0 = layers[0], what = blank ? 'blank keyframe' : 'keyframe';
-    if (f0 >= state.frameCount) { setStatus(`The animation ends at frame ${state.frameCount}. Press F5 here to add frames first.`); return false; }
     // on a keyframe, the next frame gets the new one (F6 on a blank keyframe fills it with the drawing before)
-    const starts = single && !tweenAt(l0, f0) && (isKey(l0, f0) || ((f0 === 0 || isBlankKey(l0, f0)) && !l0.cels[f0] && (blank || !l0.cels.slice(0, f0).some(Boolean))));
+    const starts = single && f0 < state.frameCount && !tweenAt(l0, f0) && (isKey(l0, f0) || ((f0 === 0 || isBlankKey(l0, f0)) && !l0.cels[f0] && (blank || !l0.cels.slice(0, f0).some(Boolean))));
     const at = starts ? f0 + 1 : f0;
-    if (starts && at >= state.frameCount) { setStatus('This is the last frame. Press F5 to add frames, then add the keyframe.'); return false; }
+    if (at >= state.frameCount) return keyPastEnd(layers, at, blank, starts); // where there are no frames yet: the animation grows to it
     const ok = frameEdit('Insert ' + what, () => {
       let any = false;
       editableLayers(layers, skipped).forEach(l => {
@@ -11617,6 +11661,84 @@
     if (ok && starts) { state.frame = at; tlSel = null; refresh(); }
     if (!ok && !skipped.length) setStatus(starts ? `Frame ${at + 1} is already a keyframe. Press F5 to add frames between them.` : `There is already a keyframe here`);
     else if (skipped.length) setStatus(skipped.join('; '));
+    return ok;
+  }
+  // F6 / F7 on a frame past the end of the animation (frame `at`): no frames need adding first. On each
+  // selected layer what it showed last goes on up to the new keyframe, and the animation becomes that long.
+  function keyPastEnd(layers, at, blank, moved) {
+    const skipped = [], what = blank ? 'blank keyframe' : 'keyframe';
+    let any = false;
+    const ok = frameEdit('Insert ' + what, () => {
+      editableLayers(layers, skipped).forEach(l => {
+        if (l.inst || l.skin) { skipped.push(`"${l.name}" holds a symbol copy or bones: F5 makes it longer`); return; }
+        const end = layerEnd(l), last = end >= 0 && !tweenAt(l, end) ? l.cels[end] || null : null;
+        grow(l, at + 1);
+        if (last) for (let f = end + 1; f < at; f++) l.cels[f] = last;
+        state.frameCount = Math.max(state.frameCount, at + 1); // (frameEdit sets the real length afterwards)
+        if (blank || !l.cels.some(Boolean)) {
+          l.cels[at] = null;
+          if (!l.cels[at - 1]) markBlank(l, at);
+          l.tail = Math.max(l.tail == null ? -1 : l.tail, at);
+        } else {
+          if (!last) l.tail = Math.max(l.tail == null ? -1 : l.tail, at); // the empty frames before it stay empty
+          if (!keyOnLayer(l, at, false)) return;
+        }
+        any = true;
+      });
+      if (!any) return false;
+      state.frame = at;
+      return at + 1;
+    });
+    if (ok) {
+      if (moved) tlSel = null;
+      refresh();
+      setStatus(`${blank ? 'Blank keyframe' : 'Keyframe'} at frame ${at + 1}. The animation is now ${state.frameCount} frames long.`);
+    } else if (skipped.length) setStatus(skipped.join('; '));
+    return ok;
+  }
+  // The frames of one keyframe or blank keyframe: its first frame a, its last b, and its drawing c (null: empty).
+  function runAt(l, f) {
+    if (!l || l.type === 'folder' || l.inst || l.skin || f < 0 || f >= state.frameCount || tweenAt(l, f)) return null;
+    const c = l.cels[f] || null;
+    let a = f, b = f;
+    if (c) {
+      while (a > 0 && l.cels[a - 1] === c && !tweenAt(l, a - 1)) a--;
+      while (b + 1 < state.frameCount && l.cels[b + 1] === c && !tweenAt(l, b + 1)) b++;
+    } else {
+      while (a > 0 && !isBlankKey(l, a) && emptyAt(l, a - 1)) a--;
+      b = blankEnd(l, f);
+    }
+    return { a, b, c };
+  }
+  // Make the keyframe (or blank keyframe) that frame f belongs to last `len` frames: frames are added to or
+  // taken from its end, and what comes after it on this layer moves along. Other layers stay as they are.
+  function resizeRun(l, f, len) {
+    const r = runAt(l, f);
+    if (!r) return false;
+    if (isLocked(l)) { setStatus(`"${l.name}" is locked`); return false; }
+    const was = r.b - r.a + 1, now = Math.max(1, Math.round(len)), k = now - was, what = r.c ? 'keyframe' : 'blank keyframe', count = state.frameCount;
+    if (!k) return false;
+    const ok = frameEdit((k > 0 ? 'Lengthen ' : 'Shorten ') + what, () => {
+      if (k > 0) {
+        const at = r.b + 1, next = marked(l, at); // (the blank keyframe after it starts k frames later)
+        insertOnLayer(l, at, k, r.c);
+        if (next) l.bk = l.bk.filter(x => x !== at).concat(at + k).sort((x, y) => x - y);
+        if (!r.c) l.tail = Math.max(l.tail == null ? -1 : l.tail, r.b + k);
+      } else {
+        const at = r.b + k + 1;
+        l.cels.splice(at, -k);
+        shiftLayer(l, at, k);
+      }
+      state.frame = r.a + now - 1;
+      return k > 0 ? 1 : { exact: Math.max(1, count + k) }; // never shorter than the longest layer
+    });
+    if (ok) {
+      const row = tlOrder.indexOf(state.layers.indexOf(l));
+      state.frame = Math.min(state.frame, state.frameCount - 1);
+      if (row >= 0) tlSel = { a: { row, f: state.frame }, b: { row, f: state.frame } };
+      refresh();
+      setStatus(`${r.c ? 'Keyframe' : 'Blank keyframe'} ${r.a + 1} now lasts ${now} frame${now === 1 ? '' : 's'} (was ${was})`);
+    }
     return ok;
   }
 
@@ -18618,6 +18740,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, askPro, readLicence, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, runAt, resizeRun, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();
