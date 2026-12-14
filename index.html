@@ -31,7 +31,7 @@
       <button id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
       <button id="btnRedo" title="Redo (Ctrl+Y)">Redo</button>
     <button id="btnPressure" class="mode-chip" aria-pressed="true" title="Pen pressure. On: pressing harder with a pen draws a thicker line, exactly as the pen reports it. Off: the pen draws the brush size. A mouse and a finger have no pressure."><span>Pen pressure</span><b>On</b></button>
-    <button id="btnObjDraw" class="mode-chip" aria-pressed="false" title="Object drawing. On: each stroke of the brush, pencil, line and shape tools is its own object (on a layer of objects), which the Object tool can pick, move, resize, warp and delete. Off: strokes are paint."><span>Object drawing</span><b>Off</b></button>
+    <button id="btnObjDraw" class="mode-chip" aria-pressed="false" title="Object drawing (J). On: each stroke of the brush, pencil, line and shape tools is its own object (on a layer of objects), which the Move tool (V) can pick, move, resize, warp and delete. Off: strokes are paint."><span>Object drawing</span><b>Off</b></button>
     </div>
     <button id="btnView" class="view-menu" title="Rulers, grid, guides and snapping">View ▾</button>
     <button id="btnHelp" class="view-menu" title="Help: getting-started tour, sample animation, keyboard shortcuts" aria-label="Help">?</button>
@@ -54,7 +54,7 @@
       <button class="tool active" data-tool="brush" title="Brush (B)">✎<small>Brush</small></button>
       <button class="tool" data-tool="pencil" title="Pencil (Shift+N): lines of one width. Pencil mode (Properties): Straighten makes lines, rectangles and ellipses; Smooth evens out curves; Ink keeps exactly what you draw.">✏<small>Pencil</small></button>
       <button class="tool" data-tool="eraser" title="Eraser (E)">⌫<small>Eraser</small></button>
-      <button class="tool" data-tool="object" title="Object: click an object to pick it, Shift+click for more, or drag a box round several. Drag to move, use the box to resize and turn, Delete removes. Picks objects on any layer, and symbol copies.">⬈<small>Object</small></button>
+      <button class="tool" data-tool="object" title="Select and move (V): click a drawing, an object or a symbol copy to pick it, then drag it. Shift+click for more objects, or drag a box round several. The box resizes and turns, Delete removes. Works on any layer.">⬈<small>Move</small></button>
       <button class="tool" data-tool="smudge" title="Smudge: drag over the paint to smear it, like a finger on wet ink. Brush size and Opacity set how wide and how strongly.">☝<small>Smudge</small></button>
       <button class="tool" data-tool="blur" title="Blur: rub over the paint to soften edges and details. Brush size and Opacity set how wide and how strongly.">◌<small>Blur</small></button>
       <button class="tool" data-tool="line" title="Line (N)">／<small>Line</small></button>
@@ -65,11 +65,10 @@
       <button class="tool" data-tool="fill" title="Fill (G)">◧<small>Fill</small></button>
       <button class="tool" data-tool="ink" title="Ink bottle (U): click a shape or a painted area to give it an outline in the current colour and size">🖋<small>Ink</small></button>
       <button class="tool" data-tool="picker" title="Color picker (I)">⊙<small>Pick</small></button>
-      <button class="tool" data-tool="move" title="Move / transform (V)">✥<small>Move</small></button>
       <button class="tool" data-tool="width" title="Width (W): on a vector line, drag sideways from a spot to make the line thicker or thinner there">⟷<small>Width</small></button>
       <button class="tool" data-tool="warp" title="Warp (D): click a drawing to pin points; drag a pin to bend the drawing round it; Alt+click a pin to remove it">⌖<small>Warp</small></button>
       <button class="tool" data-tool="deco" title="Deco (X): symmetry painting, grid fill or vine fill (choose in Properties)">❀<small>Deco</small></button>
-      <button class="tool" data-tool="rot3d" title="3D rotation (J): drag a symbol copy to tilt it in 3D (left-right and up-down)">⟳<small>3D turn</small></button>
+      <button class="tool" data-tool="rot3d" title="3D rotation: drag a symbol copy to tilt it in 3D (left-right and up-down)">⟳<small>3D turn</small></button>
       <button class="tool" data-tool="move3d" title="3D move (M): drag a symbol copy to move it; Shift+drag moves it nearer or further away">⇱<small>3D move</small></button>
       <button class="tool" data-tool="free" title="Free transform (Q): scale, rotate, distort or bend (envelope) a drawing or the picked vector lines">⤢<small>Free</small></button>
       <button class="tool" data-tool="gradxf" title="Gradient transform (F): click a shape with a gradient fill, then drag its handles to move, turn or stretch the gradient">◑<small>Gradient</small></button>

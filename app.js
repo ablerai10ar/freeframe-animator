@@ -3177,6 +3177,63 @@
   // (a walk cycle, a flame, a blink). It is a symbol with those frames, shown on its own layer from the
   // first of them to the end of the animation. How long it shows, whether it repeats, its opacity and
   // its name are then set like for any symbol copy; double-click it to change its drawings.
+  // A frame group: a copy of a symbol that is one layer of drawings, placed as it was drawn (not moved,
+  // turned, faded or keyed). Those can be split in two and turned back into ordinary frames.
+  function isFrameGroup(l) {
+    if (!l || !l.inst || l.skin || l.inst.keys.length !== 1) return false;
+    const sy = l.inst.sym, k = l.inst.keys[0], I = identInst();
+    if (sy.type || sy.layers.length !== 1 || sy.layers[0].inst || sy.layers[0].tweens.length) return false;
+    return k.x === I.x && k.y === I.y && (k.s == null || k.s === 1) && !k.rot && (k.alpha == null || k.alpha === 1) && !k.rx && !k.ry && !k.fx && k.sf == null && !l.inst.fx && !l.inst.tintAmt;
+  }
+  const groupSay = m => { setStatus(m); if (simpleOn) toast(m, 3200); return false; };
+  // Split: the group ends before frame f and a second copy carries on from f, on its own layer, in step.
+  function splitGroup(l = curLayer(), f = state.frame) {
+    stopPlay();
+    if (!isFrameGroup(l)) return groupSay('Pick a frame group (a loop made with "Group frames") to split it');
+    if (isLocked(l)) return groupSay(`"${l.name}" is locked: unlock it first`);
+    const inst = l.inst;
+    if (f <= inst.start || f > inst.end) return groupSay('Go to a frame inside the group, after its first, to split it there');
+    const n = symFrames(inst.sym), end0 = inst.end, k = inst.keys[0];
+    const b = makeInstLayer(inst.sym, f, end0, { x: k.x, y: k.y, s: k.s, rot: k.rot, alpha: k.alpha });
+    b.name = l.name; b.folder = l.folder || null; b.inst.mode = inst.mode;
+    b.inst.first = inst.mode === 'loop' ? (((f - inst.start + inst.first) % n) + n) % n : Math.min(n - 1, f - inst.start + inst.first);
+    const idx = state.layers.indexOf(l);
+    commit({
+      label: 'Split group',
+      do() { inst.end = f - 1; state.layers.splice(idx + 1, 0, b); state.layer = idx + 1; },
+      undo() { inst.end = end0; state.layers.splice(state.layers.indexOf(b), 1); state.layer = idx; },
+    });
+    groupSay(`The group is split at frame ${f + 1}: each part can be moved, shortened or ungrouped on its own`);
+    return true;
+  }
+  // Ungroup: the group's frames become ordinary drawings again, one for every frame it was shown on.
+  function ungroupFrames(l = curLayer()) {
+    stopPlay(); commitText();
+    if (sel) dropSelection();
+    if (!isFrameGroup(l)) return groupSay('Pick a frame group (a loop made with "Group frames") to ungroup it');
+    if (isLocked(l)) return groupSay(`"${l.name}" is locked: unlock it first`);
+    const inst = l.inst, src = inst.sym.layers[0], n = symFrames(inst.sym), plain = makeLayer(l.name);
+    if (src.vector) plain.vector = true;
+    plain.folder = l.folder || null; plain.visible = l.visible; plain.locked = l.locked;
+    const copies = new Map(); // one copy of each drawing per time round, so no two rounds share a drawing
+    for (let g = inst.start; g <= inst.end && g < state.frameCount; g++) {
+      const local = g - inst.start + inst.first, i = inst.mode === 'single' ? Math.min(inst.first, n - 1) : inst.mode === 'once' ? Math.max(0, Math.min(local, n - 1)) : ((local % n) + n) % n;
+      const c = src.cels[i] || null, round = inst.mode === 'loop' ? Math.floor(local / n) : 0, key = round + ':' + i;
+      if (!c) { plain.cels[g] = null; continue; }
+      const prev = g > inst.start ? plain.cels[g - 1] : null, same = i > 0 && src.cels[i - 1] === c && prev; // a held drawing stays one drawing
+      if (!same && !copies.has(key)) copies.set(key, copyCanvas(c));
+      plain.cels[g] = same ? prev : copies.get(key);
+    }
+    for (let g = 0; g < inst.start; g++) if (plain.cels[g] === undefined) plain.cels[g] = null;
+    const idx = state.layers.indexOf(l);
+    commit({
+      label: 'Ungroup frames',
+      do() { state.layers.splice(idx, 1, plain); state.layer = idx; },
+      undo() { state.layers.splice(state.layers.indexOf(plain), 1, l); state.layer = idx; },
+    });
+    groupSay(`"${l.name}" is ordinary frames again: ${Math.min(inst.end, state.frameCount - 1) - inst.start + 1} drawings you can change one by one`);
+    return true;
+  }
   function groupFrames(f0, f1, layer = curLayer()) {
     stopPlay(); commitText();
     if (sel) dropSelection();
@@ -3530,11 +3587,30 @@
   // Object drawing: strokes made on a vector layer are objects of their own (the brush, pencil, line and shape
   // tools all make them there). The Object tool picks whole objects, on any layer, and symbol copies too.
   function ptsTool() { return state.tool === 'points' || state.tool === 'object'; }
+  // Select and move (V) is one tool. Where there are objects (an object layer, a symbol copy) it picks
+  // them. Where there are none (a paint layer's drawing, a motion tween) it picks the whole drawing that
+  // was pressed on and moves that. Nothing moves unless the press is on something.
+  let paintPick = null; // { layer, f }: the paint drawing picked with it
+  const objMoveLayer = l => state.tool === 'object' && !!l && l.type !== 'folder' && !l.inst && !l.skin && (!isVector(l) || !!tweenAt(l, state.frame));
+  function paintPickBox() {
+    const l = curLayer();
+    if (!paintPick || paintPick.layer !== l || paintPick.f !== state.frame || !objMoveLayer(l)) return null;
+    const c = l.cels[state.frame];
+    return c ? contentBox(c) : null;
+  }
+  function drawPaintPick() {
+    const B = paintPickBox();
+    if (!B || moving) return;
+    const z = state.zoom;
+    octx.save(); octx.lineWidth = 1.2 / z; octx.strokeStyle = '#4f8cff'; octx.setLineDash([4 / z, 3 / z]);
+    octx.strokeRect(B.x - 2 / z, B.y - 2 / z, B.w + 4 / z, B.h + 4 / z); octx.restore();
+  }
   function objHit(l, p) {
     if (!l || l.type === 'folder' || !shown(l) || isLocked(l)) return false;
-    if (l.inst) {
+    if (l.skin) return false;
+    if (l.inst || !isVector(l) || tweenAt(l, state.frame)) { // a symbol copy, a painted drawing, a tween: is anything drawn under the pointer?
       const x = Math.floor(p.x), y = Math.floor(p.y);
-      if (!instShownAt(l, state.frame) || x < 0 || y < 0 || x >= state.w || y >= state.h) return false;
+      if ((l.inst && !instShownAt(l, state.frame)) || x < 0 || y < 0 || x >= state.w || y >= state.h) return false;
       scratchCtx.clearRect(0, 0, state.w, state.h);
       drawLayer(scratchCtx, l, state.frame, { layers: state.layers });
       return scratchCtx.getImageData(x, y, 1, 1).data[3] > 16;
@@ -4528,7 +4604,7 @@
   $('symDone').onclick = exitSymbol;
   stage.addEventListener('dblclick', () => {
     const l = curLayer();
-    if (l && l.inst && (state.tool === 'move' || state.tool === 'select')) editSymbol(l.inst.sym);
+    if (l && l.inst && (state.tool === 'move' || state.tool === 'object' || state.tool === 'select')) editSymbol(l.inst.sym);
   });
 
   // ---------- Camera ----------
@@ -5048,12 +5124,13 @@
     drawHints();
     drawTail();
     if (state.tool === 'select') { drawSelectionOverlay(); return; }
-    if (ptsTool()) { drawPointsOverlay(); return; }
+    const om = objMoveLayer(curLayer());
+    if (ptsTool() && !om) { drawPointsOverlay(); return; }
     if (state.tool === 'pen') { drawPenOverlay(); return; }
     if (state.tool === 'bone') { drawBonesOverlay(); drawSkinOverlay(); return; }
-    if (state.tool === 'move') {
+    if (state.tool === 'move' || om) {
       const ed = editTarget();
-      if (!ed) return;
+      if (!ed) { drawPaintPick(); return; }
       const { tw, box } = ed;
       // motion path through every key
       const keyPts = tweenKeys(tw).map(k => xformGeom(box, k.T));
@@ -5375,7 +5452,7 @@
         const c = l.cels[f];
         if (l.inst) {
           if (f >= l.inst.start && f <= l.inst.end) {
-            cls += ' inst-span';
+            cls += ' inst-span' + (f === l.inst.start && l.inst.mode === 'loop' && isFrameGroup(l) ? ' grp-loop' : '');
             const ks = l.inst.keys;
             let a = null, b = null;
             for (const k of ks) { if (k.f <= f) a = k; else { b = k; break; } }
@@ -5530,7 +5607,12 @@
     if (p.row < 0) return;
     const pl = state.layers[tlOrder[p.row]], multi = inTlSel(p) && (selInfo().f1 > selInfo().f0 || selInfo().rows.length > 1);
     const edge = !e.shiftKey && !e.altKey && !multi ? sizeEdge(c, e) : null;
-    if (edge) { // the end of a keyframe: dragging it makes the keyframe longer or shorter
+    const sedge = !edge && !e.shiftKey && !e.altKey && !multi ? startEdge(c, e) : null;
+    if (sedge) { // the start of a keyframe: dragging it moves where the keyframe begins
+      tlSel = { a: p, b: { ...p } };
+      tlDrag = { mode: 'start', l: pl, f: p.f, a: sedge.a, b: sedge.b, min: sedge.min, to: sedge.a, blank: !sedge.c };
+      tlGrid.classList.add('sizing');
+    } else if (edge) { // the end of a keyframe: dragging it makes the keyframe longer or shorter
       tlSel = { a: p, b: { ...p } };
       tlDrag = { mode: 'size', l: pl, f: p.f, a: edge.a, b: edge.b, to: edge.b, blank: !edge.c };
       tlGrid.classList.add('sizing');
@@ -5559,19 +5641,41 @@
     const l = state.layers[+c.dataset.l], r = runAt(l, +c.dataset.f);
     return r && r.b === +c.dataset.f && !isLocked(l) ? r : null;
   }
+  // The first few pixels of its first frame are the handle for where it starts.
+  function startEdge(c, e) {
+    if (!c || c.dataset.l === undefined || c.classList.contains('ghost')) return null;
+    const box = c.getBoundingClientRect(), zone = e.pointerType === 'mouse' ? Math.min(6, box.width * 0.4) : Math.min(11, box.width * 0.48);
+    if (e.clientX > box.left + zone) return null;
+    const l = state.layers[+c.dataset.l], r = runAt(l, +c.dataset.f);
+    if (!r || r.a !== +c.dataset.f) return null;
+    const min = runStartRoom(l, r);
+    return min < 0 ? null : { ...r, min };
+  }
   let sizeHot = null;
-  const sizeHover = c => {
-    if (sizeHot === c) return;
-    if (sizeHot) sizeHot.classList.remove('size-hot');
+  const sizeHover = (c, start) => {
+    if (sizeHot === c && (!c || c.classList.contains('start-hot') === !!start)) return;
+    if (sizeHot) sizeHot.classList.remove('size-hot', 'start-hot');
     sizeHot = c;
-    if (c) c.classList.add('size-hot');
+    if (c) c.classList.add(start ? 'start-hot' : 'size-hot');
     tlGrid.classList.toggle('size-hover', !!c);
   };
   tlGrid.addEventListener('pointerleave', () => sizeHover(null));
   tlGrid.addEventListener('pointermove', e => {
     if (!tlDrag) { // the handle shows under a mouse or a hovering pen
       const c = e.pointerType === 'touch' ? null : e.target.closest && e.target.closest('.cell[data-l]');
-      sizeHover(c && sizeEdge(c, e) ? c : null);
+      const end = c && sizeEdge(c, e), st = c && !end && startEdge(c, e);
+      sizeHover(end || st ? c : null, !!st);
+      return;
+    }
+    if (tlDrag.mode === 'start') { // the frame under the pointer becomes the keyframe's first
+      const d = tlDrag, i = state.layers.indexOf(d.l), row = tlGrid.querySelector(`.cell[data-l="${i}"]`), w = row ? row.getBoundingClientRect() : null;
+      if (!w || !w.width) return;
+      const t = Math.max(d.min, Math.min(d.b, +row.dataset.f + Math.floor((e.clientX - w.left) / w.width)));
+      if (t === d.to) return;
+      d.to = t;
+      tlGrid.querySelectorAll('.cell.drop, .cell.size-cut').forEach(el => el.classList.remove('drop', 'size-cut'));
+      for (let f = Math.min(t, d.a); f < Math.max(t, d.a); f++) { const el = tlGrid.querySelector(`.cell[data-l="${i}"][data-f="${f}"]`); if (el) el.classList.add(t < d.a ? 'drop' : 'size-cut'); }
+      setStatus(t === d.a ? '' : `Let go: the ${d.blank ? 'blank keyframe' : 'keyframe'} will start at frame ${t + 1} (now ${d.a + 1})`);
       return;
     }
     if (tlDrag.mode === 'size') { // the frame under the pointer becomes the keyframe's last (ones past the end count too)
@@ -5621,6 +5725,7 @@
     tlGrid.classList.remove('sizing');
     if (e.type === 'pointercancel') { refresh(); return; } // the system took the pointer (a scroll, a pinch): nothing moves
     if (d.mode === 'size') { if (e.type === 'pointercancel' || d.to === d.b || !resizeRun(d.l, d.f, d.to - d.a + 1)) refresh(); }
+    else if (d.mode === 'start') { if (d.to === d.a || !moveRunStart(d.l, d.f, d.to)) refresh(); }
     else if (d.mode === 'move' && d.df) moveFramesSel(d.df, e.altKey);
     else if (d.mode === 'key' && d.to !== d.from.f) moveKeyframe(d.l, d.from.f, d.to, d.from.row);
     else refresh();
@@ -5793,6 +5898,8 @@
       '-',
       ['Reverse frames', '', reverseFramesSel, many],
       ['Group into a loop that repeats', '', () => groupFrames(S.f0, S.f1, l), many && !!l && !l.inst && l.type !== 'folder'],
+      ['Split the group here', '', () => splitGroup(l, f), isFrameGroup(l) && f > l.inst.start && f <= l.inst.end],
+      ['Ungroup into frames', '', () => ungroupFrames(l), isFrameGroup(l)],
       ['Trace into vector lines…', '', () => traceFrame(), !!(l && !isVector(l) && !l.inst && l.type !== 'folder' && l.cels[f] && contentBox(l.cels[f]))],
       '-',
       [labelAt(f) ? 'Change frame label…' : 'Add frame label…', '', () => editLabel(f), !editing],
@@ -7490,11 +7597,19 @@
     if (isLocked(layer)) { setStatus(`"${layer.name}" is locked: unlock it to draw on it`); return; }
     if (layer.inst) {
       if (['move', 'object', 'free', 'rot3d', 'move3d'].includes(tool)) { startInstDrag(e, p, layer); if (instDrag && (tool === 'rot3d' || tool === 'move3d')) instDrag.mode = tool; }
-      else setStatus(`"${layer.name}" shows the symbol "${layer.inst.sym.name}". Use Move (V) to place it, or double-click it to edit its drawing.`);
+      else setStatus(`"${layer.name}" shows the symbol "${layer.inst.sym.name}". Use Select and move (V) to place it, or double-click it to edit its drawing.`);
       return;
     }
     if (layer.skin) { setStatus('This drawing has bones: pose it with the Bone tool (K). To change the drawing itself, click Remove bones in the Bones panel.'); return; }
     if (tool === 'move') { startMove(e, p, layer); return; }
+    if (objMoveLayer(layer)) { // a painted drawing or a tween: it moves only when the press is on it
+      const ed = editTarget(), B = paintPickBox();
+      const on = (ed && hitXform(ed, p) !== 'move') || objHit(layer, p) || (!!B && p.x >= B.x && p.x <= B.x + B.w && p.y >= B.y && p.y <= B.y + B.h);
+      if (!on) { if (paintPick) { paintPick = null; drawOverlay(); } setStatus('Click a drawing to pick it, then drag it'); return; }
+      paintPick = { layer, f: state.frame };
+      startMove(e, p, layer); drawOverlay();
+      return;
+    }
     if (tool === 'points' || tool === 'object') { startPoints(e, p, layer); return; }
     const tw = tweenAt(layer, state.frame);
     if (tw && (state.frame !== tw.start || !isIdentity(tw.from))) {
@@ -7576,10 +7691,10 @@
       const h = hitVBox(lastPointer);
       stage.style.cursor = !h ? 'default' : h.kind === 'rotate' ? 'alias' : h.kind === 'inside' ? 'move' : h.kind === 'corner' ? 'nwse-resize' : h.hx ? 'ew-resize' : 'ns-resize';
     }
-    if (state.tool === 'move') {
+    if (state.tool === 'move' || objMoveLayer(curLayer())) {
       const ed = editTarget();
       const mode = ed ? hitXform(ed, lastPointer) : 'move';
-      stage.style.cursor = mode === 'rotate' ? 'alias' : mode === 'scale' ? 'nwse-resize' : 'move';
+      stage.style.cursor = mode === 'rotate' ? 'alias' : mode === 'scale' ? 'nwse-resize' : state.tool === 'move' || ed || paintPickBox() ? 'move' : 'default';
     }
     if (!stroke) { if (ringTool(state.tool)) drawOverlay(); return; }
     const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -9195,13 +9310,14 @@
         octx.fill(); octx.stroke();
       });
     } else if (sel && sel.frame === state.frame && sel.layer === curLayer()) {
-      const g = selGeom(sel), world = new Path2D();
-      world.addPath(selOutline(sel), new DOMMatrix([g.cos * sel.T.sx, g.sin * sel.T.sx, -g.sin * sel.T.sy, g.cos * sel.T.sy, g.ox, g.oy]));
+      const g = selGeom(sel);
       const at = (x, y) => g.toWorld(x * g.hw, y * g.hh), box = [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)];
       octx.lineWidth = 1 / z;
       octx.strokeStyle = '#4f8cff';
       octx.beginPath(); box.forEach((q, i) => (i ? octx.lineTo(q.x, q.y) : octx.moveTo(q.x, q.y))); octx.closePath(); octx.stroke();
-      ants(world);
+      // The lasso line itself goes once something is picked: only the box around the piece stays.
+      // An area with nothing in it (to fill, or to paint inside) keeps its outline, or there would be nothing to see.
+      if (sel.empty) { const world = new Path2D(); world.addPath(selOutline(sel), new DOMMatrix([g.cos * sel.T.sx, g.sin * sel.T.sx, -g.sin * sel.T.sy, g.cos * sel.T.sy, g.ox, g.oy])); ants(world); }
       const hs = (selTouch ? 10 : 7) / z, sw = g.hw * 2 * Math.abs(sel.T.sx) * z, sh = g.hh * 2 * Math.abs(sel.T.sy) * z;
       const top = g.toWorld(0, -g.hh), rot = g.toWorld(0, -g.hh - ROT_HANDLE / (z * Math.abs(sel.T.sy || 1)));
       octx.lineWidth = 1.2 / z; octx.strokeStyle = '#4f8cff'; octx.fillStyle = '#fff';
@@ -11909,6 +12025,36 @@
       if (row >= 0) tlSel = { a: { row, f: state.frame }, b: { row, f: state.frame } };
       refresh();
       setStatus(`${r.c ? 'Keyframe' : 'Blank keyframe'} ${r.a + 1} now lasts ${now} frame${now === 1 ? '' : 's'} (was ${was})`);
+    }
+    return ok;
+  }
+
+  // Move where the keyframe (or blank keyframe) that frame f belongs to begins. The frames in between go
+  // to it, or back to what comes before it; nothing after it moves and the animation keeps its length.
+  function runStartRoom(l, r) { // the earliest frame its start can be dragged to, or -1
+    if (!r || r.a < 1 || isLocked(l)) return -1;
+    const p = runAt(l, r.a - 1);
+    return p && p.b === r.a - 1 ? p.a + 1 : -1;
+  }
+  function moveRunStart(l, f, to) {
+    const r = runAt(l, f), min = runStartRoom(l, r);
+    if (!r || min < 0) return false;
+    const p = runAt(l, r.a - 1), t = Math.max(min, Math.min(r.b, Math.round(to)));
+    if (t === r.a) return false;
+    const what = r.c ? 'keyframe' : 'blank keyframe';
+    const ok = frameEdit('Move the start of the ' + what, () => {
+      grow(l, r.b + 1);
+      if (t < r.a) for (let g = t; g < r.a; g++) l.cels[g] = r.c;
+      else for (let g = r.a; g < t; g++) l.cels[g] = p.c;
+      if (marked(l, r.a)) l.bk = l.bk.filter(x => x !== r.a).concat(t).sort((x, y) => x - y);
+      state.frame = t;
+      return 1;
+    });
+    if (ok) {
+      const row = tlOrder.indexOf(state.layers.indexOf(l));
+      if (row >= 0) tlSel = { a: { row, f: t }, b: { row, f: t } };
+      refresh();
+      setStatus(`${r.c ? 'Keyframe' : 'Blank keyframe'} now starts at frame ${t + 1} (was ${r.a + 1}) and lasts ${r.b - t + 1} frame${r.b - t ? 's' : ''}`);
     }
     return ok;
   }
@@ -15678,6 +15824,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   // ---------- Controls ----------
   const hasBones = () => [state.layers, ...state.symbols.map(s => s.layers)].some(L => L.some(l => l.skin || (l.inst && (l.inst.parent || l.inst.bone))));
   function setTool(t) {
+    if (t === 'move') t = 'object'; // Move and Object are one tool now
+    if (t !== 'object' && paintPick) paintPick = null;
     if (t === 'lasso') { if (!isLasso()) setSelMode(selSet.lasso); t = 'select'; }
     else if (t === 'select' && isLasso()) setSelMode(selSet.shape);
     if (pen && t !== 'pen') finishPen(false);
@@ -15709,7 +15857,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     markTool();
     stage.style.cursor = t === 'picker' ? 'copy' : t === 'fill' ? 'cell' : t === 'move' || t === 'camera' ? 'move' : t === 'text' ? 'text' : t === 'points' || t === 'object' || t === 'bone' ? 'default' : t === 'hand' ? 'grab' : t === 'zoom' ? 'zoom-in' : ringTool(t) ? '' : 'crosshair';
     stage.classList.toggle('ring-cursor', ringTool(t));
-    if (t === 'object') setStatus('Object: click an object to pick it (Shift+click for more, or drag a box round several). Drag to move, use the box handles to resize and turn, Delete removes it.');
+    if (t === 'object') setStatus('Select and move (V): click something to pick it (Shift+click for more, or drag a box round several objects), then drag it. The box handles resize and turn; Delete removes it.');
     updateObjPanel();
     if (t === 'smudge') setStatus('Smudge: drag over the paint to smear it. The size is the brush size; Opacity sets how strongly.');
     if (t === 'blur') setStatus('Blur: rub over the paint to soften it. The size is the brush size; Opacity sets how strongly.'); // the size circle is the cursor, so no + on top of it
@@ -15877,7 +16025,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     line: ['brushPanel', 'shapeOptPanel', 'brushOptPanel', 'lineOptPanel'], pen: ['brushPanel', 'shapeOptPanel', 'brushOptPanel', 'lineOptPanel'],
     rect: ['shapeOptPanel', 'brushPanel', 'fillOptPanel', 'brushOptPanel'], ellipse: ['shapeOptPanel', 'brushPanel', 'fillOptPanel', 'brushOptPanel'], poly: ['shapeOptPanel', 'brushPanel', 'fillOptPanel', 'brushOptPanel'],
     fill: ['brushPanel', 'fillOptPanel', 'brushOptPanel'], ink: ['brushPanel', 'brushOptPanel', 'lineOptPanel'], picker: ['brushPanel', 'infoPanel'],
-    move: ['xfPanel', 'instPanel', 'tweenPanel', 'infoPanel'], free: ['ftPanel', 'xfPanel', 'infoPanel'], select: ['selPanel', 'xfPanel'], points: ['vecPanel', 'xfPanel', 'infoPanel'], object: ['objPanel', 'vecPanel', 'xfPanel', 'instPanel', 'infoPanel'],
+    move: ['xfPanel', 'instPanel', 'tweenPanel', 'infoPanel'], free: ['ftPanel', 'xfPanel', 'infoPanel'], select: ['selPanel', 'xfPanel'], points: ['vecPanel', 'xfPanel', 'infoPanel'], object: ['objPanel', 'vecPanel', 'xfPanel', 'instPanel', 'tweenPanel', 'infoPanel'],
     width: ['vecPanel', 'lineOptPanel'], warp: ['warpPanel', 'infoPanel'], deco: ['decoPanel', 'brushPanel'], gradxf: ['gxPanel', 'fillOptPanel'], text: ['textPanel', 'brushPanel'],
     bone: ['skinPanel', 'instPanel', 'infoPanel'], rot3d: ['instPanel', 'infoPanel'], move3d: ['instPanel', 'infoPanel'], camera: ['camPanel'], hand: ['docPanel'], zoom: ['docPanel'],
   };
@@ -16364,7 +16512,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     zoomAt(state.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX, e.clientY);
   }, { passive: false });
 
-  const TOOL_KEYS = { w: 'width', d: 'warp', x: 'deco', j: 'rot3d', m: 'move3d', q: 'free', f: 'gradxf', n: 'line', u: 'ink', z: 'zoom', h: 'hand', p: 'pen', y: 'poly', b: 'brush', e: 'eraser', l: 'lasso', r: 'rect', o: 'ellipse', g: 'fill', i: 'picker', v: 'move', a: 'points', k: 'bone', s: 'select', t: 'text', c: 'camera' };
+  const TOOL_KEYS = { w: 'width', d: 'warp', x: 'deco', m: 'move3d', q: 'free', f: 'gradxf', n: 'line', u: 'ink', z: 'zoom', h: 'hand', p: 'pen', y: 'poly', b: 'brush', e: 'eraser', l: 'lasso', r: 'rect', o: 'ellipse', g: 'fill', i: 'picker', v: 'object', a: 'points', k: 'bone', s: 'select', t: 'text', c: 'camera' };
   document.addEventListener('keydown', e => {
     const typing = !!(e.target.matches && e.target.matches('input[type=number], input[type=text], textarea, select'));
     if ($('graphDialog').open && (e.ctrlKey || e.metaKey) && !typing && ['z', 'y'].includes(e.key.toLowerCase())) { // undo works in the graph editor
@@ -16442,6 +16590,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (e.key === '+' || e.key === '=') { setZoom(state.zoom * 1.25); return; }
     if (e.key === '-') { setZoom(state.zoom / 1.25); return; }
     if (e.key === '0') { zoomFit(); return; }
+    if (k === 'j') { setObjectDrawing(!isVector(curLayer())); setStatus(`Object drawing is ${isVector(curLayer()) ? 'on' : 'off'} (J)`); return; }
     if (TOOL_KEYS[k]) setTool(TOOL_KEYS[k]);
   });
 
@@ -17818,11 +17967,15 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   // A slim tool rail, the canvas, a strip of frames with pictures and a layers sheet. Everything else is
   // in the ☰ menu (and "All settings" opens the full Properties panel). It starts on phones; the
   // Simple / Full switch is kept.
+  // The frame strip shows the whole picture of each frame, or only the frames of the layer being drawn on
+  let stripLayer = false; try { stripLayer = localStorage.getItem('freeframe-strip-layer') === '1'; } catch (err) { /* no storage */ }
+  const stripSeq = () => dataSeq + (stripLayer ? ':' + state.layer : '');
+  function setStripLayer(on) { stripLayer = !!on; try { localStorage.setItem('freeframe-strip-layer', on ? '1' : '0'); } catch (err) { /* no storage */ } if (simpleOn) updateSimple(); }
   var simpleOn = false, simpleBuilt = false, simpleTimer = 0, simpleSeq = -1, simpleCount = -1, simpleHeld = -1, shownFrame = -1;
   const SIMPLE_KEY = 'freeframe-simple';
   let lastSoft = 'smudge';
-  const SS_EXTRA = ['object', 'move', 'text', 'shapes', 'picker']; // on a phone held sideways these are behind the rail's More button, so the rail fits without scrolling
-  const SS_TOOLS = [['brush', 'Brush'], ['pencil', 'Pencil'], ['eraser', 'Eraser'], ['soften', 'Smudge and blur'], ['fill', 'Fill'], ['select', 'Lasso'], ['object', 'Object: pick, move, resize and delete objects and symbol copies'], ['move', 'Move'], ['text', 'Text'], ['shapes', 'Shapes'], ['picker', 'Pick colour']];
+  const SS_EXTRA = ['object', 'text', 'shapes', 'picker']; // on a phone held sideways these are behind the rail's More button, so the rail fits without scrolling
+  const SS_TOOLS = [['brush', 'Brush'], ['pencil', 'Pencil'], ['eraser', 'Eraser'], ['soften', 'Smudge and blur'], ['fill', 'Fill'], ['select', 'Lasso'], ['object', 'Select and move: pick a drawing, an object or a symbol copy, then move, resize or delete it'], ['text', 'Text'], ['shapes', 'Shapes'], ['picker', 'Pick colour']];
   const SS_SHAPES = [['line', 'Line'], ['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['poly', 'Polygon or star']];
   const SS_COLORS = ['#000000', '#ffffff', '#6b7280', '#ef4444', '#f97316', '#facc15', '#22c55e', '#14b8a6', '#3b82f6', '#6366f1', '#a855f7', '#ec4899', '#92400e', '#fcd9b6', '#1e3a8a', '#065f46'];
   let ssRecent = [];
@@ -17843,6 +17996,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       '<label class="ss-size" title="Size"><input type="range" id="ssSize" min="1" max="80" aria-label="Size"><span id="ssSizeVal"></span></label>');
     document.querySelector('.main').appendChild(rail);
     const strip = el('div', { id: 'ssStrip', class: 'ss-strip' }, ico('ssPlay', 'play', 'Play or pause. Press and hold for choices', 'ss-ico ss-play ss-has-more') +
+      '<button type="button" id="ssStripLayer" class="ss-strip-layer" title="Which frames the strip shows: the whole picture, or one layer\'s frames" aria-haspopup="menu"><b></b><small></small></button>' +
       '<div class="ss-frames" id="ssFrames" role="listbox" aria-label="Frames"></div>' +
       // each button of the bar says what it is, under its picture
       '<div class="ss-bar" id="ssBar">' + lab('ssUndoB', 'undo', 'Undo', 'Undo') + lab('ssRedoB', 'redo', 'Redo', 'Redo') +
@@ -17878,7 +18032,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
         setTool(t === 'select' ? 'lasso' : t);
       }, () => { if (['brush', 'pencil', 'eraser'].includes(t)) showBrushPanel(t); else openToolSettings(); }); // a double tap: its settings
     });
-    $('ssToolMore').onclick = () => showPop($('ssToolMore'), [['object', 'Object: pick and move objects'], ['move', 'Move'], ['text', 'Text'], ...SS_SHAPES, ['picker', 'Pick colour']].map(([k, n]) => [(state.tool === k ? '✓ ' : '') + n, () => { setTool(k); queueSimple(); }]));
+    $('ssToolMore').onclick = () => showPop($('ssToolMore'), [['object', 'Select and move'], ['text', 'Text'], ...SS_SHAPES, ['picker', 'Pick colour']].map(([k, n]) => [(state.tool === k ? '✓ ' : '') + n, () => { setTool(k); queueSimple(); }]));
     $('ssColor').onclick = () => showColors();
     $('ssSize').addEventListener('input', () => { $('size').value = $('ssSize').value; $('size').dispatchEvent(new Event('input')); $('ssSizeVal').textContent = $('ssSize').value; });
     // top bar
@@ -17928,6 +18082,10 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssPkRight').onclick = () => needPick(S => movePicked(S, 1));
     $('ssPkDel').onclick = () => needPick(S => deleteFrames(S));
     $('ssPkMore').onclick = () => needPick(() => pickMenu($('ssPkMore')));
+    $('ssStripLayer').onclick = () => showPop($('ssStripLayer'), [
+      [(stripLayer ? '' : '✓ ') + 'Whole picture (all layers)', () => setStripLayer(false)],
+      ...state.layers.map((l, i) => [l, i]).filter(([l]) => l.type !== 'folder').reverse().map(([l, i]) => [(stripLayer && i === state.layer ? '✓ ' : '') + l.name + ' only', () => { state.layer = i; setStripLayer(true); refresh(); }]),
+    ]);
     $('ssFrames').addEventListener('click', e => { if (longFired) { longFired = false; return; } const c = e.target.closest('.ss-frame'); if (c) tapFrame(+c.dataset.f, e); });
     longPress($('ssFrames'), '.ss-frame', card => { const f = +card.dataset.f; if (picking) pickTo(f); else frameMenu(f, card); });
     onDoubleTap($('ssFrames'), t => !picking && !!t.closest('.ss-frame'), e => { const c = e.target.closest('.ss-frame'); setTimeout(() => frameMenu(+c.dataset.f, c), 30); }); // the same menu
@@ -17997,6 +18155,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       ['Empty frame before', () => simpleInsertBlank(f)], ['Empty frame after', () => simpleNewFrame(false)], ['Copy frame', () => simpleNewFrame(true)],
       ['Move left', () => simpleMoveFrame(f, -1)], ['Move right', () => simpleMoveFrame(f, 1)], ['Delete frame', () => simpleDeleteFrame()], ['Empty the drawing', () => emptyDrawings([f])], ['Stays for…', () => speedMenu(card)],
       ...(frameClip ? [['Paste frames after', () => pasteAfter(f)]] : []), ...(heldFrame(f) ? [['Make this its own drawing', () => ownDrawing(f)]] : []),
+      ...(isFrameGroup(curLayer()) ? [...(f > curLayer().inst.start && f <= curLayer().inst.end ? [['Split the group here', () => splitGroup(curLayer(), f)]] : []), ['Ungroup into frames', () => ungroupFrames(curLayer())]] : []),
       ['Layer settings…', () => showLayerProps(curLayer())], ['Add a sound here…', () => $('btnAddSound').click()], ['Timeline settings…', () => openTimelineSettings()],
     ]);
   }
@@ -18007,6 +18166,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       ['Rename…', async () => { const n = await askText('Rename the layer', l.name); if (n && n.trim()) { l.name = n.trim(); markDirty(); refresh(); } }],
       ['Duplicate', () => duplicateLayer()], [l.visible ? 'Hide' : 'Show', () => { l.visible = !l.visible; markDirty(); refresh(); }],
       [l.locked ? 'Unlock' : 'Lock', () => { l.locked = !l.locked; markDirty(); refresh(); }], [l.see ? 'Make solid' : 'See-through', () => { toggleSee(l); refresh(); }],
+      ...(isFrameGroup(l) ? [['Ungroup into frames', () => ungroupFrames(l)]] : []),
       ['Properties…', () => showLayerProps(l)], ['Delete', () => deleteLayer()],
     ]);
   }
@@ -18641,12 +18801,15 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   function drawFrameThumb(card) {
     const f = +card.dataset.f, cv = card.querySelector('canvas');
-    if (!cv || cv._seq === dataSeq) return;
-    cv._seq = dataSeq;
+    if (!cv || cv._seq === stripSeq()) return;
+    cv._seq = stripSeq();
     const g = cv.getContext('2d'), k = cv.width / state.w;
     g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = state.bg; g.fillRect(0, 0, cv.width, cv.height);
     g.setTransform(k, 0, 0, k, 0, 0);
-    try { drawFrameLayers(g, f, {}); } catch (err) { /* a picture still loading */ }
+    const l = stripLayer ? curLayer() : null, one = l && l.type !== 'folder' ? l : null;
+    try { drawFrameLayers(g, f, one ? { only: one } : {}); } catch (err) { /* a picture still loading */ }
+    // in the one-layer strip a frame with nothing on this layer is shown empty
+    card.classList.toggle('ss-empty', !!one && !(one.inst ? f >= one.inst.start && f <= one.inst.end : one.cels[f] || tweenAt(one, f)));
   }
   // The frame bar can be wider than the screen (a phone). Then its cut-off side fades out, and a small arrow
   // beside it says there is more: a tap goes there (and at the end, back).
@@ -18673,7 +18836,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (!simpleOn || !simpleBuilt) return;
     // tools, colour, size, onion
     SS_TOOLS.forEach(([t]) => { const on = t === 'shapes' ? SS_SHAPES.some(([k]) => k === state.tool) : t === 'soften' ? softTool(state.tool) : state.tool === t; $('ssTool-' + t).classList.toggle('on', on); $('ssTool-' + t).setAttribute('aria-pressed', on); });
-    { const more = ['object', 'move', 'text', 'picker'].includes(state.tool) || SS_SHAPES.some(([k]) => k === state.tool); $('ssToolMore').classList.toggle('on', more); $('ssToolMore').setAttribute('aria-pressed', more); }
+    { const more = ['object', 'text', 'picker'].includes(state.tool) || SS_SHAPES.some(([k]) => k === state.tool); $('ssToolMore').classList.toggle('on', more); $('ssToolMore').setAttribute('aria-pressed', more); }
     $('ssColor').querySelector('span').style.background = state.color;
     $('ssSize').value = $('size').value; $('ssSizeVal').textContent = $('size').value;
     $('ssOnion').classList.toggle('on', $('onion').checked);
@@ -18683,6 +18846,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssTitle').textContent = `${state.frame + 1} / ${state.frameCount}`;
     { const fr = state.frame, fps = Math.max(1, state.fps), s = Math.floor(fr / fps); $('ssTime').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}.${String(fr % fps).padStart(2, '0')}`; } // where the frame is in time: minutes, seconds, frame of the second
     $('ssFps').textContent = `${state.fps} fps`;
+    { const b = $('ssStripLayer'), l = curLayer(); b.classList.toggle('on', stripLayer); b.querySelector('b').textContent = stripLayer && l ? l.name : 'All layers'; b.querySelector('small').textContent = stripLayer ? 'this layer' : 'whole picture'; }
     $('ssUndo').disabled = $('ssUndoB').disabled = !undoStack.length && !canHistBack(); $('ssRedo').disabled = $('ssRedoB').disabled = !redoStack.length && !canHistFwd();
     $('ssPaste').disabled = !frameClip;
     barHint();
@@ -18698,7 +18862,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       box.querySelectorAll('.ss-frame').forEach(c => ssObserver.observe(c));
       simpleSeq = simpleHeld = shownFrame = -1;
     }
-    if (simpleSeq !== dataSeq || simpleHeld !== state.frameCount) { // pictures that stay: the frames after the first are narrow
+    if (simpleSeq !== stripSeq() || simpleHeld !== state.frameCount) { // pictures that stay: the frames after the first are narrow
       simpleHeld = state.frameCount;
       box.querySelectorAll('.ss-frame').forEach(c => { const h = heldFrame(+c.dataset.f); if (c.classList.contains('held') !== h) c.classList.toggle('held', h); });
     }
@@ -18707,7 +18871,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (pk) { $('ssPkCount').textContent = pk.size || '0'; $('ssPkCount').title = `${manyText(pk.size)} picked`; $('ssPkPaste').disabled = !frameClip; ['ssPkCopy', 'ssPkDup', 'ssPkLeft', 'ssPkRight', 'ssPkDel', 'ssPkMore'].forEach(id => { $(id).disabled = !pk.size; }); }
     box.setAttribute('aria-multiselectable', String(picking));
     box.querySelectorAll('.ss-frame').forEach(c => { const f = +c.dataset.f; c.classList.toggle('picked', !!pk && pk.has(f)); c.classList.toggle('unplayed', !!R0 && (f < R0.a || f > R0.b)); if (pk) c.setAttribute('aria-selected', String(pk.has(f))); });
-    if (simpleSeq !== dataSeq) { simpleSeq = dataSeq; box.querySelectorAll('.ss-frame').forEach(c => { const r = c.getBoundingClientRect(), R = box.getBoundingClientRect(); if (r.right > R.left - 200 && r.left < R.right + 200) drawFrameThumb(c); }); }
+    if (simpleSeq !== stripSeq()) { simpleSeq = stripSeq(); box.querySelectorAll('.ss-frame').forEach(c => { const r = c.getBoundingClientRect(), R = box.getBoundingClientRect(); if (r.right > R.left - 200 && r.left < R.right + 200) drawFrameThumb(c); }); }
     box.querySelectorAll('.ss-frame.on').forEach(c => { c.classList.remove('on'); if (!picking) c.setAttribute('aria-selected', 'false'); });
     const cur = box.querySelector(`.ss-frame[data-f="${state.frame}"]`);
     if (cur) { cur.classList.add('on'); if (!picking) cur.setAttribute('aria-selected', 'true'); if (!picking && shownFrame !== state.frame) { shownFrame = state.frame; const a = cur.offsetLeft - box.offsetLeft, w = cur.offsetWidth; if (a < box.scrollLeft || a + w > box.scrollLeft + box.clientWidth) box.scrollLeft = state.playing ? a - 8 : a - (box.clientWidth - w) / 2; } }
@@ -18815,6 +18979,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();

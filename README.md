@@ -345,6 +345,9 @@ Timeline actions work on the **selected frames** and change only the layers they
 - **+ Keyframe (F6)** makes a copy of the drawing before it that you can change on its own. It takes the frames from there to the next keyframe. On a keyframe, the next frame gets the new one. With several frames selected, each held span in them gets one.
 - **+ Blank (F7)** starts an empty part: ○, and all the frames up to the next keyframe belong to it. Draw on any of them and the drawing fills them all (in Simple mode each picture stays a frame of its own). Press F7 again further on for the next one. It works past the end of the animation too: click a frame where there are no frames yet and press F7 (or F6 for a keyframe). What the layer showed last goes on up to it and the animation becomes that long; no frames have to be added first.
 - **The length of a keyframe:** the right-hand end of a keyframe's (or blank keyframe's) last frame is a handle. Drag it right for more frames or left for fewer, with a mouse, a pen or a finger; what comes after it on that layer moves along, and other layers stay as they are. The handle lights up under a mouse or a hovering pen, and is wider for a pen or a finger.
+- **Where a keyframe starts:** the left-hand end of its first frame is a handle too. Drag it left and the keyframe begins earlier, taking frames from the one before it; drag it right and those frames go back. Nothing after it moves and the animation keeps its length. The keyframe before always keeps at least one frame.
+- **Frame groups:** frames grouped into a loop (right-click several frames, *Group into a loop that repeats*) carry a **Loop** tag on their first frame. Right-click the group for *Split the group here*, which cuts it in two at the current frame with the second part carrying on in step, and *Ungroup into frames*, which turns it back into ordinary drawings, one for every frame it was shown on. In Simple mode both are in the menu you get by holding a frame.
+- **One layer in the frame strip (Simple mode):** the small button at the start of the frame strip chooses what the strip shows: the whole picture of every frame, or only the frames of one layer, with frames that have nothing on that layer shown empty.
 - **Delete** (or Backspace) deletes what is selected: a selection, vector lines, a symbol copy or a sound. With nothing selected, or on a frame in the timeline, it deletes only the drawing: its keyframe stays as a blank keyframe with the same frames, ready to draw on again. The red **Delete drawing** button in the timeline toolbar (in Simple mode, in the top bar) does the same.
 - **Shift+F6** removes a keyframe and **Shift+F7** a blank keyframe: its frames go on with what is before it.
 - **Only F5 and Shift+F5 change how many frames there are.** Adding or removing keyframes never does; on the last frame, press F5 first.
@@ -549,7 +552,9 @@ Each point of the drawing follows the bones nearest to it, so the drawing bends 
 - **Info** (Properties): the pointer's X and Y, the colour under the pointer and its opacity, and the size of what is picked.
 - **Frame picker…** (Symbol copy panel): thumbnails of every frame of the symbol; click one and the copy shows that frame from the current frame on.
 - **Pen pressure and Object drawing** are two buttons in the top bar, each showing On or Off. *Pen pressure* is the same switch as in Properties. *Object drawing* on makes each stroke of the brush, pencil, line and shape tools its own object, on a layer of objects (made for you the first time); off, strokes are paint again. In Simple mode both are switches in the quick brush panel.
-- **The Object tool** (in the toolbar, after Move) picks whole objects: click one, Shift+click for more, or drag a box round several. It looks on every layer and picks symbol copies too. Drag to move; the box's handles resize and turn; Delete removes. Its panel has *Transform / warp…* (Free transform: scale, turn, distort, bend), *Duplicate*, *Convert to symbol…* (only the picked objects become the symbol; the rest of the drawing stays) and *Delete*.
+- **Select and move (V)** is one tool, shown as **Move** in the toolbar (it was two: Object and Move). It picks whole objects: click one, Shift+click for more, or drag a box round several. It looks on every layer and picks symbol copies too. Drag to move; the box's handles resize and turn; Delete removes. Its panel has *Transform / warp…* (Free transform: scale, turn, distort, bend), *Duplicate*, *Convert to symbol…* (only the picked objects become the symbol; the rest of the drawing stays) and *Delete*.
+  - On a paint layer, or on a motion tween, there are no separate objects, so it picks the whole drawing you click and moves that: a dashed box shows what is picked. Nothing moves unless you press on a drawing; a click on empty space lets go of it.
+  - **J** turns Object drawing on or off (the switch is also at the top of the window and in the brush panel of Simple mode).
 - **Symbols out of the Library:** drag a row of the list, or the preview picture, onto the stage and a copy lands where you let go. With a finger, drag sideways (up and down scrolls the list).
 - **Pressure** (Properties → Brush and eraser, or the quick brush panel): a pen's own pressure sets the width of the line when *Pen pressure* is on, exactly as the pen reports it. A mouse and a finger have no pressure, so their lines have one even width, the brush size, from start to end. *Simulated pressure* (off unless you switch it on) imitates it for them: thinner where you move fast and running out at both ends; a tap is a full dot. Curves are drawn smoothly through the points, and the brush is as you left it the next time.
 - **Soft edge** blurs the edge of the tip, like an airbrush (paint layers).
@@ -576,7 +581,7 @@ Each point of the drawing follows the bones nearest to it, so the drawing bends 
   - *Symmetry brush:* paint, and every stroke is repeated round the middle of the stage (*Copies*), mirrored too if you like.
   - *Grid fill:* click to fill the stage (or the vector shape you click inside) with squares, dots or diamonds at the spacing you set.
   - *Vine fill:* click to grow a branching vine with leaves from that spot; the stem uses the current colour, the leaves the *Leaf colour*.
-- **3D rotation (J):** drag a symbol copy left-right to turn it round its up-down line, up-down to tip it (Shift: 15° steps). It sets *Tilt X* and *Tilt Y* in a key.
+- **3D rotation:** drag a symbol copy left-right to turn it round its up-down line, up-down to tip it (Shift: 15° steps). It sets *Tilt X* and *Tilt Y* in a key.
 - **3D move (M):** drag a symbol copy to move it; Shift+drag up or down to bring it nearer (bigger) or send it further away (smaller).
 
 ## Picking and transforming vector lines
@@ -906,21 +911,3 @@ Good to know:
 1. Gradients with more than two colours, and gradient lines
 2. Code-signing the Windows installer, so Windows doesn't warn about an unknown publisher
 3. More export formats (SVG frames, Lottie)
-
-## Where things are
-
-| Folder or file | What it holds |
-|---|---|
-| `_APPS - open these` | The finished apps: Windows installer and portable app, Android test file and Play Store bundle. Made by `npm run apps`. |
-| `Open Animation` (shortcut) | Opens the PC app straight away. |
-| `index.html`, `app.js`, `styles.css`, `gif.js`, `video.js`, `sw.js` | The app itself. These stay at the top because the PC, Android, iPhone and web builds all read them from here. |
-| `desktop` | The Windows, Mac and Linux shell. |
-| `android`, `ios` | The phone and tablet shells. |
-| `mobile-www` | The web copy sent to GitHub and into the phone apps. Made by `node tools/mobile-www.js`. |
-| `docs` | The manual shown inside the app. |
-| `icons` | Logos and app icons. |
-| `store` | Google Play listing text and pictures. |
-| `tests` | The self-test (`npm test`). |
-| `tools` | Build helpers. |
-| `notes` | Developer notes: how work is saved, and the roadmap. |
-| `release` | Raw build output. Use `_APPS - open these` instead. |

@@ -1520,3 +1520,14 @@ dialog input[type=search] { background: var(--panel2); color: var(--text); borde
 
 /* Drags that must not be taken over by the system's own scrolling */
 .ruler, .side-resize, .tl-resize, .dock-resize, .grad-bar { touch-action: none; }
+.cell.start-hot { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* Frame groups: a "Loop" tag on the first frame of the group in the timeline */
+.cell.grp-loop { position: relative; overflow: visible; z-index: 1; }
+.cell.grp-loop::before { content: "Loop"; position: absolute; left: 2px; top: 1px; padding: 0 4px; border-radius: 3px; background: var(--panel); color: var(--text); font: 600 9px/12px system-ui, sans-serif; white-space: nowrap; pointer-events: none; border: 1px solid var(--line); }
+/* Simple strip: which layer's frames it shows */
+.ss-strip-layer { flex: none; max-width: 96px; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; line-height: 1.2; text-align: left; }
+.ss-strip-layer b { font-size: 11px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-strip-layer small { font-size: 9px; opacity: .7; white-space: nowrap; }
+.ss-strip-layer.on { border-color: var(--accent); }
+.ss-frame.ss-empty canvas { opacity: .25; }
