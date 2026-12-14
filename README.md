@@ -906,3 +906,21 @@ Good to know:
 1. Gradients with more than two colours, and gradient lines
 2. Code-signing the Windows installer, so Windows doesn't warn about an unknown publisher
 3. More export formats (SVG frames, Lottie)
+
+## Where things are
+
+| Folder or file | What it holds |
+|---|---|
+| `_APPS - open these` | The finished apps: Windows installer and portable app, Android test file and Play Store bundle. Made by `npm run apps`. |
+| `Open Animation` (shortcut) | Opens the PC app straight away. |
+| `index.html`, `app.js`, `styles.css`, `gif.js`, `video.js`, `sw.js` | The app itself. These stay at the top because the PC, Android, iPhone and web builds all read them from here. |
+| `desktop` | The Windows, Mac and Linux shell. |
+| `android`, `ios` | The phone and tablet shells. |
+| `mobile-www` | The web copy sent to GitHub and into the phone apps. Made by `node tools/mobile-www.js`. |
+| `docs` | The manual shown inside the app. |
+| `icons` | Logos and app icons. |
+| `store` | Google Play listing text and pictures. |
+| `tests` | The self-test (`npm test`). |
+| `tools` | Build helpers. |
+| `notes` | Developer notes: how work is saved, and the roadmap. |
+| `release` | Raw build output. Use `_APPS - open these` instead. |
