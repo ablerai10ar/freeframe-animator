@@ -1180,7 +1180,7 @@
     refresh();
   }
   var grouping = 0;
-  const busy = () => stroke || xform || moving || sel || marquee || camDrag || instDrag || vdrag || pose || boneDrag || hintDrag || skinDrag;
+  const busy = () => stroke || xform || moving || sel || marquee || camDrag || instDrag || vdrag || pose || boneDrag || hintDrag || skinDrag || ftDrag || wDrag || warpDrag || gxDrag || textDrag;
   function undo() {
     if (sel && !selDrag && !marquee) { undoSelection(); return; } // the floating piece first
     if (busy()) return;
@@ -2008,7 +2008,7 @@
       const c = cur.get(inst), c0 = start.get(inst);
       if (!c || (c.x === c0.x && c.y === c0.y && Math.abs(c.rot - c0.rot) < 0.05)) return;
       const old = instKeyAt(inst, f);
-      const key = { f, x: c.x, y: c.y, s: c.s, rot: Math.round(c.rot * 10) / 10, alpha: c.alpha, ease: (old && old.ease) || 'inout' };
+      const key = { ...(old || {}), f, x: c.x, y: c.y, s: c.s, rot: Math.round(c.rot * 10) / 10, alpha: c.alpha, ease: (old && old.ease) || 'inout' };
       changes.push([inst, inst.keys, inst.keys.filter(k => k.f !== f).concat(key).sort((a, b) => a.f - b.f)]);
     });
     if (!changes.length) { refresh(); return; }
@@ -3061,7 +3061,7 @@
       let pic;
       try { pic = await loadPicture(pics[0]); } catch (err) { setStatus(`"${pics[0].name}" could not be read as a picture`); return; }
       const name = baseName(pics[0]);
-      if (choice.what === 'here') { pasteCanvas(pic, null); sel.label = 'Import picture'; return; }
+      if (choice.what === 'here') { pasteCanvas(pic, null); if (sel) sel.label = 'Import picture'; return; }
       if (choice.what === 'trace') {
         const o = await askTrace(`"${name}" becomes filled vector shapes on a new layer, fitted to the stage.`);
         if (!o) return;
@@ -3100,12 +3100,12 @@
     const loaded = [];
     for (let i = 0; i < pics.length; i++) {
       setStatus(`Reading picture ${i + 1} of ${pics.length}…`);
-      try { loaded.push(await loadPicture(pics[i])); } catch (err) { setStatus(`"${pics[i].name}" could not be read as a picture`); return; }
+      try { const big = await loadPicture(pics[i]); if (choice.what === 'library') loaded.push(big); else { loaded.push(fitted(big)); big.width = big.height = 0; } } catch (err) { setStatus(`"${pics[i].name}" could not be read as a picture`); return; }
     }
     if (choice.what === 'library') { loaded.forEach((pic, i) => addSymbolFromPicture(baseName(pics[i]), pic)); setStatus(`${loaded.length} pictures added to the Library`); return; }
     const name = baseName(pics[0]).replace(/[\s_-]*\d+$/, '') || 'Sequence';
     const l = choice.what === 'ref' ? refLayer(name) : makeLayer(name);
-    addLayerWithCels(choice.what === 'ref' ? 'Import reference' : 'Import sequence', l, loaded.map(pic => fitted(pic)), f, choice.what === 'ref');
+    addLayerWithCels(choice.what === 'ref' ? 'Import reference' : 'Import sequence', l, loaded, f, choice.what === 'ref');
     setStatus(`${loaded.length} pictures on "${l.name}", frames ${f + 1}–${f + loaded.length}`);
   }
 
@@ -3662,7 +3662,8 @@
         ghost.remove();
         const r = $('stageArea').getBoundingClientRect();
         if (ev.type !== 'pointerup') return;
-        if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) { const q = toCanvas(ev); placeSymbol(sym, { x: Math.round(q.x), y: Math.round(q.y) }); }
+        const under = document.elementFromPoint(ev.clientX, ev.clientY), onStage = !under || !!under.closest('#stageArea'); // not under a panel lying over the stage
+        if (onStage && ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) { const q = toCanvas(ev); placeSymbol(sym, { x: Math.round(q.x), y: Math.round(q.y) }); }
         else setStatus('Let go over the stage to place a copy of the symbol there');
       };
       window.addEventListener('pointermove', move, true); window.addEventListener('pointerup', done, true); window.addEventListener('pointercancel', done, true);
@@ -4044,7 +4045,7 @@
       const f = f0 + i, sf = frames[p], old = keys.find(k => k.f === f);
       if (old) keys = keys.map(k => (k === old ? { ...k, sf } : k));
       else {
-        const k = keyedAt({ ...inst, keys }, f);
+        const k = keyedAt(inst, f); // the keys being built are not in order yet
         keys = keys.concat({ f, x: k.x, y: k.y, s: k.s, rot: k.rot, alpha: k.alpha, ease: 'linear', ...(k.rx ? { rx: k.rx } : {}), ...(k.ry ? { ry: k.ry } : {}), sf });
       }
       changes++;
@@ -4820,7 +4821,22 @@
     i = G.y.findIndex(y => Math.abs(y - p.y) <= tol);
     return i >= 0 ? { axis: 'y', index: i } : null;
   }
-  function startGuideDrag(axis, index, e) {
+  // A drag followed on the whole page. It also ends when the system takes the pointer away
+  // (a pinch, a scroll, the window losing the mouse), and then nothing is applied.
+  let docDragStop = null;
+  function docDrag(e, move, up, cancel) {
+    if (docDragStop) docDragStop();
+    const id = e && e.pointerId != null ? e.pointerId : null;
+    const mine = ev => id == null || ev.pointerId == null || ev.pointerId === id;
+    const onMove = ev => { if (mine(ev)) move(ev); };
+    const off = () => { document.removeEventListener('pointermove', onMove); document.removeEventListener('pointerup', onUp); document.removeEventListener('pointercancel', onCancel); docDragStop = null; };
+    const onUp = ev => { if (!mine(ev)) return; off(); up(ev); };
+    const onCancel = ev => { if (ev && !mine(ev)) return; off(); (cancel || up)(ev); };
+    document.addEventListener('pointermove', onMove); document.addEventListener('pointerup', onUp); document.addEventListener('pointercancel', onCancel);
+    docDragStop = () => onCancel(null);
+  }
+  function cancelDocDrags() { if (docDragStop) docDragStop(); }
+  function startGuideDrag(axis, index, e, pe) {
     guideDrag = { axis, index, pos: null, off: true };
     const r = stage.getBoundingClientRect();
     const move = ev => {
@@ -4830,8 +4846,6 @@
       drawOverlay();
     };
     const up = () => {
-      document.removeEventListener('pointermove', move);
-      document.removeEventListener('pointerup', up);
       const d = guideDrag;
       guideDrag = null;
       const G = guidesOf(), before = { x: G.x.slice(), y: G.y.slice() }, after = { x: G.x.slice(), y: G.y.slice() };
@@ -4842,8 +4856,7 @@
       commit({ label, do() { state.guides = { x: after.x.slice(), y: after.y.slice() }; }, undo() { state.guides = { x: before.x.slice(), y: before.y.slice() }; } });
       if (d.index < 0 && !viewSet.guides) { viewSet.guides = true; saveView(); }
     };
-    document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', up);
+    docDrag(e || pe, move, up, () => { guideDrag = null; drawOverlay(); });
     if (e) move(e);
   }
   // Rulers: strips along the top and left of the stage area, in stage pixels.
@@ -4853,8 +4866,8 @@
   rulerLeft.title = 'Drag right onto the stage to add a vertical guide';
   rulerCorner.title = 'Rulers (Ctrl+Shift+R to hide)';
   document.body.append(rulerTop, rulerLeft, rulerCorner);
-  rulerTop.addEventListener('pointerdown', e => { e.preventDefault(); startGuideDrag('y', -1, null); });
-  rulerLeft.addEventListener('pointerdown', e => { e.preventDefault(); startGuideDrag('x', -1, null); });
+  rulerTop.addEventListener('pointerdown', e => { e.preventDefault(); startGuideDrag('y', -1, null, e); });
+  rulerLeft.addEventListener('pointerdown', e => { e.preventDefault(); startGuideDrag('x', -1, null, e); });
   const RW = 18;
   function drawRulers() {
     const area = $('stageArea'), A = area.getBoundingClientRect();
@@ -4982,14 +4995,11 @@
     stage.style.cursor = 'grabbing';
     const move = ev => { area.scrollLeft = handDrag.sl - (ev.clientX - handDrag.x); area.scrollTop = handDrag.st - (ev.clientY - handDrag.y); };
     const up = () => {
-      document.removeEventListener('pointermove', move);
-      document.removeEventListener('pointerup', up);
       handDrag = null;
       stage.style.cursor = state.tool === 'hand' || spaceHeld ? 'grab' : '';
-      if (!spaceHeld && state.tool !== 'hand') setTool(state.tool);
+      if (!spaceHeld && state.tool !== 'hand') setTool(state.tool === 'select' && isLasso() ? 'lasso' : state.tool);
     };
-    document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', up);
+    docDrag(e, move, up);
   }
   function startViewTurn(e) {
     const F = stageFrame(), a0 = Math.atan2(e.clientY - F.cy, e.clientX - F.cx), r0 = viewRot;
@@ -5001,9 +5011,8 @@
       applyZoom();
       drawOverlay();
     };
-    const up = () => { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); setViewRot(viewRot); };
-    document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', up);
+    const up = () => { setViewRot(viewRot); };
+    docDrag(e, move, up);
   }
   let zoomDrag = null; // the Zoom tool's box: { a, b } in stage units
   function startZoomTool(e) {
@@ -5011,16 +5020,14 @@
     zoomDrag = { a, b: a };
     const move = ev => { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 4) { zoomDrag.b = toCanvas(ev); drawOverlay(); } };
     const up = ev => {
-      document.removeEventListener('pointermove', move);
-      document.removeEventListener('pointerup', up);
+      if (!zoomDrag) return;
       const { b } = zoomDrag;
       zoomDrag = null;
       drawOverlay();
       if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 4) zoomToBox(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
       else zoomAt(state.zoom * (alt || ev.altKey ? 1 / 1.5 : 1.5), ev.clientX, ev.clientY);
     };
-    document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', up);
+    docDrag(e, move, up, () => { zoomDrag = null; drawOverlay(); });
   }
   $('stageArea').addEventListener('pointerdown', e => {
     if (state.tool === 'hand' && e.button === 0 && e.shiftKey) { e.preventDefault(); e.stopPropagation(); startViewTurn(e); return; }
@@ -5612,6 +5619,7 @@
     const d = tlDrag;
     tlDrag = null;
     tlGrid.classList.remove('sizing');
+    if (e.type === 'pointercancel') { refresh(); return; } // the system took the pointer (a scroll, a pinch): nothing moves
     if (d.mode === 'size') { if (e.type === 'pointercancel' || d.to === d.b || !resizeRun(d.l, d.f, d.to - d.a + 1)) refresh(); }
     else if (d.mode === 'move' && d.df) moveFramesSel(d.df, e.altKey);
     else if (d.mode === 'key' && d.to !== d.from.f) moveKeyframe(d.l, d.from.f, d.to, d.from.row);
@@ -5634,7 +5642,7 @@
   let tlTap = null;
   tlGrid.addEventListener('pointerup', e => {
     if (e.button) return;
-    const c = e.target.closest('.cell[data-l]');
+    const under = document.elementFromPoint(e.clientX, e.clientY) || e.target, c = under.closest && under.closest('.cell[data-l]');
     if (!c) { tlTap = null; return; }
     const now = performance.now(), same = tlTap && tlTap.c === c.dataset.l + ':' + c.dataset.f && now - tlTap.t < 400 && Math.hypot(e.clientX - tlTap.x, e.clientY - tlTap.y) < 24;
     if (!same) { tlTap = { c: c.dataset.l + ':' + c.dataset.f, t: now, x: e.clientX, y: e.clientY }; return; }
@@ -5673,7 +5681,7 @@
   function onDoubleTap(el, ok, fn) {
     let last = null;
     el.addEventListener('pointerup', e => {
-      if (e.button || !ok(e.target)) { last = null; return; }
+      if (e.button || !ok(document.elementFromPoint(e.clientX, e.clientY) || e.target)) { last = null; return; }
       const now = performance.now(), twice = last && now - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24;
       last = twice ? null : { t: now, x: e.clientX, y: e.clientY };
       if (twice) setTimeout(() => fn(e), 0);
@@ -6411,7 +6419,7 @@
   }
   tlHeader.addEventListener('pointerdown', e => { stopPlay(); scrubbing = true; try { tlHeader.setPointerCapture(e.pointerId); } catch (err) { /* keep scrubbing without capture */ } scrubTo(e); });
   tlHeader.addEventListener('pointermove', e => { if (scrubbing) scrubTo(e); });
-  tlHeader.addEventListener('pointerup', () => { scrubbing = false; });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(n => tlHeader.addEventListener(n, () => { scrubbing = false; }));
   tlScroll.addEventListener('scroll', () => { tlLayers.scrollTop = tlScroll.scrollTop; placeOnion(); });
 
   // Onion-skin range on the frame numbers: drag the left handle for more or fewer frames before,
@@ -6637,7 +6645,7 @@
   // already started drawing, that bit is taken back.
   (() => {
     const area = $('stageArea'), touches = new Map();
-    let gesture = null, undoMark = 0, cancelling = false, tap = null, panning = null;
+    let gesture = null, undoMark = null, cancelling = false, tap = null, panning = null;
     area.addEventListener('pointerdown', e => { if (e.pointerType === 'pen') stylusSeen = true; }, true); // tap: a quick touch with 2 or 3 fingers (undo / redo)
     const pts = () => [...touches.values()];
     const dist = () => { const [a, b] = pts(); return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)); };
@@ -6649,13 +6657,16 @@
         e.stopPropagation(); e.preventDefault();
         panning = { x: e.clientX, y: e.clientY, sl: area.scrollLeft, st: area.scrollTop };
         tap = { t: performance.now(), n: 1, start: new Map([[e.pointerId, { x: e.clientX, y: e.clientY }]]), moved: false };
-        undoMark = undoStack.length;
+        undoMark = undoStack[undoStack.length - 1] || null;
+        cancelDocDrags(); // the finger moves the view here, not the Hand or Zoom tool as well
         return;
       }
-      if (touches.size === 1) { undoMark = undoStack.length; tap = { t: performance.now(), n: 1, start: new Map([[e.pointerId, { x: e.clientX, y: e.clientY }]]), moved: false }; return; }
+      if (touches.size === 1) { undoMark = undoStack[undoStack.length - 1] || null; tap = { t: performance.now(), n: 1, start: new Map([[e.pointerId, { x: e.clientX, y: e.clientY }]]), moved: false }; return; }
       if (tap) { tap.n = Math.max(tap.n, touches.size); tap.start.set(e.pointerId, { x: e.clientX, y: e.clientY }); }
       e.stopPropagation(); e.preventDefault();
-      if (gesture || touches.size !== 2) return;
+      cancelDocDrags(); // a Hand, Zoom or guide drag the first finger began
+      if (gesture) { if (touches.size === 2) gesture = { d0: dist(), z0: state.zoom, m: mid() }; return; } // a finger came back: measure from here
+      if (touches.size !== 2) return;
       if (panning) { // no line was started; the view goes back to where it was before the first finger moved it, if this turns out to be a tap
         if (tap) tap.view = { z: state.zoom, sl: panning.sl, st: panning.st };
         panning = null; gesture = { d0: dist(), z0: state.zoom, m: mid() }; return;
@@ -6664,7 +6675,8 @@
       cancelling = true; // ends the first finger's stroke; this finger is still down
       try { stage.dispatchEvent(new PointerEvent('pointercancel', { pointerId: first, pointerType: 'touch', bubbles: true })); } finally { cancelling = false; }
       let took = false;
-      while (undoStack.length > undoMark) { undoStack.pop().undo(); took = true; }
+      // by the step itself, not by how many there are: a full history stays the same length
+      if (!undoMark || undoStack.includes(undoMark)) while (undoStack.length && undoStack[undoStack.length - 1] !== undoMark) { undoStack.pop().undo(); took = true; }
       redoStack = keepRedo;
       if (took) refresh();
       gesture = { d0: dist(), z0: state.zoom, m: mid() };
@@ -6686,7 +6698,7 @@
     const up = e => {
       if (e.pointerType !== 'touch' || cancelling) return;
       touches.delete(e.pointerId);
-      if (gesture || panning) { e.stopPropagation(); if (!touches.size) { gesture = null; panning = null; } }
+      if (gesture || panning) { e.stopPropagation(); if (!touches.size) { gesture = null; panning = null; } else if (gesture && touches.size >= 2) gesture = { d0: dist(), z0: state.zoom, m: mid() }; }
       if (!touches.size && tap) { // all fingers up: a quick tap with two fingers undoes, with three redoes
         const t = tap; tap = null;
         if (!t.moved && t.n >= 2 && performance.now() - t.t < 450) {
@@ -10072,11 +10084,11 @@
       renderGradBar();
     };
     const up = ev => {
-      document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up);
       bar.style.opacity = 1;
-      if (Math.abs(ev.clientY - (R.top + R.height / 2)) > 40 && state.gradStops.length > 2) { state.gradStops.splice(i, 1); gradPick = 0; renderGradBar(); }
+      if (ev.type === 'pointerup' && Math.abs(ev.clientY - (R.top + R.height / 2)) > 40 && state.gradStops.length > 2) { state.gradStops.splice(i, 1); gradPick = 0; renderGradBar(); }
     };
-    document.addEventListener('pointermove', move); document.addEventListener('pointerup', up);
+    document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
   });
   $('gradBar').addEventListener('dblclick', e => {
     const i = e.target.dataset && e.target.dataset.i !== undefined ? +e.target.dataset.i : -1;
@@ -10412,7 +10424,9 @@
     if (pen && (pen.layer !== layer || pen.frame !== f)) finishPen(false);
     if (!pen) { pen = { layer, frame: f, pts: [] }; setStatus('Pen: click for corners, drag for curves. Click the first point to close; Enter or double-click to end; Backspace undoes a point; Esc drops the line.'); }
     const tol = 8 / state.zoom, P = pen.pts;
-    if (e.detail >= 2 && P.length >= 2) { finishPen(false); return; }
+    const now = performance.now(), twice = pen.last && now - pen.last.t < 400 && Math.hypot(pen.last.x - e.clientX, pen.last.y - e.clientY) < 16;
+    pen.last = { t: now, x: e.clientX, y: e.clientY };
+    if ((twice || e.detail >= 2) && P.length >= 2) { finishPen(false); return; }
     if (P.length >= 3 && Math.hypot(P[0][0] - p.x, P[0][1] - p.y) <= tol) { finishPen(true); return; }
     P.push([r2(p.x), r2(p.y), 1]);
     pen.dragging = { start: p };
@@ -10961,7 +10975,7 @@
   }
   $('gxReset').onclick = () => {
     const sh = gxShape();
-    if (!sh) { setStatus('Click a shape with a gradient fill first'); return; }
+    if (!sh || gxPick.cel !== curLayer().cels[state.frame]) { gxPick = null; setStatus('Click a shape with a gradient fill first'); return; }
     const layer = curLayer(), f = state.frame, before = cloneVec(gxPick.cel.vec), after = cloneVec(before), g = after[gxPick.idx].grad;
     delete g.cx; delete g.cy; delete g.len;
     commit(vecAction('Fit gradient', layer, f, before, after));
@@ -11590,6 +11604,7 @@
       layers: state.layers.map(l => ({ l, cels: l.cels.slice(), tail: l.tail, bk: l.bk, inst: l.inst ? [l.inst.start, l.inst.end, l.inst.keys] : null, poses: l.skin ? l.skin.poses : null })),
       tweens: snapTweens(),
       labels: labelsOf().map(x => ({ ...x })), range: state.range ? { ...state.range } : null,
+      camera: (state.camera || []).map(q => ({ ...q })),
     };
   }
   function restoreFrames(sn) {
@@ -11604,6 +11619,7 @@
     restoreTweens(sn.tweens);
     state.labels = sn.labels.map(x => ({ ...x }));
     state.range = sn.range ? { ...sn.range } : null;
+    if (sn.camera) state.camera = sn.camera.map(q => ({ ...q }));
   }
   // Labels and the play range move with frames inserted (by > 0) or removed (by < 0) at `at`
   // on every layer.
@@ -11728,7 +11744,7 @@
     const ok = frameEdit(k > 1 ? `Insert ${k} frames` : 'Insert frame', () => {
       const list = editableLayers(layers, skipped);
       if (!list.length) return false;
-      if (all && list.length === real.length && list.some(l => f0 <= layerEnd(l))) shiftMarks(f0, k);
+      if (all && list.length === real.length && list.some(l => f0 <= layerEnd(l))) { shiftMarks(f0, k); state.camera = state.camera.map(q => (q.f >= f0 ? { ...q, f: q.f + k } : q)); }
       list.forEach(l => {
         const end = layerEnd(l);
         if (end < 0 && f0 < state.frameCount) l.tail = state.frameCount - 1; // nothing drawn yet: more empty frames
@@ -12800,16 +12816,17 @@
 
   // ---------- Recording your voice ----------
   // The microphone is used only while the Record box is open; what you record becomes a sound at the current frame.
-  let voiceSeq = 1;
+  let voiceSeq = 1, recBusy = false;
   async function recordVoice() {
     if (editing) { setStatus('Sounds go on the main timeline. Click Done to leave the symbol first.'); return; }
-    if (document.querySelector('dialog[open]')) return;
+    if (recBusy || document.querySelector('dialog[open]')) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { tell('Sound can\'t be recorded on this device. You can still add a sound file.'); return; }
     stopPlay();
     getAudioCtx();
     let stream;
+    recBusy = true;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch (err) { tell('The microphone could not be used. Allow the app to use the microphone, then try again.'); return; }
+    catch (err) { recBusy = false; tell('The microphone could not be used. Allow the app to use the microphone, then try again.'); return; }
     let d = $('recDialog');
     if (!d) {
       d = document.createElement('dialog');
@@ -12825,11 +12842,11 @@
     $('recTime').textContent = '0.0 s';
     const chunks = [], t0 = performance.now();
     let keep = false, r;
-    try { r = new MediaRecorder(stream); } catch (err) { stream.getTracks().forEach(t => t.stop()); tell('Sound can\'t be recorded on this device.'); return; }
+    try { r = new MediaRecorder(stream); } catch (err) { recBusy = false; stream.getTracks().forEach(t => t.stop()); tell('Sound can\'t be recorded on this device.'); return; }
     const tick = setInterval(() => { $('recTime').textContent = ((performance.now() - t0) / 1000).toFixed(1) + ' s'; }, 100);
     r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     r.onstop = async () => {
-      clearInterval(tick);
+      clearInterval(tick); recBusy = false;
       stream.getTracks().forEach(t => t.stop()); // the microphone is let go at once
       if (!keep || !chunks.length) return;
       const type = r.mimeType || 'audio/webm', ext = /mp4|aac/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : 'webm';
@@ -12839,8 +12856,8 @@
       if (simpleOn) queueSimple();
     };
     $('recStop').onclick = () => { keep = true; d.close(); };
-    d.onclose = () => { if (r.state !== 'inactive') r.stop(); else { clearInterval(tick); stream.getTracks().forEach(t => t.stop()); } };
-    r.start(250);
+    d.onclose = () => { if (r.state !== 'inactive') r.stop(); else { clearInterval(tick); recBusy = false; stream.getTracks().forEach(t => t.stop()); } };
+    try { r.start(250); } catch (err) { d.onclose(); tell('Sound can\'t be recorded on this device.'); return; }
     d.showModal();
   }
   $('btnRecSound').onclick = recordVoice;
@@ -12969,7 +12986,8 @@
   const nativeApp = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   const nativePlugin = name => { const C = window.Capacitor; return (C.Plugins && C.Plugins[name]) || (C.registerPlugin ? C.registerPlugin(name) : null); };
   const onAndroid = nativeApp && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'android';
-  const MIMES = { mp4: 'video/mp4', webm: 'video/webm', gif: 'image/gif', png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', svg: 'image/svg+xml', html: 'text/html', json: 'application/json', zip: 'application/zip', wav: 'audio/wav', gpl: 'text/plain', txt: 'text/plain' };
+  const oldAndroid = (+(/Android (\d+)/.exec(navigator.userAgent) || [])[1] || 99) < 10; // Android 8 and 9 ask before writing to shared folders
+  const MIMES = { mp4: 'video/mp4', webm: 'video/webm', gif: 'image/gif', png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', svg: 'image/svg+xml', html: 'text/html', json: 'application/json', zip: 'application/zip', wav: 'audio/wav', gpl: 'application/octet-stream', txt: 'text/plain' };
   const mimeOf = name => MIMES[name.split('.').pop().toLowerCase()] || 'application/octet-stream';
   const blobBase64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error || new Error('The file could not be read')); r.readAsDataURL(blob); });
   const SAVE_CHUNK = 768 * 1024; // a multiple of 3, so the pieces join up in base64
@@ -12980,7 +12998,7 @@
   async function writeOnDevice(blob, name, { folder = '', replace = false } = {}) {
     const mime = mimeOf(name);
     if (onAndroid) {
-      if (!androidAsked) { androidAsked = true; const FS = nativePlugin('Filesystem'); if (FS && FS.requestPermissions) await FS.requestPermissions().catch(() => {}); } // only asks on Android 8 and 9
+      if (!androidAsked && oldAndroid) { androidAsked = true; const FS = nativePlugin('Filesystem'); if (FS && FS.requestPermissions) await FS.requestPermissions().catch(() => {}); } // only asks on Android 8 and 9
       const N = nativePlugin('FreeFrameNative');
       const { id } = await N.saveBegin({ name, mime, folder, replace });
       try {
@@ -13199,7 +13217,7 @@
     return new Promise((res, rej) => {
       const img = new Image();
       img.onload = () => res(img);
-      img.onerror = rej;
+      img.onerror = () => rej(new Error('A drawing in the file is damaged'));
       img.src = src;
     });
   }
@@ -13226,11 +13244,6 @@
     if (!data || data.app !== APP_ID || !Array.isArray(data.layers) || !data.layers.length) throw new Error('Not an Animation project file (.ffa)'); // (checked first: a file that can't be opened must not change which animation is open)
     data = migrateProject(data); // a file from an older version of the app is brought up to date first
     if (!opt.parseOnly && !opt.same && (data.version | 0) > FILE_VERSION) setTimeout(() => tell('This animation was saved by a newer version of the app. It opens, but what this version does not know is left out.\n\nSave it under another name, so the original keeps everything.'), 400);
-    if (galReady && !galOpening && !opt.parseOnly && !opt.same) {
-      await parkCurrent(); // what is on screen is kept before something else takes its place
-      setGalleryCurrent(null, ''); // opened from somewhere else: not one of My animations (yet)
-      histForget(); histFreshCur = true; // and its stored undo steps are not this project's
-    }
     if (!data || data.app !== APP_ID || !Array.isArray(data.layers) || !data.layers.length) {
       throw new Error('Not an Animation project file (.ffa)');
     }
@@ -13470,6 +13483,12 @@
     symbols.forEach((s, i) => { s.id = i + 1; maxId = i + 1; }); // fresh ids, kept by object
     if (opt.parseOnly) return { scenes: sceneList, symbols, w, h, broken };
 
+    // Only now, with the whole file read: a file that fails part-way leaves the open animation as it was
+    if (galReady && !galOpening && !opt.parseOnly && !opt.same) {
+      await parkCurrent(); // what is on screen is kept before something else takes its place
+      setGalleryCurrent(null, ''); // opened from somewhere else: not one of My animations (yet)
+      histForget(); histFreshCur = true; // and its stored undo steps are not this project's
+    }
     projectToken = Math.random();
     stopPlay();
     state.w = w; state.h = h; state.bg = data.background || '#ffffff';
@@ -13543,7 +13562,7 @@
         if (!window.indexedDB) { rej(new Error('This browser has no storage for autosave')); return; }
         const r = indexedDB.open(AUTOSAVE_DB, 1);
         r.onupgradeneeded = () => r.result.createObjectStore(AUTOSAVE_STORE);
-        r.onsuccess = () => res(r.result);
+        r.onsuccess = () => { const db = r.result; db.onclose = db.onversionchange = () => { try { db.close(); } catch (err) { /* already closed */ } dbPromise = null; }; res(db); }; // closed by the system: opened again next time
         r.onerror = () => rej(r.error || new Error('Storage is not available'));
         r.onblocked = () => rej(new Error('Storage is busy in another tab'));
       });
@@ -13552,9 +13571,9 @@
     return dbPromise;
   }
   async function dbRun(mode, fn) {
-    const db = await openDb();
+    let db = await openDb(), tx;
+    try { tx = db.transaction(AUTOSAVE_STORE, mode); } catch (err) { dbPromise = null; db = await openDb(); tx = db.transaction(AUTOSAVE_STORE, mode); } // a dead connection: once more with a new one
     return new Promise((res, rej) => {
-      const tx = db.transaction(AUTOSAVE_STORE, mode);
       const req = fn(tx.objectStore(AUTOSAVE_STORE));
       tx.oncomplete = () => res(req ? req.result : undefined);
       tx.onerror = () => rej(tx.error || new Error('Storage error'));
@@ -13859,7 +13878,7 @@
     try {
       const FS = nativePlugin('Filesystem'); // Android 8 and 9: only once files have been allowed (it asks when you save)
       const may = FS && FS.checkPermissions ? await FS.checkPermissions().catch(() => null) : null;
-      if (may && may.publicStorage && may.publicStorage !== 'granted') return;
+      if (oldAndroid && may && may.publicStorage && may.publicStorage !== 'granted') return; // Android 10 and later need no permission for this
       for (const m of await galList()) {
         const was = backSet.files[m.id];
         if (was && was.at >= m.savedAt) continue;
@@ -14196,6 +14215,10 @@
         dlg.close();
         res(!e.submitter || e.submitter.value === 'ok');
       };
+      // Closed some other way (the phone's Back button): the question must be answered, so ask again
+      let answered = false;
+      form.addEventListener('submit', () => { answered = true; }, { capture: true, once: true });
+      dlg.onclose = () => { if (answered) dlg.onclose = null; else dlg.showModal(); };
       form.addEventListener('submit', onSubmit);
       dlg.addEventListener('cancel', noEscape);
       dlg.showModal();
@@ -15471,6 +15494,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     } finally { exportSet = saved; $('exWhat').value = prev; }
   }
   async function makeFiles(o, label) {
+    exportStop = false; // an export cancelled earlier must not stop this one
     const files = [];
     publishCollect = files;
     const saved = exportSet;
@@ -17499,7 +17523,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   document.addEventListener('keyup', e => {
     if (e.key !== ' ' || !spaceHeld) return;
     spaceHeld = false;
-    if (!handDrag) setTool(state.tool); // the tool's own cursor again
+    if (!handDrag) setTool(state.tool === 'select' && isLasso() ? 'lasso' : state.tool); // the tool's own cursor again
     const typing = !!(e.target.matches && e.target.matches('input[type=number], input[type=text], textarea, select'));
     if (!spaceUsed && !typing && !document.querySelector('dialog[open]')) togglePlay();
   });
@@ -17908,7 +17932,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     longPress($('ssFrames'), '.ss-frame', card => { const f = +card.dataset.f; if (picking) pickTo(f); else frameMenu(f, card); });
     onDoubleTap($('ssFrames'), t => !picking && !!t.closest('.ss-frame'), e => { const c = e.target.closest('.ss-frame'); setTimeout(() => frameMenu(+c.dataset.f, c), 30); }); // the same menu
     onDoubleTap($('ssStrip'), t => !t.closest('button'), () => openTimelineSettings());
-    longPress($('ssLayerList'), '.ss-layer', (row, tg) => { const l = state.layers[+row.dataset.l]; if (l && tg && tg.closest && tg.closest('.ss-eye')) { toggleSee(l); refresh(); } else layerMenu(+row.dataset.l, row); });
+    longPress($('ssLayerList'), '.ss-layer', (row, tg) => { const l = state.layers[+row.dataset.l]; if (l && tg && tg.closest && tg.closest('.ss-eye')) { toggleSee(l); refresh(); } else layerRowMenu(+row.dataset.l, row); });
     $('ssFps').onclick = () => speedMenu($('ssFps'));
     $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Back up all animations', () => backUpAll()], ['Restore from a backup…', () => $('backupInput').click()], ['Recently deleted…', () => showBin()], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Preferences…', () => $('btnPrefs').click()], ['Report a problem…', () => openReport()], ['Privacy', () => openPrivacy()], ['Full interface', () => { hideHome(); setSimple(false); }]]);
     // a tile plays while it is pressed and held (under a mouse it plays by hovering: see the styles)
@@ -17976,7 +18000,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       ['Layer settings…', () => showLayerProps(curLayer())], ['Add a sound here…', () => $('btnAddSound').click()], ['Timeline settings…', () => openTimelineSettings()],
     ]);
   }
-  function layerMenu(i, row) {
+  function layerRowMenu(i, row) {
     state.layer = i; refresh();
     const l = state.layers[i];
     showPop(row, [
@@ -18584,7 +18608,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
         queueSimple();
       };
       if (c.tagName === 'BUTTON') c.onclick = go;
-      else c.addEventListener(c.type === 'range' || c.type === 'color' ? 'input' : 'change', go);
+      else c.addEventListener(c.type === 'range' || (c.type === 'color' && k !== 'bg') ? 'input' : 'change', go); // the background is one undo step, not one per shade passed
     });
     wireModeSwitch(body);
     $('ssProps').hidden = false;
@@ -18791,6 +18815,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, runAt, resizeRun, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();

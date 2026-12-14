@@ -1517,3 +1517,6 @@ dialog input[type=search] { background: var(--panel2); color: var(--text); borde
 .ss-obj-bar[hidden] { display: none; }
 .ss-obj-bar span { padding: 0 6px; color: var(--muted); white-space: nowrap; font-size: 13px; }
 .ss-obj-bar button { min-height: 38px; padding: 6px 12px; border-radius: 10px; white-space: nowrap; font-weight: 600; }
+
+/* Drags that must not be taken over by the system's own scrolling */
+.ruler, .side-resize, .tl-resize, .dock-resize, .grad-bar { touch-action: none; }
