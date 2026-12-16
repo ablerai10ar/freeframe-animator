@@ -1191,7 +1191,7 @@
     stage.height = overlay.height = state.h;
     strokeCanvas = makeCanvas(); strokeCtx = strokeCanvas.getContext('2d');
     scratch = makeCanvas(); scratchCtx = scratch.getContext('2d');
-    bufSets = [];
+    bufSets = []; bufSetsGpu = [];
   }
 
   // ---------- History ----------
@@ -1372,24 +1372,34 @@
 
   // Work canvases for masks and symbol effects, one set per nesting depth (a symbol inside
   // a symbol draws at depth 2, and must not reuse the canvases its parent is still using).
-  let bufSets = [];
+  let bufSets = [], bufSetsGpu = [];
   // bufRes: how many pixels the work canvases have per stage pixel (more when exporting enlarged,
   // so masked layers and symbol copies with effects stay sharp). drawScale: the export's scale,
   // so effect sizes (blur, shadow) grow with it.
   let bufRes = 1, drawScale = 1;
   const bufPrep = x => { x.setTransform(bufRes, 0, 0, bufRes, 0, 0); x.clearRect(0, 0, state.w, state.h); };
-  function bufs(depth) {
-    if (bufSets.res !== bufRes) { bufSets = []; bufSets.res = bufRes; }
-    if (!bufSets[depth]) {
-      const mk = () => { const c = makeCanvas(Math.round(state.w * bufRes), Math.round(state.h * bufRes)); return [c, c.getContext('2d')]; };
+  // Work canvases come in two sets. For a picture that goes to the screen (a GPU canvas) they are GPU canvases
+  // too: composing a tinted or masked symbol copy in memory and then drawing it to the screen uploaded it again
+  // on every redraw. For a picture made in memory (export, thumbnails) they stay in memory, so nothing is read
+  // back from the GPU.
+  const gpuDest = ctx => !!(ctx && ctx.canvas instanceof HTMLCanvasElement && !ctx.canvas._soft);
+  function bufs(depth, gpu = false) {
+    if (bufSets.res !== bufRes) { bufSets = []; bufSets.res = bufRes; bufSetsGpu = []; }
+    const sets = gpu ? bufSetsGpu : bufSets;
+    if (!sets[depth]) {
+      const mk = () => {
+        const w = Math.round(state.w * bufRes), h = Math.round(state.h * bufRes);
+        const c = gpu ? Object.assign(document.createElement('canvas'), { width: w, height: h }) : makeCanvas(w, h);
+        return [c, c.getContext('2d')];
+      };
       const [layerC, layerX] = mk(), [maskC, maskX] = mk(), [tmpC, tmpX] = mk();
-      bufSets[depth] = { layerC, layerX, maskC, maskX, tmpC, tmpX };
+      sets[depth] = { layerC, layerX, maskC, maskX, tmpC, tmpX };
     }
-    return bufSets[depth];
+    return sets[depth];
   }
 
   function drawFrameLayers(ctx, f, opts = {}, layers = state.layers) {
-    const b = bufs(opts.depth || 0);
+    const b = bufs(opts.depth || 0, gpuDest(ctx));
     if (opts.layers !== layers) opts = { ...opts, layers }; // symbol copies look up their parents here
     const one = (layer, i, t = ctx) => { // t: where it is drawn (the picture, or a buffer for a clipped or pixel layer)
       if (opts.only && layers === state.layers && layer !== opts.only) return; // exporting one layer
@@ -1434,7 +1444,7 @@
       ctx.globalAlpha *= (see ? see / 100 : 1) * op;
       if (mix) ctx.globalCompositeOperation = mix;
       if (px || base >= 0) {
-        const e = bufs(50 + (opts.depth || 0)); // buffers of their own: the layer's own mask uses the usual ones
+        const e = bufs(50 + (opts.depth || 0), gpuDest(ctx)); // buffers of their own: the layer's own mask uses the usual ones
         bufPrep(e.layerX);
         one(layer, i, e.layerX);
         if (base >= 0) {
@@ -1831,7 +1841,7 @@
     const fx = fxAt(inst, f), filter = fxFilter(fx), blend = BLENDS.includes(inst.blend) && inst.blend !== 'normal' ? inst.blend : null;
     const bevel = !!(fx && fx.bevel && (fx.bvAlpha == null || fx.bvAlpha > 0));
     const tinted = inst.tintAmt > 0 || filter !== 'none' || !!blend || bevel; // drawn on its own first, then put down
-    const b = tinted ? bufs(depth) : null;
+    const b = tinted ? bufs(depth, gpuDest(ctx) && !bevel) : null; // (the bevel reads pixels: in memory)
     const target = tinted ? b.tmpX : ctx;
     if (tinted) bufPrep(target);
     target.save();
@@ -18472,6 +18482,42 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       [(stripLayer ? '' : '✓ ') + 'All layers', () => setStripLayer(false)],
       ...state.layers.map((l, i) => [l, i]).filter(([l]) => l.type !== 'folder').reverse().map(([l, i]) => [(stripLayer && i === state.layer ? '✓ ' : '') + l.name + ' only', () => { state.layer = i; setStripLayer(true); refresh(); }]),
     ]);
+    // Drag the handle at the end of the current picture: right, it lasts longer (held frames are added after it,
+    // and what follows on this layer moves along); left, shorter. Like the end of a keyframe in the full
+    // timeline. The speed (frames a second) is never changed.
+    $('ssFrames').addEventListener('pointerdown', e => {
+      const grip = e.target.closest && e.target.closest('.grip');
+      if (!grip || e.button) return;
+      const box = $('ssFrames'), l = curLayer(), r = runAt(l, state.frame);
+      if (!r || isLocked(l)) return;
+      e.preventDefault(); e.stopPropagation(); stopPlay();
+      const first = box.querySelector('.ss-frame'), w = first.getBoundingClientRect().width;
+      stripDrag = { l, f: state.frame, a: r.a, b: r.b, to: r.b, id: e.pointerId };
+      try { box.setPointerCapture(e.pointerId); } catch (err) { /* keep going without capture */ }
+      const show = () => {
+        const d = stripDrag;
+        box.querySelectorAll('.ss-frame.size-new, .ss-frame.size-cut').forEach(c => c.classList.remove('size-new', 'size-cut'));
+        for (let g = Math.min(d.to, d.b) + 1; g <= Math.max(d.to, d.b); g++) { const c = box.querySelector(`.ss-frame[data-f="${g}"]`); if (c) c.classList.add(d.to > d.b ? 'size-new' : 'size-cut'); }
+        const n = d.to - d.a + 1, was = d.b - d.a + 1;
+        setStatus(n === was ? '' : `Let go: this picture will last ${manyText(n)} (now ${was}) at ${state.fps} fps`);
+      };
+      const move = ev => {
+        if (ev.pointerId !== stripDrag.id) return;
+        const x0 = box.querySelector('.ss-frame').getBoundingClientRect().left;
+        stripDrag.to = Math.max(stripDrag.a, Math.min(state.frameCount - 1 + 120, Math.floor((ev.clientX - x0) / w)));
+        show();
+      };
+      const end = ev => {
+        if (ev.pointerId !== stripDrag.id) return;
+        box.removeEventListener('pointermove', move); box.removeEventListener('pointerup', end); box.removeEventListener('pointercancel', end);
+        const d = stripDrag; stripDrag = null; longFired = true; // (the click that follows is not a tap on a frame)
+        box.querySelectorAll('.ss-frame.size-new, .ss-frame.size-cut').forEach(c => c.classList.remove('size-new', 'size-cut'));
+        if (ev.type === 'pointerup' && d.to !== d.b) { resizeRun(d.l, d.f, d.to - d.a + 1); queueSimple(); }
+        else { setStatus(''); updateSimple(); }
+      };
+      box.addEventListener('pointermove', move); box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+      show();
+    }, true);
     $('ssFrames').addEventListener('click', e => { if (longFired) { longFired = false; return; } const c = e.target.closest('.ss-frame'); if (c) tapFrame(+c.dataset.f, e); });
     longPress($('ssFrames'), '.ss-frame', card => { const f = +card.dataset.f; if (picking) pickTo(f); else frameMenu(f, card); });
     onDoubleTap($('ssFrames'), t => !picking && !!t.closest('.ss-frame'), e => { const c = e.target.closest('.ss-frame'); setTimeout(() => frameMenu(+c.dataset.f, c), 30); }); // the same menu
@@ -18509,7 +18555,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     });
     document.addEventListener('pointerdown', e => { const p = $('ssPop'); if (p && !p.hidden && !p.contains(e.target) && !e.target.closest('#ssMenuBtn, #ssColor, #ssTool-shapes, #ssTool-soften, #ssToolMore')) { p.hidden = true; } }, true);
   }
-  let longFired = false;
+  let longFired = false, stripDrag = null;
   // Press and hold (a finger or a stylus; a right-click with a mouse) on a frame, a layer or an animation
   // The menu a long press opens is often right under the finger: lifting the finger must not tap it
   function untilLifted() {
@@ -18537,7 +18583,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     showPop(card, [
       ['Pick several frames…', () => { setPicking(true); picked = new Set([f]); pickLast = f; updateSimple(); }],
       ['Empty frame before', () => simpleInsertBlank(f)], ['Empty frame after', () => simpleNewFrame(false)], ['Copy frame', () => simpleNewFrame(true)],
-      ['Move left', () => simpleMoveFrame(f, -1)], ['Move right', () => simpleMoveFrame(f, 1)], ['Delete frame', () => simpleDeleteFrame()], ['Empty the drawing', () => emptyDrawings([f])], ['Stays for…', () => speedMenu(card)],
+      ['Move left', () => simpleMoveFrame(f, -1)], ['Move right', () => simpleMoveFrame(f, 1)], ['Delete frame', () => simpleDeleteFrame()], ['Empty the drawing', () => emptyDrawings([f])], ['Stays for…', () => holdMenu(card)],
       ...(frameClip ? [['Paste frames after', () => pasteAfter(f)]] : []), ...(heldFrame(f) ? [['Make this its own drawing', () => ownDrawing(f)]] : []),
       ...(isFrameGroup(curLayer()) ? [...(f > curLayer().inst.start && f <= curLayer().inst.end ? [['Split the group here', () => splitGroup(curLayer(), f)]] : []), ['Ungroup into frames', () => ungroupFrames(curLayer())]] : []),
       ['Layer settings…', () => showLayerProps(curLayer())], ['Add a sound here…', () => $('btnAddSound').click()], ['Timeline settings…', () => openTimelineSettings()],
@@ -18802,8 +18848,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   // Speed: frames a second, and how many frames each picture stays
   let holdAll = false;
+  // Speed: frames a second only. How long a picture stays is set on the frame (holdMenu, or dragging the end of
+  // a frame in the strip): that adds or removes frames, and never changes the speed.
   function speedMenu(a) {
-    const S = barFrames(), many = picking && S.length > 1, cur = heldFor(S[0]);
     const info = () => { const t = state.frameCount / state.fps; return `${manyText(state.frameCount)} at ${state.fps} fps = ${t < 10 ? t.toFixed(1) : Math.round(t)} seconds`; };
     const setFps = v => { $('fps').value = v; $('fps').dispatchEvent(new Event('change')); queueSimple(); };
     barPop(a, 'Speed', [
@@ -18811,7 +18858,13 @@ canvas{max-width:100vw;max-height:100vh;display:block}
         const R = box.querySelector('#bsFps'); R.oninput = () => { box.querySelector('b').textContent = R.value; }; R.onchange = () => { setFps(R.value); speedMenu(a); };
       } },
       { stay: true, chips: [6, 8, 10, 12, 15, 24, 30, 60].map(v => [String(v), () => { setFps(v); speedMenu(a); }, v === state.fps]) },
-      { label: 'Each picture stays for this many frames', stay: true, chips: [[many ? `The ${S.length} picked` : 'This picture', () => { holdAll = false; speedMenu(a); }, !holdAll], ['All pictures', () => { holdAll = true; speedMenu(a); }, holdAll]] },
+      { html: '<small class="ss-note">Making a picture last longer adds frames; it never changes the speed. Drag the end of a frame in the strip, or hold a frame and pick Stays for.</small>' },
+    ]);
+  }
+  function holdMenu(a) {
+    const S = barFrames(), many = picking && S.length > 1, cur = heldFor(S[0]);
+    barPop(a, `How long it stays (${state.fps} fps stays as it is)`, [
+      { label: 'Each picture stays for this many frames', stay: true, chips: [[many ? `The ${S.length} picked` : 'This picture', () => { holdAll = false; holdMenu(a); }, !holdAll], ['All pictures', () => { holdAll = true; holdMenu(a); }, holdAll]] },
       { chips: [1, 2, 3, 4, 6, 8].map(n => [String(n), () => holdFor(holdAll ? Array.from({ length: state.frameCount }, (_, f) => f) : S, n), !holdAll && !many && n === cur]).concat([['…', () => askCount('How many frames should each picture stay?', n => holdFor(holdAll ? Array.from({ length: state.frameCount }, (_, f) => f) : S, n), 240)]]) },
     ]);
   }
@@ -18896,7 +18949,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   function barMenu(a) {
     barPop(a, 'Frames and playing', [{ items: [
       ['Add frames…', () => addMenu(a)], ['Copy and paste…', () => copyMenu(a)], ['Delete…', () => deleteMenu(a)], ['Pick several frames…', () => setPicking(true)],
-      ['Play…', () => playMenu(a)], ['Speed, and how long pictures stay…', () => speedMenu(a)], ['Add a sound here…', () => $('btnAddSound').click()], ['Onion skin and timeline settings…', () => openTimelineSettings()],
+      ['Play…', () => playMenu(a)], ['Speed…', () => speedMenu(a)], ['How long pictures stay…', () => holdMenu(a)], ['Add a sound here…', () => $('btnAddSound').click()], ['Onion skin and timeline settings…', () => openTimelineSettings()],
     ] }]);
   }
   // Brush, pencil and eraser: a small panel with ready-made brushes, size, opacity, smoothing and a preview
@@ -19261,7 +19314,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const shape2 = `${state.frameCount} ${state.w}×${state.h}`; // another size has pictures of another shape
     if (simpleCount !== shape2) {
       simpleCount = shape2;
-      box.innerHTML = Array.from({ length: state.frameCount }, (_, f) => `<button type="button" class="ss-frame${f === 0 || (f + 1) % 5 === 0 ? ' num' : ''}" role="option" data-f="${f}" aria-label="Frame ${f + 1}"><span>${f + 1}</span><i></i></button>`).join('');
+      box.innerHTML = Array.from({ length: state.frameCount }, (_, f) => `<button type="button" class="ss-frame${f === 0 || (f + 1) % 5 === 0 ? ' num' : ''}" role="option" data-f="${f}" aria-label="Frame ${f + 1}"><span>${f + 1}</span><i></i><b class="grip" aria-hidden="true"></b></button>`).join('');
       simpleSeq = simpleHeld = shownFrame = -1;
     }
     if (simpleSeq !== stripSeq() || simpleHeld !== state.frameCount) { // what each frame holds, worked out again only when something changed
@@ -19275,6 +19328,12 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     box.setAttribute('aria-multiselectable', String(picking));
     box.querySelectorAll('.ss-frame').forEach(c => { const f = +c.dataset.f; c.classList.toggle('picked', !!pk && pk.has(f)); c.classList.toggle('unplayed', !!R0 && (f < R0.a || f > R0.b)); if (pk) c.setAttribute('aria-selected', String(pk.has(f))); });
     box.querySelectorAll('.ss-frame.on').forEach(c => { c.classList.remove('on'); if (!picking) c.setAttribute('aria-selected', 'false'); });
+    // the picture on this frame: its frames are marked, and its last one has the handle that makes it last longer or shorter
+    if (!stripDrag) {
+      box.querySelectorAll('.ss-frame.in-run, .ss-frame.run-end').forEach(c => c.classList.remove('in-run', 'run-end'));
+      const r = !picking && !state.playing ? runAt(curLayer(), state.frame) : null;
+      if (r && !isLocked(curLayer())) for (let g = r.a; g <= r.b; g++) { const c = box.querySelector(`.ss-frame[data-f="${g}"]`); if (c) c.classList.add('in-run', ...(g === r.b ? ['run-end'] : [])); }
+    }
     const cur = box.querySelector(`.ss-frame[data-f="${state.frame}"]`);
     if (cur) { cur.classList.add('on'); if (!picking) cur.setAttribute('aria-selected', 'true'); if (!picking && shownFrame !== state.frame) { shownFrame = state.frame; const a = cur.offsetLeft - box.offsetLeft, w = cur.offsetWidth; if (a < box.scrollLeft || a + w > box.scrollLeft + box.clientWidth) box.scrollLeft = state.playing ? a - 8 : a - (box.clientWidth - w) / 2; } }
     // onion skin: the frames it shows get its colour (before / after), fainter further away
