@@ -13953,20 +13953,26 @@
     return [projectToken, state.w, state.h, state.bg,
       ...state.layers.flatMap(l => [thumbId(l.cels[0]?._blob), l.visible, l.op, l.mix, l.clip, l.px])];
   }
-  function projectThumb() {
+  // A project with symbols, tweens, vector layers, bones or a camera has no simple key for its first frame, so its
+  // picture was drawn again for every autosave (most of a metadata-only save on a phone). It is reused for up to
+  // 8 seconds instead; leaving the project (galKeepCurrent) always draws a fresh one, so the tile ends up current.
+  let thumbLast = null, thumbStale = false;
+  function projectThumb(fresh = false) {
     const key = staticThumbKey();
     if (key && thumbCache && key.length === thumbCache.key.length &&
         key.every((value, i) => value === thumbCache.key[i])) return thumbCache.image;
+    if (!key && !fresh && thumbLast && thumbLast.token === projectToken && performance.now() - thumbLast.at < 8000) { thumbStale = true; return thumbLast.image; }
     const W = 320, H = Math.max(1, Math.round(W * state.h / state.w)), c = makeCanvas(W, H), g = c.getContext('2d');
     g.fillStyle = state.bg; g.fillRect(0, 0, W, H); g.setTransform(W / state.w, 0, 0, H / state.h, 0, 0);
     try { drawFrameLayers(g, 0, {}); } catch (err) { return c.toDataURL('image/jpeg', 0.82); }
     const image = c.toDataURL('image/jpeg', 0.82);
     thumbCache = key ? { key, image } : null;
+    thumbLast = { token: projectToken, at: performance.now(), image }; thumbStale = false;
     return image;
   }
   // What My animations shows of the project on screen. Taken at once, together with the data, so a save that
   // finishes after another animation was opened still describes the animation it belongs to.
-  function galMetaNow(id, name) { return { id, name, savedAt: Date.now(), thumb: projectThumb(), frames: state.frameCount, w: state.w, h: state.h, fps: state.fps }; }
+  function galMetaNow(id, name, fresh) { return { id, name, savedAt: Date.now(), thumb: projectThumb(fresh), frames: state.frameCount, w: state.w, h: state.h, fps: state.fps }; }
   // One transaction: the revision counts up, the copy being replaced is kept as an earlier version when it is time, then the new one goes in.
   // body: { man, ids } (the structure, its parts already in the store) or { data } (a project holding its own drawings).
   // Notify the caller when the previous revision must stay reachable.
@@ -14014,8 +14020,8 @@
   async function galKeepCurrent() {
     if (!galleryId) { if (!hasWork()) return; setGalleryCurrent(newGalleryId(), await galNextName()); }
     const id = galleryId, key = id + ':' + changeSeq;
-    if (galKept === key) return; // kept already, nothing has changed since
-    const meta = galMetaNow(id, galleryName), strip = projectStrip(), reading = autosaveData(); // all read now: they belong to this animation whatever is opened meanwhile
+    if (galKept === key && !thumbStale) return; // kept already, nothing has changed since (and its picture is current)
+    const meta = galMetaNow(id, galleryName, true), strip = projectStrip(), reading = autosaveData(); // all read now: they belong to this animation whatever is opened meanwhile
     await galWrite(id, galleryName, await reading, meta);
     if (galleryId === id) galKept = key;
     try { await dbRun('readwrite', st => st.put(strip, 'strip:' + id)); } catch (err) { /* the tile just doesn't play */ }
@@ -18559,6 +18565,11 @@ canvas{max-width:100vw;max-height:100vh;display:block}
           longFired = true; buzz('hold');
           if (picking) { pickTo(hold.f); untilLifted(); stop(); return; }
           hold.armed = true; card.classList.add('copy-from'); untilLifted(); // the click that ends this hold is not a tap
+          // a blank keyframe (hollow dot) moves, with its frames, between its neighbouring keyframes, as in the full
+          // timeline; a frame with a drawing is copied; anything else only opens the menu when let go
+          { const l = curLayer(), run = runAt(l, hold.f); hold.layer = l;
+            hold.range = isBlankKey(l, hold.f) ? keyDragRange(l, hold.f) : null;
+            hold.mode = hold.range ? 'move' : run && run.c ? 'copy' : null; }
           try { box.setPointerCapture(hold.id); } catch (err) { /* keep going without capture */ }
         }, HOLD);
       });
@@ -18567,16 +18578,18 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       box.addEventListener('pointermove', e => {
         if (!hold || e.pointerId !== hold.id) return;
         if (!hold.armed) { if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) stop(); return; } // moved first: a scroll or a tap
-        if (!hold.drag && Math.abs(e.clientX - hold.x) < 12) return;
+        if (!hold.mode || (!hold.drag && Math.abs(e.clientX - hold.x) < 12)) return;
         if (!hold.drag) { hold.drag = true; box.classList.add('copying'); }
-        const t = cellAtX(e.clientX); hold.to = t;
+        let t = cellAtX(e.clientX);
+        if (hold.mode === 'move') t = Math.max(hold.range.min, Math.min(hold.range.max, t));
+        hold.to = t;
         box.querySelectorAll('.ss-frame.copy-to').forEach(c => c.classList.remove('copy-to'));
         const c = box.querySelector(`.ss-frame[data-f="${t}"]`); if (c) c.classList.add('copy-to');
-        setStatus(t === hold.f ? '' : `Let go: a copy of frame ${hold.f + 1}'s drawing goes to frame ${t + 1}`);
+        setStatus(t === hold.f ? '' : hold.mode === 'move' ? `Let go: the blank keyframe moves to frame ${t + 1} (it stays between its neighbouring keyframes)` : `Let go: a copy of frame ${hold.f + 1}'s drawing goes to frame ${t + 1}`);
         // near an end of the strip: it scrolls, to reach any frame
         const R = box.getBoundingClientRect(), edge = e.clientX < R.left + 28 ? -1 : e.clientX > R.right - 28 ? 1 : 0;
         clearInterval(hold.scroll); hold.scroll = 0;
-        if (edge) { const x = e.clientX; hold.scroll = setInterval(() => { box.scrollLeft += edge * 14; if (hold) { hold.to = cellAtX(x); box.querySelectorAll('.ss-frame.copy-to').forEach(k => k.classList.remove('copy-to')); const k = box.querySelector(`.ss-frame[data-f="${hold.to}"]`); if (k) k.classList.add('copy-to'); } }, 40); }
+        if (edge) { const x = e.clientX; hold.scroll = setInterval(() => { box.scrollLeft += edge * 14; if (hold) { hold.to = hold.mode === 'move' ? Math.max(hold.range.min, Math.min(hold.range.max, cellAtX(x))) : cellAtX(x); box.querySelectorAll('.ss-frame.copy-to').forEach(k => k.classList.remove('copy-to')); const k = box.querySelector(`.ss-frame[data-f="${hold.to}"]`); if (k) k.classList.add('copy-to'); } }, 40); }
       });
       const end = e => {
         if (!hold || e.pointerId !== hold.id) return;
@@ -18585,7 +18598,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
         setTimeout(() => { longFired = false; }, 450); // (a mouse sends no contextmenu to use it up)
         if (e.type !== 'pointerup') { setStatus(''); return; }
         if (!h.drag) { frameMenu(h.f, h.card); return; }
-        if (h.to >= 0 && h.to !== h.f) { copyKeyTo(curLayer(), h.f, h.to); queueSimple(); } else setStatus('');
+        if (h.to >= 0 && h.to !== h.f) { if (h.mode === 'move') moveKeyframe(h.layer, h.f, h.to, tlOrder.indexOf(state.layers.indexOf(h.layer))); else copyKeyTo(h.layer, h.f, h.to); queueSimple(); } else setStatus('');
       };
       box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
       box.addEventListener('contextmenu', e => { const t = e.target.closest('.ss-frame'); if (!t) return; e.preventDefault(); if (longFired) { longFired = false; return; } const f = +t.dataset.f; if (picking) pickTo(f); else frameMenu(f, t); });
