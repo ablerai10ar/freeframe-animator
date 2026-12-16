@@ -12154,6 +12154,28 @@
     return ok;
   }
 
+  // A copy of the drawing on frame f becomes a keyframe at frame t of the same layer, held until that layer's next
+  // keyframe (or for one frame past the end of the animation, which grows to reach it). The original stays.
+  function copyKeyTo(l, f, t) {
+    const r = runAt(l, f);
+    if (!r || !r.c) { setStatus('Nothing drawn on this frame of "' + l.name + '" to copy'); return false; }
+    if (isLocked(l)) { setStatus(`"${l.name}" is locked`); return false; }
+    t = Math.max(0, Math.round(t));
+    if (t >= r.a && t <= r.b) return false; // onto itself
+    if (t < state.frameCount && tweenAt(l, t)) { setStatus('That frame is part of a tween: copy the drawing to a frame outside it'); return false; }
+    const dest = t < state.frameCount ? runAt(l, t) : null, end = dest ? dest.b : t;
+    const ok = frameEdit('Copy keyframe', () => {
+      grow(l, t + 1);
+      const copy = copyCanvas(r.c);
+      for (let g = t; g <= end; g++) if (g === t || l.cels[g] === (dest && dest.c)) l.cels[g] = copy;
+      if (marked(l, t)) l.bk = l.bk.filter(x => x !== t);
+      state.frame = t;
+      return t + 1;
+    });
+    if (ok) { refresh(); setStatus(`Frame ${f + 1}'s drawing copied to frame ${t + 1}`); }
+    return ok;
+  }
+
   // Frame clipboard: copied frames, one row per layer, with the tweens that fit inside them.
   let frameClip = null;
   function copyRange(l, f0, f1) {
@@ -18519,7 +18541,55 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       show();
     }, true);
     $('ssFrames').addEventListener('click', e => { if (longFired) { longFired = false; return; } const c = e.target.closest('.ss-frame'); if (c) tapFrame(+c.dataset.f, e); });
-    longPress($('ssFrames'), '.ss-frame', card => { const f = +card.dataset.f; if (picking) pickTo(f); else frameMenu(f, card); });
+    // Hold a frame still for a moment (finger, pen or mouse): then drag it, and a copy of its drawing goes where you
+    // let go (on the current layer); let go without moving and its menu opens. A right-click opens the menu too.
+    {
+      const box = $('ssFrames'), HOLD = 420;
+      let hold = null;
+      const cellAtX = x => { const first = box.querySelector('.ss-frame'); if (!first) return -1; const r = first.getBoundingClientRect(); return Math.max(0, Math.min(state.frameCount - 1 + 60, Math.floor((x - r.left) / r.width))); };
+      const clear = () => { box.querySelectorAll('.ss-frame.copy-from, .ss-frame.copy-to').forEach(c => c.classList.remove('copy-from', 'copy-to')); box.classList.remove('copying'); };
+      const stop = () => { if (hold) { clearTimeout(hold.timer); clearInterval(hold.scroll); } hold = null; clear(); };
+      box.addEventListener('pointerdown', e => {
+        const card = e.target.closest && e.target.closest('.ss-frame');
+        if (!card || e.target.closest('.grip') || (e.pointerType === 'mouse' && e.button)) return;
+        stop();
+        hold = { card, f: +card.dataset.f, id: e.pointerId, x: e.clientX, y: e.clientY, armed: false, drag: false, to: -1 };
+        hold.timer = setTimeout(() => {
+          if (!hold) return;
+          longFired = true; buzz('hold');
+          if (picking) { pickTo(hold.f); untilLifted(); stop(); return; }
+          hold.armed = true; card.classList.add('copy-from'); untilLifted(); // the click that ends this hold is not a tap
+          try { box.setPointerCapture(hold.id); } catch (err) { /* keep going without capture */ }
+        }, HOLD);
+      });
+      // while a frame is held, a finger moving does not scroll the strip
+      box.addEventListener('touchmove', e => { if (hold && hold.armed) e.preventDefault(); }, { passive: false });
+      box.addEventListener('pointermove', e => {
+        if (!hold || e.pointerId !== hold.id) return;
+        if (!hold.armed) { if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) stop(); return; } // moved first: a scroll or a tap
+        if (!hold.drag && Math.abs(e.clientX - hold.x) < 12) return;
+        if (!hold.drag) { hold.drag = true; box.classList.add('copying'); }
+        const t = cellAtX(e.clientX); hold.to = t;
+        box.querySelectorAll('.ss-frame.copy-to').forEach(c => c.classList.remove('copy-to'));
+        const c = box.querySelector(`.ss-frame[data-f="${t}"]`); if (c) c.classList.add('copy-to');
+        setStatus(t === hold.f ? '' : `Let go: a copy of frame ${hold.f + 1}'s drawing goes to frame ${t + 1}`);
+        // near an end of the strip: it scrolls, to reach any frame
+        const R = box.getBoundingClientRect(), edge = e.clientX < R.left + 28 ? -1 : e.clientX > R.right - 28 ? 1 : 0;
+        clearInterval(hold.scroll); hold.scroll = 0;
+        if (edge) { const x = e.clientX; hold.scroll = setInterval(() => { box.scrollLeft += edge * 14; if (hold) { hold.to = cellAtX(x); box.querySelectorAll('.ss-frame.copy-to').forEach(k => k.classList.remove('copy-to')); const k = box.querySelector(`.ss-frame[data-f="${hold.to}"]`); if (k) k.classList.add('copy-to'); } }, 40); }
+      });
+      const end = e => {
+        if (!hold || e.pointerId !== hold.id) return;
+        const h = hold; stop();
+        if (!h.armed) return; // a tap: handled as a click
+        setTimeout(() => { longFired = false; }, 450); // (a mouse sends no contextmenu to use it up)
+        if (e.type !== 'pointerup') { setStatus(''); return; }
+        if (!h.drag) { frameMenu(h.f, h.card); return; }
+        if (h.to >= 0 && h.to !== h.f) { copyKeyTo(curLayer(), h.f, h.to); queueSimple(); } else setStatus('');
+      };
+      box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+      box.addEventListener('contextmenu', e => { const t = e.target.closest('.ss-frame'); if (!t) return; e.preventDefault(); if (longFired) { longFired = false; return; } const f = +t.dataset.f; if (picking) pickTo(f); else frameMenu(f, t); });
+    }
     onDoubleTap($('ssFrames'), t => !picking && !!t.closest('.ss-frame'), e => { const c = e.target.closest('.ss-frame'); setTimeout(() => frameMenu(+c.dataset.f, c), 30); }); // the same menu
     onDoubleTap($('ssStrip'), t => !t.closest('button'), () => openTimelineSettings());
     longPress($('ssLayerList'), '.ss-layer', (row, tg) => { const l = state.layers[+row.dataset.l]; if (l && tg && tg.closest && tg.closest('.ss-eye')) { toggleSee(l); refresh(); } else layerRowMenu(+row.dataset.l, row); });
@@ -19440,6 +19510,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, copyKeyTo, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();

@@ -1558,3 +1558,24 @@ dialog input[type=search] { background: var(--panel2); color: var(--text); borde
 .ss-frame.size-new { background: color-mix(in srgb, var(--accent) 30%, var(--panel2)); }
 .ss-frame.size-cut { background: color-mix(in srgb, #ef4444 35%, var(--panel2)); }
 .ss-frames { position: relative; }
+
+/* Frame numbers in a row above the cells, one over every frame, like a ruler */
+.ss-frame { height: 48px; padding: 16px 0 0; background-clip: content-box; border-right: none; }
+.ss-frame::marker { content: none; }
+.ss-frame i { margin-bottom: 11px; }
+.ss-frame span { display: block; top: 0; height: 15px; line-height: 15px; font-size: 9px; color: var(--muted, #9aa1b2); border-bottom: 1px solid var(--line); }
+.ss-frame.num span { color: var(--text); }
+.ss-frame.on span { color: #fff; background: var(--accent); border-radius: 3px 3px 0 0; font-weight: 700; }
+.ss-frame { box-shadow: inset -1px 0 0 var(--line); }
+.ss-frame.on { background: color-mix(in srgb, var(--accent) 38%, transparent); background-clip: content-box; box-shadow: inset -1px 0 0 var(--line), inset 0 -2px 0 var(--accent), inset 2px 0 0 var(--accent), inset -2px 0 0 var(--accent); }
+.ss-frame.in-run { box-shadow: inset -1px 0 0 var(--line), inset 0 -3px 0 var(--accent); }
+.ss-frame.on.in-run { box-shadow: inset 0 -3px 0 var(--accent), inset 2px 0 0 var(--accent), inset -2px 0 0 var(--accent); }
+.ss-frame[data-k="key"] + .ss-frame[data-k="held"], .ss-frame[data-k="held"] + .ss-frame[data-k="held"] { border-left-color: transparent; }
+.ss-frame .grip { top: 16px; }
+.ss-frame.picked:not(.held)::after { top: 18px; }
+
+/* Hold a frame, then drag: where a copy of its drawing will go */
+.ss-frame.copy-from { outline: 2px dashed var(--accent); outline-offset: -3px; }
+.ss-frames.copying .ss-frame { cursor: copy; }
+.ss-frame.copy-to { background: color-mix(in srgb, var(--accent) 55%, transparent); background-clip: content-box; }
+.ss-frame.copy-to i { background: #fff; border: none; }
