@@ -13581,6 +13581,10 @@
       });
       return Object.keys(out).length ? out : undefined;
     }
+    // Opening a big project: once the drawings decoded so far pass three quarters of the memory budget, each next
+    // one is packed as soon as it is decoded, so opening never holds every drawing unpacked at once (751 MB
+    // for Benchmark E on a computer, past what a phone can give a page). Packed drawings still show and unpack when changed.
+    let liveLoaded = 0;
     async function parseLayers(list, frameCount) {
     const layers = [];
     for (const ld of list) {
@@ -13627,6 +13631,8 @@
         const png = v instanceof Blob ? v : !ld.vector && !opt.parseOnly && typeof v === 'string' && projectPng(v, w, h);
         if (png) c._blob = Promise.resolve(png);
         l.cels[f] = c;
+        liveLoaded += w * h * 4;
+        if (!opt.parseOnly && liveLoaded > CEL_BUDGET * 0.75 && packCel(c)) liveLoaded -= w * h * 4;
       }
       // vector lines: rebuilt from their saved points (the saved picture is only a fallback)
       if (l.vector && Array.isArray(ld.vecs)) {
