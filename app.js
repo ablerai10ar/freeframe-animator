@@ -213,11 +213,41 @@
     viewCache.set(c, v);
     return v;
   }
+  // Showing a drawing on the screen (stage, onion skin): drawings are kept in memory (makeCanvas), and drawing one
+  // onto a GPU canvas uploads it again each time; at 1080p a frame took about 200 ms on a phone that way. So the
+  // screen draws from a GPU copy, kept while the drawing is unchanged: its saved PNG (_blob), which every edit
+  // clears, names the version. Never for the drawing on this frame of this layer, nor during a drag: those are
+  // being changed and are drawn as they are. Copies are bounded by size, oldest out first.
+  const gpuViews = new Map(), GPU_VIEW_BUDGET = ON_DEVICE ? 96e6 : 256e6;
+  let gpuViewBytes = 0, rawDrawImage = null;
+  function gpuView(c) {
+    const l = curLayer();
+    if (busy() || (l && l.cels && l.cels[state.frame] === c)) return c;
+    const W = CANVAS_W.get.call(c), H = CANVAS_H.get.call(c), bytes = W * H * 4;
+    if (!bytes || bytes > GPU_VIEW_BUDGET / 4) return c;
+    let e = gpuViews.get(c);
+    if (e && e.key === c._blob) { gpuViews.delete(c); gpuViews.set(c, e); return e.v; }
+    if (e) { gpuViews.delete(c); gpuViewBytes -= e.bytes; }
+    let v = e && e.bytes === bytes ? e.v : null;
+    while (gpuViewBytes + bytes > GPU_VIEW_BUDGET && gpuViews.size) {
+      const [k, o] = gpuViews.entries().next().value;
+      gpuViews.delete(k); gpuViewBytes -= o.bytes;
+      if (!v && o.bytes === bytes) v = o.v; else { CANVAS_W.set.call(o.v, 0); CANVAS_H.set.call(o.v, 0); }
+    }
+    if (!v) v = document.createElement('canvas');
+    if (CANVAS_W.get.call(v) !== W || CANVAS_H.get.call(v) !== H) { CANVAS_W.set.call(v, W); CANVAS_H.set.call(v, H); }
+    const g = v.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none';
+    g.clearRect(0, 0, W, H); rawDrawImage.call(g, c, 0, 0);
+    gpuViews.set(c, { key: c._blob, v, bytes }); gpuViewBytes += bytes;
+    return v;
+  }
   (() => { // every canvas method that reads or draws: unpack the canvases involved first
     const C2 = CanvasRenderingContext2D.prototype;
+    rawDrawImage = C2.drawImage;
     // Showing a packed drawing (playback, thumbnails, onion skin) only decodes it into a small set of
     // reused canvases; the drawing stays packed. It is unpacked for real only when it is changed or read.
-    const wrapSrc = name => { const f = C2[name]; C2[name] = function (src, ...rest) { if (src && src._cel) src._used = performance.now(); if (src && src._packed) src = packedView(src); if (this.canvas && this.canvas._packed) unpackCel(this.canvas); return f.call(this, src, ...rest); }; };
+    const wrapSrc = name => { const f = C2[name]; C2[name] = function (src, ...rest) { if (src && src._cel) src._used = performance.now(); if (src && src._packed) src = packedView(src); else if (name === 'drawImage' && src && src._soft && src._blob && this.canvas && !this.canvas._soft) src = gpuView(src); if (this.canvas && this.canvas._packed) unpackCel(this.canvas); return f.call(this, src, ...rest); }; };
     ['drawImage', 'createPattern'].forEach(wrapSrc);
     ['getImageData', 'putImageData', 'fillRect', 'clearRect', 'strokeRect', 'fill', 'stroke', 'fillText', 'strokeText', 'isPointInPath'].forEach(name => {
       const f = C2[name]; C2[name] = function (...a) { if (this.canvas && this.canvas._packed) unpackCel(this.canvas); return f.apply(this, a); };
@@ -267,6 +297,12 @@
   function makeCanvas(w = state.w, h = state.h) {
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
+    // Drawings are read back all the time (saving, their bounds, fill, packing). A canvas kept on the GPU makes
+    // each read wait for the GPU and copy the pixels back: on a phone that froze the page for 0.3-1.5 s after
+    // every edit (traced: CanvasRenderingContext2D::FinalizeFrame -> ReadbackImagePixels). Kept in memory, it doesn't.
+    // The first getContext fixes this; later getContext('2d') calls get the same context.
+    c.getContext('2d', { willReadFrequently: true });
+    c._soft = true; // kept in memory (see gpuView)
     return c;
   }
 
@@ -1284,7 +1320,18 @@
     if (layer.inst) { drawInstance(ctx, layer, f, opts); return; }
     const cel = layer.cels[f];
     const tw = tweenAt(layer, f);
-    if (stroke && opts.live && layer === stroke.layer && f === stroke.frame) {
+    if (stroke && opts.live && layer === stroke.layer && f === stroke.frame && liveClip) {
+      // only the part the stroke can change, on a canvas of that size (see render)
+      const [x, y, w, h] = liveClip;
+      if (!liveBuf) liveBuf = makeCanvas(w, h);
+      if (liveBuf.width < w || liveBuf.height < h) { liveBuf.width = Math.max(liveBuf.width, w); liveBuf.height = Math.max(liveBuf.height, h); }
+      const lx = liveBuf.getContext('2d');
+      lx.setTransform(1, 0, 0, 1, 0, 0); lx.clearRect(0, 0, w, h); lx.translate(-x, -y);
+      if (cel) lx.drawImage(cel, 0, 0);
+      mergeStroke(lx);
+      lx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(liveBuf, 0, 0, w, h, x, y, w, h);
+    } else if (stroke && opts.live && layer === stroke.layer && f === stroke.frame) {
       scratchCtx.clearRect(0, 0, state.w, state.h);
       if (cel) scratchCtx.drawImage(cel, 0, 0);
       mergeStroke(scratchCtx);
@@ -1455,25 +1502,30 @@
     ctx.restore();
   }
 
-  let onionOutline = null;
+  // Onion frames are put together on GPU canvases: they are only ever drawn onto the screen, never read, and
+  // composing them in memory then uploading the result made each step at 1080p slow on a phone.
+  let onionOutline = null, onionWork = null;
+  const gpuCanvas = old => { const c = old || document.createElement('canvas'); if (c.width !== state.w || c.height !== state.h) { c.width = state.w; c.height = state.h; } return c; };
   function drawOnion(ctx, f, tint, alpha) {
     if (f < 0 || f >= state.frameCount || f === state.frame) return;
-    scratchCtx.clearRect(0, 0, state.w, state.h);
-    if (onionSet.current) { const l = curLayer(); if (l && shown(l) && l.type !== 'folder') drawLayer(scratchCtx, l, f, {}); }
-    else drawFrameLayers(scratchCtx, f);
+    onionWork = gpuCanvas(onionWork);
+    const ox0 = onionWork.getContext('2d');
+    ox0.setTransform(1, 0, 0, 1, 0, 0); ox0.clearRect(0, 0, state.w, state.h);
+    if (onionSet.current) { const l = curLayer(); if (l && shown(l) && l.type !== 'folder') drawLayer(ox0, l, f, {}); }
+    else drawFrameLayers(ox0, f);
     if (onionSet.tint !== false) { // in its colour (before, after); with the colours off, the frames show as they are, only fainter
-      scratchCtx.globalCompositeOperation = 'source-atop';
-      scratchCtx.fillStyle = tint;
-      scratchCtx.fillRect(0, 0, state.w, state.h);
-      scratchCtx.globalCompositeOperation = 'source-over';
+      ox0.globalCompositeOperation = 'source-atop';
+      ox0.fillStyle = tint;
+      ox0.fillRect(0, 0, state.w, state.h);
+      ox0.globalCompositeOperation = 'source-over';
     }
-    let src = scratch;
+    let src = onionWork;
     if (onionSet.outline) { // only the edges of the drawing
-      if (!onionOutline || onionOutline.width !== state.w || onionOutline.height !== state.h) onionOutline = makeCanvas();
+      onionOutline = gpuCanvas(onionOutline);
       const ox = onionOutline.getContext('2d'), d = 1.5;
       ox.clearRect(0, 0, state.w, state.h);
-      [[-d, 0], [d, 0], [0, -d], [0, d]].forEach(([x, y]) => ox.drawImage(scratch, x, y));
-      ox.globalCompositeOperation = 'destination-out'; ox.drawImage(scratch, 0, 0); ox.globalCompositeOperation = 'source-over';
+      [[-d, 0], [d, 0], [0, -d], [0, d]].forEach(([x, y]) => ox.drawImage(onionWork, x, y));
+      ox.globalCompositeOperation = 'destination-out'; ox.drawImage(onionWork, 0, 0); ox.globalCompositeOperation = 'source-over';
       src = onionOutline; alpha = Math.min(1, alpha * 2.5);
     }
     ctx.globalAlpha = alpha;
@@ -4743,6 +4795,12 @@
     drawScene(ctx, f);
   }
 
+  let onionStrokeCache = null, onionCanvas = null;
+  function onionCacheCanvas() { // only ever drawn from, never read: a plain (GPU) canvas
+    if (!onionCanvas) onionCanvas = document.createElement('canvas');
+    if (onionCanvas.width !== state.w || onionCanvas.height !== state.h) { onionCanvas.width = state.w; onionCanvas.height = state.h; }
+    return onionCanvas;
+  }
   let renderQueued = false;
   function scheduleRender() {
     if (renderQueued) return;
@@ -4750,7 +4808,25 @@
     requestAnimationFrame(() => { renderQueued = false; render(); });
   }
 
+  // While a brush or eraser stroke is drawn only the part around it changes, so the screen is redrawn there
+  // alone: redrawing every layer of a 1080p frame on each move kept a phone's GPU busy. The first redraw of a
+  // stroke, mirrored strokes, other tools, playback and the camera view redraw everything; so does the end of
+  // the stroke (it is committed and the frame drawn again).
+  let liveClip = null, liveBuf = null;
+  function liveArea() {
+    if (!stroke || state.playing || cameraView() || !stroke.box || !['brush', 'eraser'].includes(stroke.tool)) return null;
+    if (ruler && ruler.on && ruler.mode === 'mirror' && rulerTool(stroke.tool)) return null;
+    if (!stroke.fullShown) { stroke.fullShown = true; return null; }
+    const A = strokeArea();
+    return A[2] * A[3] > state.w * state.h * 0.6 ? null : A;
+  }
   function render() {
+    liveClip = liveArea();
+    if (!liveClip) { renderAll(); return; }
+    sctx.save(); sctx.beginPath(); sctx.rect(...liveClip); sctx.clip();
+    try { renderAll(); } finally { sctx.restore(); liveClip = null; }
+  }
+  function renderAll() {
     sctx.fillStyle = state.bg;
     sctx.fillRect(0, 0, state.w, state.h);
     if (cameraView()) {
@@ -4762,10 +4838,19 @@
     if (state.editMulti && !state.playing) { // every frame in the band, shown fully
       for (let f = Math.max(0, state.frame - onionSet.before); f <= Math.min(state.frameCount - 1, state.frame + onionSet.after); f++) if (f !== state.frame) drawFrameLayers(sctx, f, { live: true });
     } else if (state.onion && !state.playing) {
-      const O = onionSet;
-      const fade = (k, n) => O.alpha * (O.fade ? 1 - 0.75 * (k - 1) / Math.max(1, n) : 1);
-      for (let k = O.before; k >= 1; k--) drawOnion(sctx, onionFrame(state.frame - k), O.colBefore, fade(k, O.before));
-      for (let k = O.after; k >= 1; k--) drawOnion(sctx, onionFrame(state.frame + k), O.colAfter, fade(k, O.after) * 0.8);
+      // While a stroke is drawn only this frame changes, so the onion frames are drawn once per stroke and
+      // reused on every move (they were most of the cost of each frame on a phone). Display only; rebuilt for every stroke.
+      const C = onionStrokeCache, hit = stroke && C && C.stroke === stroke && C.frame === state.frame && C.c.width === state.w && C.c.height === state.h;
+      if (!hit) {
+        const O = onionSet, into = stroke ? onionCacheCanvas() : sctx;
+        if (into !== sctx) into.getContext('2d').clearRect(0, 0, state.w, state.h);
+        const g = into === sctx ? sctx : into.getContext('2d');
+        const fade = (k, n) => O.alpha * (O.fade ? 1 - 0.75 * (k - 1) / Math.max(1, n) : 1);
+        for (let k = O.before; k >= 1; k--) drawOnion(g, onionFrame(state.frame - k), O.colBefore, fade(k, O.before));
+        for (let k = O.after; k >= 1; k--) drawOnion(g, onionFrame(state.frame + k), O.colAfter, fade(k, O.after) * 0.8);
+        onionStrokeCache = stroke ? { stroke, frame: state.frame, c: into } : null;
+      }
+      if (onionStrokeCache) sctx.drawImage(onionStrokeCache.c, 0, 0);
     }
     drawFrameLayers(sctx, state.frame, { live: true });
     drawOverlay();
@@ -13359,6 +13444,23 @@
     return { file, replace };
   }
 
+  // Reuse an already decoded, canvas-sized static PNG from a project file. Other
+  // formats, transforms and animation chunks need the rasterized canvas snapshot.
+  function projectPng(src, w, h) {
+    if (!src.startsWith('data:image/png;base64,iVBORw0KGgo') || src.length > 16 * 1024 * 1024) return null;
+    try {
+      const bytes = fromBase64(src.slice(22)), view = new DataView(bytes);
+      if (view.getUint32(16) !== w || view.getUint32(20) !== h || view.getUint8(24) !== 8 || view.getUint8(25) !== 6) return null;
+      for (let pos = 8; pos + 12 <= bytes.byteLength;) {
+        const type = view.getUint32(pos + 4);
+        pos += 12 + view.getUint32(pos);
+        if (type === 0x49454e44 && pos === bytes.byteLength) return new Blob([bytes], { type: 'image/png' });
+        // IHDR, IDAT, sRGB and pHYs only. Unknown metadata stays out of new saves.
+        if (![0x49484452, 0x49444154, 0x73524742, 0x70485973].includes(type)) break;
+      }
+    } catch (_) { /* use the canvas encoder */ }
+    return null;
+  }
   function loadImage(src) {
     return new Promise((res, rej) => {
       const img = new Image();
@@ -13490,7 +13592,8 @@
         const img = typeof v === 'string' ? await loadImage(v) : await createImageBitmap(v);
         c.getContext('2d').drawImage(img, 0, 0);
         if (img.close) img.close();
-        if (v instanceof Blob) c._blob = Promise.resolve(v); // already encoded: reuse for autosave
+        const png = v instanceof Blob ? v : !ld.vector && !opt.parseOnly && typeof v === 'string' && projectPng(v, w, h);
+        if (png) c._blob = Promise.resolve(png);
         l.cels[f] = c;
       }
       // vector lines: rebuilt from their saved points (the saved picture is only a fallback)
@@ -13627,6 +13730,7 @@
     }
     let maxId = 0;
     symbols.forEach((s, i) => { s.id = i + 1; maxId = i + 1; }); // fresh ids, kept by object
+    if (opt.requireAssets && broken.length) throw new Error('Unreadable sound: ' + broken.join(', '));
     if (opt.parseOnly) return { scenes: sceneList, symbols, w, h, broken };
 
     // Only now, with the whole file read: a file that fails part-way leaves the open animation as it was
@@ -13720,14 +13824,21 @@
     let db = await openDb(), tx;
     try { tx = db.transaction(AUTOSAVE_STORE, mode); } catch (err) { dbPromise = null; db = await openDb(); tx = db.transaction(AUTOSAVE_STORE, mode); } // a dead connection: once more with a new one
     return new Promise((res, rej) => {
-      const req = fn(tx.objectStore(AUTOSAVE_STORE));
+      let req;
+      try {
+        req = fn(tx.objectStore(AUTOSAVE_STORE));
+      } catch (err) {
+        // Rejecting a Promise alone still lets IndexedDB commit earlier requests.
+        try { tx.abort(); } catch (_) { /* already inactive */ }
+        rej(err);
+        return;
+      }
       tx.oncomplete = () => res(req ? req.result : undefined);
       tx.onerror = () => rej(tx.error || new Error('Storage error'));
       tx.onabort = () => rej(tx.error || new Error('Storage error'));
     });
   }
   const readAutosave = () => dbRun('readonly', st => st.get(AUTOSAVE_KEY));
-  const writeAutosave = rec => dbRun('readwrite', st => st.put(rec, AUTOSAVE_KEY));
   const clearAutosave = () => dbRun('readwrite', st => st.delete(AUTOSAVE_KEY));
 
   // ---------- My animations: every project kept on the device (Simple mode's home screen) ----------
@@ -13794,42 +13905,65 @@
     const keys = await dbRun('readonly', st => st.getAllKeys(verRange(id)));
     if (keys.length > VERSIONS_KEPT) await dbRun('readwrite', st => { keys.slice(0, keys.length - VERSIONS_KEPT).forEach(k => st.delete(k)); });
   }
-  const dropAllVersions = () => dbRun('readwrite', st => st.delete(IDBKeyRange.bound('ver:', 'ver:￿'))); // when the device is full: versions go first
+  // Only reuse a thumbnail when every contributing first-frame raster still
+  // has the same encoded snapshot. Complex scenes always use the renderer.
+  let thumbCache = null, thumbSerial = 0;
+  const thumbIds = new WeakMap();
+  function thumbId(snapshot) {
+    if (!snapshot) return 0;
+    if (!thumbIds.has(snapshot)) thumbIds.set(snapshot, ++thumbSerial);
+    return thumbIds.get(snapshot);
+  }
+  function staticThumbKey() {
+    if (state.camera.length || editing || state.layers.some(l => l.type !== 'normal' ||
+        l.vector || l.inst || l.skin || l.folder || l.ref || l.masked || l.tweens.length ||
+        (l.cels[0] && !l.cels[0]._blob))) return null;
+    return [projectToken, state.w, state.h, state.bg,
+      ...state.layers.flatMap(l => [thumbId(l.cels[0]?._blob), l.visible, l.op, l.mix, l.clip, l.px])];
+  }
   function projectThumb() {
+    const key = staticThumbKey();
+    if (key && thumbCache && key.length === thumbCache.key.length &&
+        key.every((value, i) => value === thumbCache.key[i])) return thumbCache.image;
     const W = 320, H = Math.max(1, Math.round(W * state.h / state.w)), c = makeCanvas(W, H), g = c.getContext('2d');
     g.fillStyle = state.bg; g.fillRect(0, 0, W, H); g.setTransform(W / state.w, 0, 0, H / state.h, 0, 0);
-    try { drawFrameLayers(g, 0, {}); } catch (err) { /* a picture still loading */ }
-    return c.toDataURL('image/jpeg', 0.82);
+    try { drawFrameLayers(g, 0, {}); } catch (err) { return c.toDataURL('image/jpeg', 0.82); }
+    const image = c.toDataURL('image/jpeg', 0.82);
+    thumbCache = key ? { key, image } : null;
+    return image;
   }
   // What My animations shows of the project on screen. Taken at once, together with the data, so a save that
   // finishes after another animation was opened still describes the animation it belongs to.
   function galMetaNow(id, name) { return { id, name, savedAt: Date.now(), thumb: projectThumb(), frames: state.frameCount, w: state.w, h: state.h, fps: state.fps }; }
   // One transaction: the revision counts up, the copy being replaced is kept as an earlier version when it is time, then the new one goes in.
   // body: { man, ids } (the structure, its parts already in the store) or { data } (a project holding its own drawings).
-  // Resolves to true when an earlier version was kept.
-  async function galPut(id, meta, body) {
+  // Notify the caller when the previous revision must stay reachable.
+  function queueGallery(st, id, meta, body, current, onVersion) {
     const now = Date.now();
+    // Publish the recovery pointer and gallery revision together, even on process death.
+    if (current) st.put(current, AUTOSAVE_KEY);
+    const g = st.get('meta:' + id);
+    g.onsuccess = () => {
+      const old = g.result;
+      meta.rev = ((old && old.rev) || 0) + 1;
+      meta.made = (old && old.made) || now;
+      meta.verAt = (old && old.verAt) || (old ? 0 : now);
+      if (old && now - (old.verAt || 0) >= VERSION_EVERY) {
+        meta.verAt = now;
+        const p = st.get('proj:' + id);
+        p.onsuccess = () => {
+          const was = p.result; // the copy being replaced: its structure stays as it is, and its parts stay in the store while this version names them
+          if (was && (was.man || was.data)) { onVersion(); st.put({ ...(was.man ? { man: was.man, ids: was.ids || [] } : { data: was.data }), savedAt: old.savedAt || now, name: old.name, frames: old.frames, rev: old.rev || 0 }, `ver:${id}:${String(old.savedAt || now).padStart(15, '0')}`); }
+          st.put(body, 'proj:' + id);
+        };
+      } else st.put(body, 'proj:' + id);
+      st.put(meta, 'meta:' + id);
+    };
+    return g;
+  }
+  async function galPut(id, meta, body, current = null) {
     let kept = false;
-    await dbRun('readwrite', st => {
-      const g = st.get('meta:' + id);
-      g.onsuccess = () => {
-        const old = g.result;
-        meta.rev = ((old && old.rev) || 0) + 1;
-        meta.made = (old && old.made) || now;
-        meta.verAt = (old && old.verAt) || (old ? 0 : now);
-        if (old && now - (old.verAt || 0) >= VERSION_EVERY) {
-          meta.verAt = now;
-          const p = st.get('proj:' + id);
-          p.onsuccess = () => {
-            const was = p.result; // the copy being replaced: its structure stays as it is, and its parts stay in the store while this version names them
-            if (was && (was.man || was.data)) { kept = true; st.put({ ...(was.man ? { man: was.man, ids: was.ids || [] } : { data: was.data }), savedAt: old.savedAt || now, name: old.name, frames: old.frames, rev: old.rev || 0 }, `ver:${id}:${String(old.savedAt || now).padStart(15, '0')}`); }
-            st.put(body, 'proj:' + id);
-          };
-        } else st.put(body, 'proj:' + id);
-        st.put(meta, 'meta:' + id);
-      };
-      return g;
-    });
+    await dbRun('readwrite', st => queueGallery(st, id, meta, body, current, () => { kept = true; }));
     await pruneVersions(id).catch(() => {});
     return kept;
   }
@@ -14025,13 +14159,18 @@
       const FS = nativePlugin('Filesystem'); // Android 8 and 9: only once files have been allowed (it asks when you save)
       const may = FS && FS.checkPermissions ? await FS.checkPermissions().catch(() => null) : null;
       if (oldAndroid && may && may.publicStorage && may.publicStorage !== 'granted') return; // Android 10 and later need no permission for this
+      const native = nativePlugin('FreeFrameNative');
+      const info = native?.info ? await native.info() : null;
+      const folder = info?.backupFolder;
       for (const m of await galList()) {
         const was = backSet.files[m.id];
-        if (was && was.at >= m.savedAt) continue;
+        if (backSet.damaged?.[m.id] === m.savedAt) continue;
+        const previousFolder = was?.folder || 'Documents/Animation/Backups';
+        if (was && was.at >= m.savedAt && (!folder || folder === previousFolder)) continue;
         const rec = await galRead(m.id);
         if (!rec || !rec.data) continue;
-        await writeOnDevice(await projectBlob(rec.data, m), `${safeName(m.name)}-${m.id.slice(-4)}.ffa`, { folder: 'Backups', replace: true });
-        backSet.files[m.id] = { at: m.savedAt }; backSet.auto = Date.now(); delete backSet.fail; saveBackSet();
+        const backup = await writeOnDevice(await projectBlob(rec.data, m), `${safeName(m.name)}-${m.id.slice(-4)}.ffa`, { folder: 'Backups', replace: true });
+        backSet.folder = backup.folder; backSet.files[m.id] = { at: m.savedAt, folder: backup.folder }; backSet.auto = Date.now(); delete backSet.fail; saveBackSet();
       }
     } catch (err) { noteError('auto backup: ' + (err && err.message || err)); backSet.fail = String(err && err.message || err); saveBackSet(); } finally { backing = false; }
     if ($('ssHome') && !$('ssHome').hidden) homeNote();
@@ -14046,9 +14185,89 @@
   }
 
   // PNG of a drawing, encoded once and reused until the drawing changes (applyCel clears it).
+  // Canvas.toBlob may wait several seconds for a WebView idle task. Capture pixels
+  // synchronously, then encode off the editor thread with a bounded transfer budget.
+  function pngWorkerMain() {
+    self.onmessage = async ({ data: { id, image } }) => {
+      try {
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        canvas.getContext('2d').putImageData(image, 0, 0);
+        const png = await canvas.convertToBlob({ type: 'image/png' });
+        canvas.width = 0;
+        self.postMessage({ id, png });
+      } catch (_) { self.postMessage({ id }); }
+    };
+  }
+  let pngWorker, pngDisabled = false, pngBytes = 0, pngSerial = 0;
+  const pngJobs = new Map();
+  function stopPngWorker() {
+    pngDisabled = true;
+    pngWorker?.terminate();
+    pngWorker = null;
+    for (const job of pngJobs.values()) {
+      clearTimeout(job.timer);
+      job.reject(new Error('PNG encoder unavailable. Retry to use the canvas encoder.'));
+    }
+    pngJobs.clear();
+    pngBytes = 0;
+    for (const job of pngWaiting) job.reject(new Error('PNG encoder unavailable. Retry to use the canvas encoder.'));
+    pngWaiting = []; pngWaitBytes = 0;
+  }
+  // In the worker at once: up to 12 MB of pixels (one job always, however big). Waiting their turn: snapshots
+  // up to 64 MB more. The pixels are copied when the drawing is asked for, so what is saved is that moment.
+  // Only beyond both does the canvas encoder take over: on Android it can wait seconds for an idle moment
+  // (two 1080p drawings in one save took 13.7 s that way, because one 1080p drawing is 8.3 MB).
+  const PNG_INFLIGHT = 12 * 1024 * 1024, PNG_WAITING = 64 * 1024 * 1024;
+  let pngWaiting = [], pngWaitBytes = 0;
+  const pngFits = size => !pngJobs.size || (pngBytes + size <= PNG_INFLIGHT && pngJobs.size < 4);
+  function pngSend(job) {
+    pngJobs.set(job.id, job);
+    pngBytes += job.size;
+    job.timer = setTimeout(stopPngWorker, 30000);
+    const image = job.image; job.image = null;
+    pngWorker.postMessage({ id: job.id, image }, [image.data.buffer]);
+  }
+  function pngNext() {
+    while (pngWaiting.length && pngWorker && pngFits(pngWaiting[0].size)) {
+      const job = pngWaiting.shift();
+      pngWaitBytes -= job.size;
+      pngSend(job);
+    }
+  }
+  function workerPng(c) {
+    if (pngDisabled || !window.Worker || !window.OffscreenCanvas?.prototype.convertToBlob) return null;
+    if (c._packed) unpackCel(c);
+    const size = c.width * c.height * 4;
+    if (!size) return null;
+    const now = pngFits(size) && !pngWaiting.length;
+    if (!now && pngWaitBytes + size > PNG_WAITING) return null;
+    try {
+      if (!pngWorker) {
+        const source = '(' + pngWorkerMain.toString() + ')()';
+        const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        try { pngWorker = new Worker(url); } finally { URL.revokeObjectURL(url); }
+        pngWorker.onerror = pngWorker.onmessageerror = stopPngWorker;
+        pngWorker.onmessage = ({ data: { id, png } }) => {
+          const job = pngJobs.get(id);
+          if (!job) return;
+          if (!png?.size || png.type !== 'image/png') { stopPngWorker(); return; }
+          clearTimeout(job.timer);
+          pngJobs.delete(id);
+          pngBytes -= job.size;
+          job.resolve(png);
+          pngNext();
+        };
+      }
+      const job = { id: ++pngSerial, size, image: c.getContext('2d').getImageData(0, 0, c.width, c.height) };
+      const p = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
+      if (now) pngSend(job); else { pngWaiting.push(job); pngWaitBytes += size; }
+      return p;
+    } catch (_) { return null; }
+  }
+
   function celBlob(c) {
     if (!c._blob) {
-      const p = new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Could not encode a drawing'))), 'image/png'));
+      const p = workerPng(c) || new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Could not encode a drawing'))), 'image/png'));
       p.catch(() => { if (c._blob === p) c._blob = null; }); // try again next time
       c._blob = p;
     }
@@ -14056,13 +14275,18 @@
   }
 
   async function autosaveData() {
-    // Everything is read right now (toBlob takes its picture of each drawing immediately),
+    // Both encoders snapshot the drawing immediately,
     // so the saved copy is one consistent moment even though encoding finishes later.
     const meta = projectMeta();
     const sc = serScenes(celBlob, s => ({ ...soundMeta(s), bytes: s.bytes }));
     const symbols = serSymbols(celBlob);
     const every = sc.layers.concat(...(sc.scenes || []).map(x => x.layers), ...symbols.map(s => s.layers));
-    for (const l of every) l.cels = await Promise.all(l.cels);
+    // Resolve only drawings. Holds and blanks already have their final value.
+    const pending = [];
+    for (const layer of every) layer.cels.forEach((cel, i) => {
+      if (cel && cel !== true) pending.push(cel.then(blob => { layer.cels[i] = blob; }));
+    });
+    await Promise.all(pending);
     return { ...meta, ...sc, symbols };
   }
 
@@ -14070,7 +14294,7 @@
   // My animations, and the token that changes whenever another project is opened) is noted before anything
   // waits, with the data and the picture for its tile. So a save that finishes after another animation was
   // opened still goes to its own animation, and never into the one now on screen.
-  let savingNow = null, freedSpace = false;
+  let savingNow = null;
   var lastSave = null; // what the last autosave wrote: { parts: drawings and sounds written, of: how many the project has }
   async function autosaveNow() {
     clearTimeout(autosaveTimer);
@@ -14089,38 +14313,32 @@
   async function autosaveRun() {
     const seq = changeSeq, token = projectToken, gid = galleryId, gname = galleryName;
     const pk = gid || 'cur', labels = histLabels.splice(0); // the undoable changes since the last checkpoint: they belong to this save
+    let saved = null;
     showAutosave('saving');
     try {
       const meta = gid ? galMetaNow(gid, gname) : null, data = await autosaveData();
-      let hn; // the undo step this saved state is equal to: written with the work, so a restart knows where in the history it is
-      let saved = null; // the structure and the ids of its parts, once the parts are in the store
-      const write = async () => {
-        if (!gid && projectToken !== token) return; // work that was in no list and has left the screen: it was kept as one of My animations, or given up
-        const H = await histOpen(pk);
-        if (!saved) { // only the drawings and sounds that are not stored yet are written (and the undo step, if a change asks for one)
-          saved = await partsSave(H, data, labels);
-          hn = saved.n != null ? saved.n : H.at;
-          lastSave = { parts: saved.wrote, of: saved.ids.length };
-        }
-        const body = { man: saved.man, ids: saved.ids };
-        // the work on screen, with the animation it belongs to: at the next start the two can't be mixed up
-        if (projectToken === token) await writeAutosave({ savedAt: Date.now(), pk, ...body, gid: gid || null, gname: gid ? gname : '', hn });
-        if (gid) { // and in My animations
+      if (!gid && projectToken !== token) return; // work that was in no list and has left the screen: it was kept as one of My animations, or given up
+      const H = await histOpen(pk);
+      if (!gid && projectToken !== token) return;
+      let kept = false;
+      // History eviction, new assets and both pointers commit or roll back together.
+      saved = await partsSave(H, data, labels, (st, body, hn) => {
+        const current = projectToken === token ? { savedAt: Date.now(), pk, ...body, gid: gid || null, gname: gid ? gname : '', hn } : null;
+        if (gid) {
           meta.hn = hn;
-          if (await galPut(gid, meta, body)) H.verIds = await verIdsOf(gid); // an earlier version was kept: its parts stay
-          if (galleryId === gid && projectToken === token) galKept = gid + ':' + seq;
+          queueGallery(st, gid, meta, body, current, () => { kept = true; });
+        } else if (current) st.put(current, AUTOSAVE_KEY);
+      });
+      lastSave = { parts: saved.wrote, of: saved.ids.length };
+      if (gid) {
+        if (kept) {
+          await pruneVersions(gid).catch(() => {});
+          H.verIds = await verIdsOf(gid);
         }
-        H.manIds = new Set(saved.ids);
-        await partsSweep(H).catch(err => noteError('sweep: ' + (err && err.message || err)));
-      };
-      try { await write(); } catch (err) {
-        if (freedSpace || !/quota/i.test(`${err && err.name} ${err && err.message}`)) throw err;
-        freedSpace = true; // the device is full: the earlier versions and the stored undo steps make room, once, and the save is tried again
-        await dropAllVersions();
-        await dbRun('readwrite', st => { st.delete(IDBKeyRange.bound('hist:', 'hist:￿')); }); // (their parts go with the sweep after the save)
-        hist = null; histOpening = null; if (saved) saved.n = null; hn = null;
-        await write();
+        if (galleryId === gid && projectToken === token) galKept = gid + ':' + seq;
       }
+      H.manIds = new Set(saved.ids);
+      await partsSweep(H).catch(err => noteError('sweep: ' + (err && err.message || err)));
       if (projectToken !== token) return; // another project is on screen now: its own saves keep the count
       savedSeq = seq;
       pendingSince = changeSeq === seq ? 0 : Date.now();
@@ -14160,19 +14378,83 @@
   const histIdOf = o => { let id = histIds.get(o); if (!id) { id = Date.now().toString(36) + (++histCount).toString(36) + Math.random().toString(36).slice(2, 5); histIds.set(o, id); } return id; };
   function histNote(label) { if (autosaveOn) histLabels.push(label || 'Change'); } // an undoable change was made: the next autosave keeps a checkpoint
   // The autosave's data with every drawing and sound replaced by its id, and the list of what those ids stand for
+  // IndexedDB only. Store long runs of exposure holds (+) or blanks (-) once.
+  // Keep short or dense timelines in their original form, and never change .ffa files.
+  function packExposures(cels) {
+    if (cels.length < 128 || cels.length > 1000000) return cels;
+    const runs = [];
+    for (const cel of cels) {
+      if (cel === true || cel == null) {
+        const step = cel === true ? 1 : -1;
+        const last = runs.length - 1;
+        if (typeof runs[last] === 'number' && runs[last] * step > 0) runs[last] += step;
+        else runs.push(step);
+      } else if (cel.b) runs.push(cel);
+      else return cels;
+      if (runs.length * 2 >= cels.length) return cels;
+    }
+    return { exposureRunsV1: runs, length: cels.length };
+  }
+  function expandLayer(layer) {
+    const encoded = layer.cels;
+    if (Array.isArray(encoded)) return layer;
+    const length = encoded?.length, runs = encoded?.exposureRunsV1;
+    if (!Array.isArray(runs) || !Number.isInteger(length) || length < 128 || length > 1000000)
+      throw new Error('Invalid exposure table');
+    const cels = new Array(length);
+    let frame = 0;
+    for (const run of runs) {
+      if (frame >= length) throw new Error('Exposure table overflow');
+      if (typeof run?.b === 'string' && run.b) cels[frame++] = run;
+      else if (Number.isInteger(run) && run && Math.abs(run) <= length - frame) {
+        const end = frame + Math.abs(run);
+        cels.fill(run > 0 ? true : null, frame, end);
+        frame = end;
+      } else throw new Error('Invalid exposure run');
+    }
+    if (frame !== length) throw new Error('Incomplete exposure table');
+    return { ...layer, cels };
+  }
   function histPack(data) {
     const parts = new Map();
-    const lay = l => ({ ...l, cels: l.cels.map(c => { if (!(c instanceof Blob)) return c; const id = histIdOf(c); parts.set(id, c); return { b: id }; }) });
+    const lay = l => ({ ...l, cels: packExposures(l.cels.map(c => {
+      if (!(c instanceof Blob)) return c;
+      const id = histIdOf(c);
+      parts.set(id, c);
+      return { b: id };
+    })) });
     const snd = s => { if (!s || !s.bytes) return s; const id = histIdOf(s.bytes), o = { ...s, s: id }; delete o.bytes; parts.set(id, s.bytes); return o; };
     const scene = x => ({ ...x, layers: x.layers.map(lay), sounds: (x.sounds || []).map(snd) });
     return { snap: { ...scene(data), scenes: data.scenes ? data.scenes.map(scene) : undefined, symbols: (data.symbols || []).map(s => ({ ...s, layers: s.layers.map(lay) })) }, parts };
   }
+  // Raster blobs are immutable. Sound buffers follow the same replace-on-edit policy as histIds.
+  const partDigests = new WeakMap();
+  async function partDigest(part) {
+    if (partDigests.has(part)) return partDigests.get(part);
+    const bytes = part instanceof Blob ? await part.arrayBuffer() : part;
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const hex = Array.from(hash, b => b.toString(16).padStart(2, '0')).join('');
+    partDigests.set(part, hex);
+    return hex;
+  }
   async function histUnpack(pk, snap) {
+    const expand = item => ({ ...item, layers: item.layers.map(expandLayer) });
+    snap = { ...expand(snap), scenes: snap.scenes?.map(expand), symbols: snap.symbols?.map(expand) };
     const ids = new Set(), seeL = l => l.cels.forEach(c => { if (c && c.b) ids.add(c.b); }), seeS = x => { x.layers.forEach(seeL); (x.sounds || []).forEach(s => { if (s && s.s) ids.add(s.s); }); };
     seeS(snap); (snap.scenes || []).forEach(seeS); (snap.symbols || []).forEach(s => s.layers.forEach(seeL));
     const got = new Map();
     await dbRun('readonly', st => { ids.forEach(id => { const r = st.get(`hb:${pk}:${id}`); r.onsuccess = () => { if (r.result) got.set(id, r.result); }; }); });
     if (got.size !== ids.size) throw new Error('part of this earlier step is no longer stored');
+    // Old manifests have no hashes. Verify new ones before decoding or exporting any media.
+    if (snap.partHashes) {
+      for (const [id, part] of got) {
+        if (snap.partHashes[id] !== await partDigest(part)) throw new Error('Stored artwork or audio failed its integrity check');
+        // Reopening a verified drawing must not turn it into a new part on the next save.
+        if (part instanceof Blob) histIds.set(part, id);
+      }
+      const { partHashes, ...document } = snap;
+      snap = document;
+    }
     const lay = l => ({ ...l, cels: l.cels.map(c => (c && c.b ? got.get(c.b) : c)) });
     const snd = s => { if (!s || !s.s) return s; const o = { ...s, bytes: got.get(s.s) }; delete o.s; return o; };
     const scene = x => ({ ...x, layers: x.layers.map(lay), sounds: (x.sounds || []).map(snd) });
@@ -14229,21 +14511,28 @@
   function histForget() { hist = null; histLabels = []; } // another project is on screen
   // Puts the parts of `data` that are not stored yet into the store (and, with labels, a new undo step with
   // them, in the same transaction). Returns the structure, the ids it names, and the step's number if one was made.
-  async function partsSave(H, data, labels) {
+  async function partsSave(H, data, labels, publish) {
     const pk = H.pk, { snap, parts } = histPack(data), ids = [...parts.keys()];
+    // Hash sequentially before opening the transaction to bound temporary media allocations.
+    if (window.crypto?.subtle && ids.length) {
+      snap.partHashes = {};
+      for (const [id, part] of parts) snap.partHashes[id] = await partDigest(part);
+    }
     let entry = null, gone = [];
     if (labels && labels.length) {
       const names = [...new Set(labels)];
-      entry = { n: H.next++, t: Date.now(), ids, label: labels.length === 1 ? labels[0] : `${labels.length} changes: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}` };
+      entry = { n: H.next, t: Date.now(), ids, label: labels.length === 1 ? labels[0] : `${labels.length} changes: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}` };
       if (H.list.length + 1 > HIST_MAX) gone = H.list.slice(0, H.list.length + 1 - HIST_MAX);
     }
     const fresh = ids.filter(id => !H.stored.has(id));
-    if (fresh.length || entry) await dbRun('readwrite', st => {
+    if (fresh.length || entry || publish) await dbRun('readwrite', st => {
       fresh.forEach(id => st.put(parts.get(id), `hb:${pk}:${id}`));
       if (entry) { st.put({ ...entry, snap }, histKey(pk, entry.n)); gone.forEach(e => st.delete(histKey(pk, e.n))); }
+      if (publish) publish(st, { man: snap, ids }, entry ? entry.n : H.at);
     });
     fresh.forEach(id => H.stored.add(id));
     if (entry) {
+      H.next++;
       H.list = H.list.slice(gone.length).concat(entry);
       H.base -= gone.length; if (H.base < 0) H.base = -1;
       H.at = entry.n;
@@ -14255,11 +14544,49 @@
     const live = new Set(H.manIds);
     H.list.forEach(e => e.ids.forEach(id => live.add(id)));
     H.verIds.forEach(ids => ids.forEach(id => live.add(id)));
-    const dead = [...H.stored].filter(id => !live.has(id));
-    if (!dead.length) return 0;
-    await dbRun('readwrite', st => { dead.forEach(id => st.delete(`hb:${H.pk}:${id}`)); });
+    const dead = new Set([...H.stored].filter(id => !live.has(id)));
+    if (!dead.size) return 0;
+    // Recheck durable references under the same write lock as deletion. A bin entry,
+    // another save or a newly retained version can be newer than this in-memory index.
+    await dbRun('readwrite', st => {
+      const protect = row => {
+        if (!row) return;
+        if ((row.man || row.snap) && !Array.isArray(row.ids)) { dead.clear(); return; }
+        for (const id of row.ids || []) dead.delete(id);
+      };
+      const current = st.get(AUTOSAVE_KEY);
+      current.onsuccess = () => { if (current.result?.pk === H.pk) protect(current.result); };
+      for (const key of ['proj:' + H.pk, 'bin-proj:' + H.pk]) {
+        const req = st.get(key);
+        req.onsuccess = () => protect(req.result);
+      }
+      // Iterate snapshots one at a time, without loading the entire history into memory.
+      const scan = (range, done) => {
+        const req = st.openCursor(range);
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor || !dead.size) { done(); return; }
+          protect(cursor.value);
+          cursor.continue();
+        };
+      };
+      scan(histRange(H.pk), () => scan(verRange(H.pk), () => {
+        if (!dead.size) return;
+        // One request per run of neighbouring dead parts instead of one per part (a request costs about 0.4 ms on
+        // a phone). The keys are read in this same transaction, so a range only ever spans parts checked dead here.
+        const pre = 'hb:' + H.pk + ':', keys = st.getAllKeys(hbRange(H.pk));
+        keys.onsuccess = () => {
+          let first = null, last = null;
+          const flush = () => { if (first !== null) st.delete(first === last ? first : IDBKeyRange.bound(first, last)); first = last = null; };
+          for (const k of keys.result) {
+            if (dead.has(String(k).slice(pre.length))) { if (first === null) first = k; last = k; } else flush();
+          }
+          flush();
+        };
+      }));
+    });
     dead.forEach(id => H.stored.delete(id));
-    return dead.length;
+    return dead.size;
   }
   // A stored record's project, with its drawings: put together from the parts, or as it is when it holds them itself
   async function recData(rec, pk) { return !rec ? null : rec.man ? histUnpack(rec.pk || pk, rec.man) : rec.data || null; }
@@ -14371,18 +14698,60 @@
     });
   }
 
+  // Read one candidate at a time. Never attach a recovered edit to the damaged project.
+  async function restoreRevision(rec, fromGallery = false) {
+    try {
+      if (!rec.data) throw new Error('Missing artwork or sound');
+      return await loadProjectData(rec.data, { requireAssets: true });
+    } catch (failure) {
+      if (rec.gid) {
+        // Keep a damaged revision from replacing a previously usable external backup.
+        const meta = await galMeta(rec.gid);
+        if (meta) {
+          backSet.damaged = { ...backSet.damaged, [rec.gid]: meta.savedAt };
+          saveBackSet();
+        }
+      }
+      const pk = rec.pk || rec.gid;
+      if (!pk) throw failure;
+      const history = await dbRun('readonly', st => st.getAllKeys(histRange(pk)));
+      const versions = rec.gid ? await dbRun('readonly', st => st.getAllKeys(verRange(pk))) : [];
+      const keys = [...history.reverse(), ...versions.reverse()];
+      if (rec.gid && !fromGallery) keys.unshift('proj:' + rec.gid);
+      for (const key of keys) {
+        let data;
+        try {
+          const row = await dbRun('readonly', st => st.get(key));
+          data = row?.snap ? await histUnpack(pk, row.snap) : await recData(row, pk);
+          if (!data) continue;
+          await loadProjectData(data, { parseOnly: true, requireAssets: true });
+        } catch (_) { continue; }
+        const id = newGalleryId(), name = (rec.gname || 'Animation') + ' (recovered)';
+        const savedAt = Date.now();
+        const copy = { gid: id, pk: id, gname: name, savedAt, data, hn: null };
+        await galPut(id, { id, name, savedAt, frames: data.frameCount, w: data.width, h: data.height, fps: data.fps },
+          { data }, copy);
+        Object.assign(rec, copy);
+        const result = await loadProjectData(data, { requireAssets: true });
+        tell('Some saved artwork or sound could not be read. Opened a separate copy from an earlier save. Recent edits may be missing.', 'Recovered animation');
+        return result;
+      }
+      throw failure;
+    }
+  }
+
   async function startAutosave() {
     if (!(await claimAutosaveTab())) { showAutosave('other'); return; }
     let rec;
     try { rec = await readAutosave(); } catch (err) { showAutosave('off'); return; }
-    if (rec && rec.man) { // stored as a structure and parts: put together; if a part is missing, the copy in My animations is used
+    if (rec && rec.man) { // Keep the manifest for the restore prompt even if parts are missing.
       try { rec.data = await recData(rec); }
       catch (err) {
         noteError('restore parts: ' + (err && err.message || err));
-        try { const g = rec.gid ? await galRead(rec.gid) : null; rec.data = g && g.data; } catch (e) { rec.data = null; }
+        rec.data = null;
       }
     }
-    const d = rec && rec.data;
+    const d = rec && (rec.data || rec.man);
     const hasWork = d && Array.isArray(d.layers) &&
       (d.frameCount > 1 || (d.sounds && d.sounds.length) || d.layers.some(l => (l.cels || []).some(Boolean)));
     // Which of My animations the stored work belongs to is written with it (gid). It decides, not the separate
@@ -14393,13 +14762,23 @@
     const belongs = () => { broughtBack = true; if (tagged) setGalleryCurrent(rec.gid || null, rec.gid ? rec.gname || galleryName || 'Animation' : ''); };
     // Work that is turned down or can't be opened is not destroyed: it goes to Recently deleted
     const setAside = async (name) => { try { if (!(tagged && rec.gid)) await stashToBin(rec, name); await clearAutosave(); } catch (e) { noteError('set aside: ' + (e && e.message || e)); } setGalleryCurrent(null, ''); };
+    const restoreFailed = err => {
+      noteError('restore: ' + (err && err.message || err));
+      setGalleryCurrent(null, '');
+      if (rec.gid) {
+        tell('Could not restore the project. The original remains in My animations. Check your backups.');
+      } else {
+        // A new unlisted project would reuse the same part keys and sweep the only copy.
+        showAutosave('off');
+        tell('Recovery failed. Autosave is paused to protect the unreadable copy. Use Save to keep new work as a file.');
+      }
+    };
     if (hasWork && (simpleWanted() || updatedReload)) { // the simple layout, or back from an update: bring the work back quietly; it is (or becomes) one of My animations
       let failed = null;
-      try { galOpening = true; await loadProjectData(d); } catch (err) { failed = err; } finally { galOpening = false; }
-      if (failed) { // the blank canvas must not take this work's place: it is put aside, and the canvas belongs to no animation
-        noteError('restore: ' + (failed && failed.message || failed));
-        await setAside(`Could not be opened (${new Date(rec.savedAt || Date.now()).toLocaleDateString()})`);
-        tell('Your last work could not be opened: ' + (failed && failed.message || failed) + '\n\nIt has not been thrown away: it is kept in My animations → ⋯ → Recently deleted.');
+      try { galOpening = true; await restoreRevision(rec); } catch (err) { failed = err; } finally { galOpening = false; }
+      if (failed) {
+        restoreFailed(failed);
+        if (!rec.gid) return;
       } else belongs();
       dirty = !!(updatedReload && updatedReload.dirty);
       if (updatedReload) {
@@ -14415,16 +14794,15 @@
         (d.sounds && d.sounds.length ? `, ${n(d.sounds.length, 'sound')}` : '') + '.';
       if (await askRestore(info)) {
         try {
-          const { broken } = await loadProjectData(d);
+          const { broken } = await restoreRevision(rec);
           belongs();
           dirty = true; // not saved to a file yet
           updateTitle();
           if (broken.length) tell(`These sounds could not be restored: ${broken.join(', ')}`);
           setStatus('Restored your autosaved work. Use Save to keep it as a file too.');
         } catch (err) {
-          await setAside(`Could not be opened (${new Date(rec.savedAt || Date.now()).toLocaleDateString()})`);
-          tell('Could not restore the autosaved work: ' + err.message +
-            '\n\nIt has not been thrown away: it is kept in Recently deleted (Simple mode: My animations → ⋯).');
+          restoreFailed(err);
+          if (!rec.gid) return;
         }
       } else {
         // Starting fresh: the blank canvas is a new, separate project. The work turned down is in My animations
@@ -14444,7 +14822,10 @@
     setTimeout(autoBackup, 6000);
     setTimeout(() => { galBinSweep().catch(() => {}); storageCheck(); }, 9000);
     showAutosave('idle');
-    if (simpleWanted() && !updatedReload) setTimeout(() => { if (simpleOn) showHome(); }, 50);
+    const startupToken = projectToken;
+    if (simpleWanted() && !updatedReload) setTimeout(() => {
+      if (simpleOn && startupToken === projectToken) showHome();
+    }, 50);
     if (updatedReload) toast('The app was updated to the newest version');
   }
 
@@ -16683,12 +17064,14 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   let infoQueued = false;
   function updateInfo() {
     infoQueued = false;
-    if ($('dockBody').dataset.show !== 'props' || $('infoPanel').classList.contains('folded')) return;
+    const panel = $('infoPanel');
+    if ($('dockBody').dataset.show !== 'props' || panel.classList.contains('folded') || panel.hidden || !panel.offsetParent) return; // not on screen: nothing to show
     const p = lastPointer;
     if (p) {
       $('inX').textContent = Math.round(p.x); $('inY').textContent = Math.round(p.y);
       const x = Math.floor(p.x), y = Math.floor(p.y);
-      if (x >= 0 && y >= 0 && x < state.w && y < state.h) {
+      if (stroke) { /* drawing: reading the stage stalls on the GPU each move; the colour is shown again when the line is done */ }
+      else if (x >= 0 && y >= 0 && x < state.w && y < state.h) {
         const d = stage.getContext('2d').getImageData(x, y, 1, 1).data, hx = '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
         $('inCol').textContent = `${hx}  ${Math.round(d[3] / 2.55)}%`; $('inSw').style.background = hx;
       } else { $('inCol').textContent = '–'; $('inSw').style.background = 'transparent'; }
@@ -17724,13 +18107,14 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   // swatches say their colour; dialogs are named by their heading. New controls are named as
   // they appear.
   function nameControls(root) {
-    root.querySelectorAll('button, [role=button]').forEach(b => {
+    const own = (sel, fn) => { if (root.matches && root.matches(sel)) fn(root); root.querySelectorAll(sel).forEach(fn); };
+    own('button, [role=button]', b => {
       if (b.getAttribute('aria-label') || /[A-Za-z0-9]/.test(b.textContent)) return;
       const t = b.title || (b.style.background && `Colour ${b.style.background}`) || '';
       const name = t.split(/[.:(]/)[0].trim() || t;
       if (name) b.setAttribute('aria-label', name);
     });
-    root.querySelectorAll('dialog').forEach((d, i) => {
+    own('dialog', (d, i = 0) => {
       if (d.getAttribute('aria-labelledby') || d.getAttribute('aria-label')) return;
       const h3 = d.querySelector('h3');
       if (!h3) return;
@@ -17740,10 +18124,12 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   nameControls(document);
   let nameQueued = false;
-  new MutationObserver(() => {
-    if (nameQueued) return;
+  const nameRoots = new Set(); // only the elements added since the last pass (the whole page was rescanned on every change)
+  new MutationObserver(list => {
+    for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) nameRoots.add(n);
+    if (nameQueued || !nameRoots.size) return;
     nameQueued = true;
-    setTimeout(() => { nameQueued = false; nameControls(document.body); }, 50);
+    setTimeout(() => { nameQueued = false; const roots = [...nameRoots]; nameRoots.clear(); roots.forEach(r => { if (r.isConnected) nameControls(r); }); }, 50);
   }).observe(document.body, { childList: true, subtree: true });
   stage.setAttribute('role', 'img');
   stage.setAttribute('aria-label', 'Drawing stage');
@@ -17996,7 +18382,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       '<label class="ss-size" title="Size"><input type="range" id="ssSize" min="1" max="80" aria-label="Size"><span id="ssSizeVal"></span></label>');
     document.querySelector('.main').appendChild(rail);
     const strip = el('div', { id: 'ssStrip', class: 'ss-strip' }, ico('ssPlay', 'play', 'Play or pause. Press and hold for choices', 'ss-ico ss-play ss-has-more') +
-      '<button type="button" id="ssStripLayer" class="ss-strip-layer" title="Which frames the strip shows: the whole picture, or one layer\'s frames" aria-haspopup="menu"><b></b><small></small></button>' +
+      '<button type="button" id="ssStripLayer" class="ss-strip-layer" title="Whose keyframes the strip shows: all layers, or one layer\'s" aria-haspopup="menu"><b></b><small></small></button>' +
       '<div class="ss-frames" id="ssFrames" role="listbox" aria-label="Frames"></div>' +
       // each button of the bar says what it is, under its picture
       '<div class="ss-bar" id="ssBar">' + lab('ssUndoB', 'undo', 'Undo', 'Undo') + lab('ssRedoB', 'redo', 'Redo', 'Redo') +
@@ -18083,7 +18469,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssPkDel').onclick = () => needPick(S => deleteFrames(S));
     $('ssPkMore').onclick = () => needPick(() => pickMenu($('ssPkMore')));
     $('ssStripLayer').onclick = () => showPop($('ssStripLayer'), [
-      [(stripLayer ? '' : '✓ ') + 'Whole picture (all layers)', () => setStripLayer(false)],
+      [(stripLayer ? '' : '✓ ') + 'All layers', () => setStripLayer(false)],
       ...state.layers.map((l, i) => [l, i]).filter(([l]) => l.type !== 'folder').reverse().map(([l, i]) => [(stripLayer && i === state.layer ? '✓ ' : '') + l.name + ' only', () => { state.layer = i; setStripLayer(true); refresh(); }]),
     ]);
     $('ssFrames').addEventListener('click', e => { if (longFired) { longFired = false; return; } const c = e.target.closest('.ss-frame'); if (c) tapFrame(+c.dataset.f, e); });
@@ -18122,10 +18508,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       refresh();
     });
     document.addEventListener('pointerdown', e => { const p = $('ssPop'); if (p && !p.hidden && !p.contains(e.target) && !e.target.closest('#ssMenuBtn, #ssColor, #ssTool-shapes, #ssTool-soften, #ssToolMore')) { p.hidden = true; } }, true);
-    // thumbnails are drawn when their frame scrolls into view
-    ssObserver = new IntersectionObserver(list => list.forEach(x => { if (x.isIntersecting) drawFrameThumb(x.target); }), { root: $('ssFrames'), rootMargin: '0px 200px' });
   }
-  let ssObserver = null, longFired = false;
+  let longFired = false;
   // Press and hold (a finger or a stylus; a right-click with a mouse) on a frame, a layer or an animation
   // The menu a long press opens is often right under the finger: lifting the finger must not tap it
   function untilLifted() {
@@ -18596,7 +18980,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     let text = '', go = '';
     if (!list.length) go = 'restore';
     else if (auto && backSet.fail) { text = `Backup copies could not be made: ${backSet.fail}`; go = 'backup'; }
-    else if (auto && backSet.auto) text = `Backup copies are in Documents/Animation/Backups (last one ${timeAgo(backSet.auto)})`;
+    else if (auto && backSet.auto) text = `Backup copies are in ${backSet.folder || "Documents/Animation/Backups"} (last one ${timeAgo(backSet.auto)})`;
     else if (!backSet.last || (newest > backSet.last && Date.now() - backSet.last > 7 * 86400000)) { text = backSet.last ? `Last backup: ${timeAgo(backSet.last)}` : 'Your animations are kept only in this app'; go = 'backup'; }
     el.innerHTML = (text ? `<span>${escHtml(text)}</span>` : '') + (go ? `<button type="button">${go === 'backup' ? 'Back up now' : 'Restore from a backup'}</button>` : '');
     el.hidden = !text && !go;
@@ -18614,20 +18998,30 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     let seen = true; try { seen = !!localStorage.getItem(TOUR_KEY); } catch (err) { /* private mode */ }
     if (mayTour && !seen && !/[?&]selftest\b/.test(location.search)) setTimeout(() => { if (!document.querySelector('dialog[open]')) startTour(); }, 400); // the first time: the short tour
   }
+  let openingTile = false;
   async function openGallery(id) {
+    if (openingTile) return;
+    openingTile = true;
     try {
-      const [rec, meta] = await Promise.all([galRead(id), galMeta(id)]);
-      if (!rec || !rec.data) { tell('This animation could not be found.'); return; }
+      const [row, meta] = await Promise.all([dbRun('readonly', st => st.get('proj:' + id)), galMeta(id)]);
+      if (!row && !meta) { tell('This animation could not be found.'); return; }
+      // Restore only this tile's revisions, never the autosave of another open project.
+      const rec = { gid: id, pk: id, gname: meta?.name || 'Animation', hn: meta?.hn ?? null };
+      try { rec.data = await recData(row, id); }
+      catch (err) { noteError('gallery parts: ' + err.message); }
       galOpening = true;
-      try { await loadProjectData(rec.data); } finally { galOpening = false; }
-      setGalleryCurrent(id, meta ? meta.name : 'Animation');
-      histForget(); histHint = { pk: id, hn: meta && meta.hn != null ? meta.hn : null }; // its own stored undo steps, at the step it was saved on
-      histOpen(id).then(() => refresh()).catch(() => {});
+      try { await restoreRevision(rec, true); } finally { galOpening = false; }
+      // Recovery publishes an independent copy with its own ID and empty history.
+      setGalleryCurrent(rec.gid, rec.gname);
+      histForget(); histHint = { pk: rec.gid, hn: rec.hn };
+      histOpen(rec.gid).then(() => refresh()).catch(() => {});
       projectFile = null; dirty = false; updateTitle();
-      noteChange(); // the autosave follows the animation now open
+      noteChange();
       hideHome();
-      setStatus(`"${galleryName}"`);
-    } catch (err) { tell('Could not open this animation: ' + (err && err.message || err)); }
+      setStatus('"' + galleryName + '"');
+    } catch (err) {
+      tell('Could not open this animation. The original is still in My animations. Check your backups.\n\n' + (err.message || err));
+    } finally { openingTile = false; }
   }
   const NEW_SIZES = [['Wide', 'for videos and screens', 1280, 720], ['Tall', 'for phone stories', 720, 1280], ['Square', 'for posts', 1080, 1080], ['Small', 'quick sketches', 640, 360]];
   function showNewSheet() {
@@ -18799,17 +19193,28 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     if (state.frameCount < 2) { toast('This is the only frame. Press and hold the bin to empty its drawing.', 2600); return; }
     deleteFrames([state.frame]);
   }
-  function drawFrameThumb(card) {
-    const f = +card.dataset.f, cv = card.querySelector('canvas');
-    if (!cv || cv._seq === stripSeq()) return;
-    cv._seq = stripSeq();
-    const g = cv.getContext('2d'), k = cv.width / state.w;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = state.bg; g.fillRect(0, 0, cv.width, cv.height);
-    g.setTransform(k, 0, 0, k, 0, 0);
-    const l = stripLayer ? curLayer() : null, one = l && l.type !== 'folder' ? l : null;
-    try { drawFrameLayers(g, f, one ? { only: one } : {}); } catch (err) { /* a picture still loading */ }
-    // in the one-layer strip a frame with nothing on this layer is shown empty
-    card.classList.toggle('ss-empty', !!one && !(one.inst ? f >= one.inst.start && f <= one.inst.end : one.cels[f] || tweenAt(one, f)));
+  // The frame strip draws no pictures: like the full timeline, each frame is a cell that says what is there.
+  // key: a drawing starts (filled dot); blank: a blank keyframe (hollow dot); tw: a tween or a symbol copy's
+  // motion; held: a drawing still showing; none: nothing. With one layer chosen, for that layer; otherwise the
+  // most telling of all visible layers. (Thumbnails of every frame were most of the cost of playing and of
+  // each edit on a phone at 1080p.)
+  function stripKinds() {
+    const one = stripLayer ? curLayer() : null;
+    const L = one && one.type !== 'folder' ? [one] : state.layers.filter(l => l.type !== 'folder' && shown(l));
+    const rank = { key: 4, blank: 3, tw: 2, held: 1, none: 0 };
+    const kindOf = (l, f) => {
+      if (l.inst) return f < l.inst.start || f > l.inst.end ? 'none' : f === l.inst.start || instKeyAt(l.inst, f) ? 'key' : 'tw';
+      const tw = tweenAt(l, f);
+      if (tw) return f === tw.start ? 'key' : 'tw';
+      if (isKey(l, f)) return 'key';
+      if (isBlankKey(l, f) || (f === 0 && !l.cels[0])) return 'blank';
+      return l.cels[f] ? 'held' : 'none';
+    };
+    return Array.from({ length: state.frameCount }, (_, f) => {
+      let best = 'none';
+      for (const l of L) { const k = kindOf(l, f); if (rank[k] > rank[best]) best = k; if (best === 'key') break; }
+      return best;
+    });
   }
   // The frame bar can be wider than the screen (a phone). Then its cut-off side fades out, and a small arrow
   // beside it says there is more: a tap goes there (and at the end, back).
@@ -18846,7 +19251,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssTitle').textContent = `${state.frame + 1} / ${state.frameCount}`;
     { const fr = state.frame, fps = Math.max(1, state.fps), s = Math.floor(fr / fps); $('ssTime').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}.${String(fr % fps).padStart(2, '0')}`; } // where the frame is in time: minutes, seconds, frame of the second
     $('ssFps').textContent = `${state.fps} fps`;
-    { const b = $('ssStripLayer'), l = curLayer(); b.classList.toggle('on', stripLayer); b.querySelector('b').textContent = stripLayer && l ? l.name : 'All layers'; b.querySelector('small').textContent = stripLayer ? 'this layer' : 'whole picture'; }
+    { const b = $('ssStripLayer'), l = curLayer(); b.classList.toggle('on', stripLayer); b.querySelector('b').textContent = stripLayer && l ? l.name : 'All layers'; b.querySelector('small').textContent = stripLayer ? 'this layer' : 'keyframes'; }
     $('ssUndo').disabled = $('ssUndoB').disabled = !undoStack.length && !canHistBack(); $('ssRedo').disabled = $('ssRedoB').disabled = !redoStack.length && !canHistFwd();
     $('ssPaste').disabled = !frameClip;
     barHint();
@@ -18856,22 +19261,19 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const shape2 = `${state.frameCount} ${state.w}×${state.h}`; // another size has pictures of another shape
     if (simpleCount !== shape2) {
       simpleCount = shape2;
-      ssObserver.disconnect();
-      const H = 54, W = Math.max(30, Math.round(H * state.w / state.h));
-      box.innerHTML = Array.from({ length: state.frameCount }, (_, f) => `<button type="button" class="ss-frame" role="option" data-f="${f}" aria-label="Frame ${f + 1}"><canvas width="${W}" height="${H}"></canvas><span>${f + 1}</span></button>`).join('');
-      box.querySelectorAll('.ss-frame').forEach(c => ssObserver.observe(c));
+      box.innerHTML = Array.from({ length: state.frameCount }, (_, f) => `<button type="button" class="ss-frame${f === 0 || (f + 1) % 5 === 0 ? ' num' : ''}" role="option" data-f="${f}" aria-label="Frame ${f + 1}"><span>${f + 1}</span><i></i></button>`).join('');
       simpleSeq = simpleHeld = shownFrame = -1;
     }
-    if (simpleSeq !== stripSeq() || simpleHeld !== state.frameCount) { // pictures that stay: the frames after the first are narrow
-      simpleHeld = state.frameCount;
-      box.querySelectorAll('.ss-frame').forEach(c => { const h = heldFrame(+c.dataset.f); if (c.classList.contains('held') !== h) c.classList.toggle('held', h); });
+    if (simpleSeq !== stripSeq() || simpleHeld !== state.frameCount) { // what each frame holds, worked out again only when something changed
+      simpleSeq = stripSeq(); simpleHeld = state.frameCount;
+      const kinds = stripKinds();
+      box.querySelectorAll('.ss-frame').forEach(c => { const k = kinds[+c.dataset.f] || 'none'; if (c.dataset.k !== k) c.dataset.k = k; c.setAttribute('aria-label', `Frame ${+c.dataset.f + 1}${k === 'key' ? ', keyframe' : k === 'blank' ? ', blank keyframe' : k === 'held' ? ', held' : k === 'tw' ? ', in-between' : ', empty'}`); });
     }
     const pk = picking ? new Set(pickedList()) : null, R0 = state.range;
     $('ssBar').hidden = picking; $('ssPickBar').hidden = !picking; $('ssStrip').classList.toggle('picking', picking);
     if (pk) { $('ssPkCount').textContent = pk.size || '0'; $('ssPkCount').title = `${manyText(pk.size)} picked`; $('ssPkPaste').disabled = !frameClip; ['ssPkCopy', 'ssPkDup', 'ssPkLeft', 'ssPkRight', 'ssPkDel', 'ssPkMore'].forEach(id => { $(id).disabled = !pk.size; }); }
     box.setAttribute('aria-multiselectable', String(picking));
     box.querySelectorAll('.ss-frame').forEach(c => { const f = +c.dataset.f; c.classList.toggle('picked', !!pk && pk.has(f)); c.classList.toggle('unplayed', !!R0 && (f < R0.a || f > R0.b)); if (pk) c.setAttribute('aria-selected', String(pk.has(f))); });
-    if (simpleSeq !== stripSeq()) { simpleSeq = stripSeq(); box.querySelectorAll('.ss-frame').forEach(c => { const r = c.getBoundingClientRect(), R = box.getBoundingClientRect(); if (r.right > R.left - 200 && r.left < R.right + 200) drawFrameThumb(c); }); }
     box.querySelectorAll('.ss-frame.on').forEach(c => { c.classList.remove('on'); if (!picking) c.setAttribute('aria-selected', 'false'); });
     const cur = box.querySelector(`.ss-frame[data-f="${state.frame}"]`);
     if (cur) { cur.classList.add('on'); if (!picking) cur.setAttribute('aria-selected', 'true'); if (!picking && shownFrame !== state.frame) { shownFrame = state.frame; const a = cur.offsetLeft - box.offsetLeft, w = cur.offsetWidth; if (a < box.scrollLeft || a + w > box.scrollLeft + box.clientWidth) box.scrollLeft = state.playing ? a - 8 : a - (box.clientWidth - w) / 2; } }
