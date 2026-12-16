@@ -144,7 +144,8 @@ To change the logo, edit the shapes or colours in `tools/logo.js`, run `npm run 
 
 ## Keeping your animations safe
 
-- **Search and folders:** on *My animations*, type in the search box to show only the animations whose name contains it. To put an animation in a folder, open its ••• menu and pick *Move to folder…*, then an existing folder, *New folder…* or *No folder*. Each folder shows as a button above the tiles; tap one to see only its animations, or *All* for every one.
+- **Search and folders:** on *My animations*, type in the search box to show only the animations whose name contains it. To put an animation in a folder, open its ••• menu and pick *Move to folder…*, then an existing folder, *New folder…* or *No folder*. Each folder shows as a button above the tiles; tap one to see only its animations, or *All* for every one. A new animation made while a folder is open starts in that folder.
+- **Left-handed:** *Preferences → You draw with your: Left hand* puts the Simple mode tools on the right edge and opens side panels on the left, away from the drawing hand. (On a phone held upright the tools are in one bar above the canvas either way. The full interface keeps its layout.)
 
 *My animations* are kept in the app's own storage. That storage goes when you uninstall the app or clear its data, so keep a copy somewhere else too.
 

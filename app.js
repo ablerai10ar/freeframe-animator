@@ -17786,7 +17786,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
 
   // ---------- Preferences ----------
   const PREFS_KEY = 'freeframe-prefs';
-  const PREFS_DEFAULT = { theme: 'dark', ui: 1, bigText: false, undo: 40, autosave: 2, newW: 960, newH: 540, newFps: 12, newBg: '#ffffff', finger: 'auto', awake: true, orient: 'any', backup: true, buzz: true };
+  const PREFS_DEFAULT = { theme: 'dark', ui: 1, bigText: false, undo: 40, autosave: 2, newW: 960, newH: 540, newFps: 12, newBg: '#ffffff', finger: 'auto', hand: 'right', awake: true, orient: 'any', backup: true, buzz: true };
   let prefs = { ...PREFS_DEFAULT };
   try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')); } catch (e) { /* defaults */ }
   var uiScale = 1;
@@ -17800,6 +17800,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       if (N) { try { N.keepScreenOn({ on: prefs.awake !== false }).catch(() => {}); N.setOrientation({ orientation: prefs.orient || 'any' }).catch(() => {}); } catch (err) { /* older app */ } }
     }
     document.body.classList.toggle('big-text', !!prefs.bigText);
+    document.body.classList.toggle('lefty', prefs.hand === 'left'); // the tools stand on the right, under the left hand
     uiScale = [0.9, 1, 1.15, 1.3].includes(+prefs.ui) ? +prefs.ui : 1;
     document.documentElement.style.setProperty('--ui-zoom', uiScale);
     MAX_HISTORY = clampN(prefs.undo, 10, 500, 40);
@@ -17891,7 +17892,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   function showPrefs(p) {
     $('pfTheme').value = p.theme; $('pfUi').value = String(p.ui); $('pfBigText').checked = !!p.bigText;
-    $('pfFinger').value = p.finger || 'auto'; $('pfAwake').checked = p.awake !== false; $('pfBackup').checked = p.backup !== false; $('pfBuzz').checked = p.buzz !== false; $('pfOrient').value = p.orient || 'any';
+    $('pfFinger').value = p.finger || 'auto'; $('pfHand').value = p.hand === 'left' ? 'left' : 'right'; $('pfAwake').checked = p.awake !== false; $('pfBackup').checked = p.backup !== false; $('pfBuzz').checked = p.buzz !== false; $('pfOrient').value = p.orient || 'any';
     document.querySelectorAll('#prefsDialog .pf-native').forEach(e => { e.hidden = !nativeApp; });
     document.querySelectorAll('#prefsDialog .pf-android').forEach(e => { e.hidden = !onAndroid; });
     $('pfUndo').value = p.undo; $('pfAutosave').value = String(p.autosave);
@@ -17910,7 +17911,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     prefs = {
       ...prefs, // what this box doesn't show stays as it is (it used to switch the start screen back on)
       theme: ['light', 'auto'].includes($('pfTheme').value) ? $('pfTheme').value : 'dark', ui: +$('pfUi').value || 1, bigText: $('pfBigText').checked,
-      finger: ['auto', 'on', 'off'].includes($('pfFinger').value) ? $('pfFinger').value : 'auto', awake: $('pfAwake').checked, backup: $('pfBackup').checked, buzz: $('pfBuzz').checked, orient: ['any', 'portrait', 'landscape'].includes($('pfOrient').value) ? $('pfOrient').value : 'any',
+      finger: ['auto', 'on', 'off'].includes($('pfFinger').value) ? $('pfFinger').value : 'auto', hand: $('pfHand').value === 'left' ? 'left' : 'right', awake: $('pfAwake').checked, backup: $('pfBackup').checked, buzz: $('pfBuzz').checked, orient: ['any', 'portrait', 'landscape'].includes($('pfOrient').value) ? $('pfOrient').value : 'any',
       undo: clampN($('pfUndo').value, 10, 500, 40), autosave: clampN($('pfAutosave').value, 1, 60, 2),
       newW: clampN($('pfW').value, 16, 4096, 960), newH: clampN($('pfH').value, 16, 4096, 540),
       newFps: clampN($('pfFps').value, 1, 60, 12), newBg: $('pfBg').value || '#ffffff',
@@ -19218,7 +19219,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
         galOpening = true; try { newProject(w, h, '#ffffff', fps); } finally { galOpening = false; }
         projectFile = null;
         setGalleryCurrent(newGalleryId(), await galNextName());
-        try { await galWrite(galleryId, galleryName, await autosaveData()); } catch (err) { /* the autosave tries again */ }
+        const inFolder = homeFilter.folder; // (made while a folder is open: it starts in that folder)
+        try { await galWrite(galleryId, galleryName, await autosaveData(), inFolder ? { ...galMetaNow(galleryId, galleryName), folder: inFolder } : undefined); } catch (err) { /* the autosave tries again */ }
         hideHome(); setTool('brush'); refresh();
         setStatus(`"${galleryName}": draw your first frame, then + for the next`);
       };
@@ -19567,6 +19569,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, copyKeyTo, setFolder, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, copyKeyTo, setFolder, hideHome, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();
