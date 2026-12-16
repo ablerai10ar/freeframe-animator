@@ -144,6 +144,8 @@ To change the logo, edit the shapes or colours in `tools/logo.js`, run `npm run 
 
 ## Keeping your animations safe
 
+- **Search and folders:** on *My animations*, type in the search box to show only the animations whose name contains it. To put an animation in a folder, open its ••• menu and pick *Move to folder…*, then an existing folder, *New folder…* or *No folder*. Each folder shows as a button above the tiles; tap one to see only its animations, or *All* for every one.
+
 *My animations* are kept in the app's own storage. That storage goes when you uninstall the app or clear its data, so keep a copy somewhere else too.
 
 - **Back up all animations:** on *My animations*, ••• → *Back up all animations* puts every animation in one ZIP file, with its drawings and sounds. On a phone the share sheet opens, so you can put it in Drive or send it to yourself.

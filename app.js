@@ -13990,6 +13990,7 @@
     g.onsuccess = () => {
       const old = g.result;
       meta.rev = ((old && old.rev) || 0) + 1;
+      if (meta.folder === undefined && old && old.folder) meta.folder = old.folder; // (a save does not move it out of its folder)
       meta.made = (old && old.made) || now;
       meta.verAt = (old && old.verAt) || (old ? 0 : now);
       if (old && now - (old.verAt || 0) >= VERSION_EVERY) {
@@ -18451,7 +18452,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       '<div class="ss-sheet-head"><b>Settings</b><span class="ss-gap"></span>' + ico('ssPropsClose', 'close', 'Close') + '</div><div class="ss-props-body" id="ssPropsBody"></div>');
     document.body.appendChild(props);
     const home = el('div', { id: 'ssHome', class: 'ss-home', hidden: '', role: 'dialog', 'aria-label': 'My animations' },
-      '<div class="ss-home-head"><b>My animations</b><span class="ss-gap"></span>' + ico('ssHomeMenu', 'more', 'More') + '</div><div class="ss-home-grid" id="ssHomeGrid"></div><div class="ss-home-note" id="ssHomeNote" hidden></div>');
+      '<div class="ss-home-head"><b>My animations</b><span class="ss-gap"></span>' + ico('ssHomeMenu', 'more', 'More') + '</div>' +
+      '<div class="ss-home-tools"><input type="search" id="ssHomeSearch" placeholder="Search your animations" aria-label="Search your animations" autocomplete="off"><div class="ss-home-folders" id="ssHomeFolders" role="group" aria-label="Folders"></div></div>' +
+      '<div class="ss-home-grid" id="ssHomeGrid"></div><div class="ss-home-note" id="ssHomeNote" hidden></div>');
     document.body.appendChild(home);
     // tools
     SS_TOOLS.forEach(([t]) => {
@@ -18619,6 +18622,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssHomeGrid').addEventListener('pointerdown', e => { letGo(); const t = e.target.closest('.ss-tile'); if (t && !e.target.closest('.ss-tile-more')) t.classList.add('held'); });
     ['pointerup', 'pointercancel', 'pointerleave', 'scroll'].forEach(n => $('ssHomeGrid').addEventListener(n, letGo, true));
     window.addEventListener('blur', letGo); }
+  $('ssHomeSearch').addEventListener('input', () => { homeFilter.q = $('ssHomeSearch').value; renderHome(); });
+  $('ssHomeFolders').addEventListener('click', e => { const b = e.target.closest('[data-folder]'); if (!b) return; homeFilter.folder = b.dataset.folder; renderHome(); });
   $('ssHomeGrid').addEventListener('click', e => {
       if (longFired) { longFired = false; return; }
       const more = e.target.closest('.ss-tile-more'); if (more) { tileMenu(more.closest('.ss-tile').dataset.id, more); return; }
@@ -19081,23 +19086,55 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     try { await autosaveNow(); await galKeepCurrent(); } catch (err) { setStatus('Could not keep this animation: ' + (err && err.message || err)); }
     let list = [];
     try { list = (await galList()).sort((a, b) => b.savedAt - a.savedAt); } catch (err) { /* storage unavailable */ }
+    homeList = list;
+    renderHome();
+    homeNote(list);
+    setTimeout(autoBackup, 800);
+    $('ssHome').hidden = false;
+    document.body.classList.add('ss-at-home');
+  }
+  // My animations: the tiles that match the search and the folder picked. Folders are a name kept with each
+  // animation (meta.folder); "All" shows every one.
+  let homeList = [];
+  const homeFilter = { q: '', folder: '' };
+  function renderHome() {
+    const list = homeList, q = homeFilter.q.trim().toLowerCase();
+    const folders = [...new Set(list.map(m => m.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    if (homeFilter.folder && !folders.includes(homeFilter.folder)) homeFilter.folder = '';
+    const chip = (name, label) => `<button type="button" class="ss-chip${homeFilter.folder === name ? ' on' : ''}" data-folder="${escHtml(name)}" aria-pressed="${homeFilter.folder === name}">${escHtml(label)}</button>`;
+    $('ssHomeFolders').innerHTML = folders.length ? chip('', 'All') + folders.map(n => chip(n, n)).join('') : '';
+    $('ssHomeSearch').closest('.ss-home-tools').hidden = !list.length;
+    const shown = list.filter(m => (!homeFilter.folder || m.folder === homeFilter.folder) && (!q || String(m.name || '').toLowerCase().includes(q)));
     const tile = m => `<div class="ss-tile" role="button" tabindex="0" data-id="${m.id}" aria-label="${escHtml(m.name)}"><div class="ss-tile-pic" style="aspect-ratio:${m.w || 16}/${m.h || 9}">${m.thumb ? `<img src="${m.thumb}" alt="">` : ''}</div>` +
       `<div class="ss-tile-info"><b>${escHtml(m.name)}</b><small>${m.frames || 1} frame${m.frames === 1 ? '' : 's'} · ${timeAgo(m.savedAt)}</small></div>` +
       `<button type="button" class="ss-tile-more ss-ico" aria-label="More for ${escHtml(m.name)}">${SVG(SS_ICONS.more)}</button></div>`;
-    $('ssHomeGrid').innerHTML = `<div class="ss-tile ss-tile-new" role="button" tabindex="0" data-id="new" aria-label="New animation"><div class="ss-tile-pic">${SVG(SS_ICONS.add)}</div><div class="ss-tile-info"><b>New animation</b></div></div>` + list.map(tile).join('');
+    $('ssHomeGrid').innerHTML = `<div class="ss-tile ss-tile-new" role="button" tabindex="0" data-id="new" aria-label="New animation"><div class="ss-tile-pic">${SVG(SS_ICONS.add)}</div><div class="ss-tile-info"><b>New animation</b></div></div>` + shown.map(tile).join('');
     $('ssHomeGrid').classList.toggle('first', !list.length);
     if (!list.length) $('ssHomeGrid').innerHTML = welcomeHtml();
-    homeNote(list);
-    setTimeout(autoBackup, 800);
-    list.slice(0, 24).forEach(async m => { // the newest ones play
+    shown.slice(0, 24).forEach(async m => { // the newest ones play
       const t = await dbRun('readonly', st => st.get('strip:' + m.id)).catch(() => null), box = t && t.n > 1 && $('ssHomeGrid').querySelector(`.ss-tile[data-id="${m.id}"] .ss-tile-pic`);
       if (!box || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(t.pic)) return;
       const d = document.createElement('div'); d.className = 'ss-strip-play';
       d.style.backgroundImage = `url(${t.pic})`; d.style.backgroundSize = `${t.n * 100}% 100%`; d.style.animationDuration = t.secs + 's'; d.style.animationTimingFunction = `steps(${t.n}, jump-none)`;
       box.appendChild(d);
     });
-    $('ssHome').hidden = false;
-    document.body.classList.add('ss-at-home');
+    if (list.length && !shown.length) $('ssHomeGrid').insertAdjacentHTML('beforeend', `<p class="ss-home-none">No animations match${q ? ` "${escHtml(homeFilter.q.trim())}"` : ''}${homeFilter.folder ? ` in ${escHtml(homeFilter.folder)}` : ''}.</p>`);
+  }
+  async function setFolder(id, folder) {
+    const m = await galMeta(id);
+    if (!m) return;
+    if (folder) m.folder = folder.slice(0, 60); else delete m.folder;
+    await dbRun('readwrite', st => st.put(m, 'meta:' + id));
+    const h = homeList.find(x => x.id === id); if (h) { if (folder) h.folder = m.folder; else delete h.folder; }
+    renderHome();
+  }
+  function folderMenu(id, anchor) {
+    const folders = [...new Set(homeList.map(m => m.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    showPop(anchor, [
+      ...folders.map(n => [n, () => setFolder(id, n)]),
+      ['New folder…', async () => { const n = await askText('Name of the new folder', ''); if (n && n.trim()) setFolder(id, n.trim()); }],
+      ['No folder', () => setFolder(id, '')],
+    ]);
   }
   // The first start: what the app does, and two ways in
   const welcomeHtml = () => `<div class="ss-welcome"><img src="icons/logo.svg" alt="" width="72" height="72"><h2>Make your first animation</h2>
@@ -19222,6 +19259,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     showPop(anchor, [
       ['Open', () => openGallery(id)],
       ['Earlier versions…', () => showVersions(id, anchor)],
+      ['Move to folder…', () => folderMenu(id, anchor)],
       ['Rename…', async () => { const m = await galMeta(id); const n = await askText('Rename the animation', m ? m.name : ''); if (!n || !n.trim() || !m) return; m.name = n.trim(); await dbRun('readwrite', st => st.put(m, 'meta:' + id)); if (id === galleryId) setGalleryCurrent(id, m.name); showHome(); }],
       ['Duplicate', async () => { const [rec, m] = await Promise.all([galRead(id), galMeta(id)]); if (!rec || !m) return; const nid = newGalleryId(); await dbRun('readwrite', st => { st.put({ data: rec.data }, 'proj:' + nid); return st.put({ ...m, id: nid, name: m.name + ' copy', savedAt: Date.now(), rev: 1, hn: null }, 'meta:' + nid); }); showHome(); }], // (the copy holds its own drawings until it is first saved)
       ['Delete', async () => { const m = await galMeta(id); if (!(await askYes(`Delete "${m ? m.name : 'this animation'}"? It stays in Recently deleted for ${BIN_DAYS} days, where you can bring it back.${onAndroid && backSet.files[id] ? ' Its backup copy stays in Documents/Animation/Backups.' : ''}`, { yes: 'Delete', danger: true }))) return; await galDelete(id); delete backSet.files[id]; saveBackSet(); if (id === galleryId) { galOpening = true; try { newProject(state.w, state.h, state.bg, state.fps); } finally { galOpening = false; } setGalleryCurrent(null, ''); } showHome(); }], // the one that was open: its canvas is cleared too, so it isn't kept again
@@ -19529,6 +19567,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, copyKeyTo, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, copyKeyTo, setFolder, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();

@@ -1579,3 +1579,11 @@ dialog input[type=search] { background: var(--panel2); color: var(--text); borde
 .ss-frames.copying .ss-frame { cursor: copy; }
 .ss-frame.copy-to { background: color-mix(in srgb, var(--accent) 55%, transparent); background-clip: content-box; }
 .ss-frame.copy-to i { background: #fff; border: none; }
+
+/* My animations: search and folders */
+.ss-home-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 18px 0; }
+.ss-home-tools input[type="search"] { flex: 1 1 220px; max-width: 360px; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; }
+.ss-home-folders { display: flex; flex-wrap: wrap; gap: 6px; }
+.ss-home-folders:empty { display: none; }
+.ss-home-folders .ss-chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.ss-home-none { grid-column: 1 / -1; color: var(--muted, #9aa1b2); margin: 8px 2px; }
