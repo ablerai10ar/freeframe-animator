@@ -6914,6 +6914,19 @@
     clearTimeout(viewPillTimer);
     viewPillTimer = setTimeout(() => p.classList.remove('on'), 1100);
   }
+  // Simple mode: room round the drawing (nearly a screen each way), so any part of it can be moved under the
+  // fingers and zoomed into, edges and corners too. Kept as the window or the panels change size.
+  let roomFor = '';
+  function stageRoom() {
+    const wrap = $('stageWrap'), A = $('stageArea');
+    if (!simpleOn) { roomFor = ''; return; }
+    const px = Math.max(24, A.clientWidth - 64), py = Math.max(24, A.clientHeight - 64);
+    const m = (wrap.style.margin || '').match(/[\d.]+/g) || [];
+    const turned = viewRot ? [+(m[0] || 0), +(m[1] || m[0] || 0)] : [0, 0]; // (a turned view needs room for its corners too)
+    wrap.style.margin = `${Math.max(py, turned[0])}px ${Math.max(px, turned[1])}px`;
+    roomFor = A.clientWidth + 'x' + A.clientHeight;
+  }
+  new ResizeObserver(() => { const A = $('stageArea'); if (simpleOn && roomFor !== A.clientWidth + 'x' + A.clientHeight) { const fx = (A.scrollLeft + A.clientWidth / 2) / Math.max(1, A.scrollWidth), fy = (A.scrollTop + A.clientHeight / 2) / Math.max(1, A.scrollHeight); stageRoom(); A.scrollLeft = fx * A.scrollWidth - A.clientWidth / 2; A.scrollTop = fy * A.scrollHeight - A.clientHeight / 2; } }).observe($('stageArea'));
   function applyZoom() {
     showViewPill();
     const wrap = $('stageWrap');
@@ -6922,6 +6935,7 @@
       const a = viewRot * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a)), W = state.w * state.zoom, H = state.h * state.zoom;
       wrap.style.margin = `${24 + Math.max(0, (W * sn + H * c - H) / 2)}px ${24 + Math.max(0, (W * c + H * sn - W) / 2)}px`;
     } else wrap.style.margin = '';
+    stageRoom();
     $('viewRotVal').textContent = viewRot + '°';
     const w = Math.round(state.w * state.zoom) + 'px', h = Math.round(state.h * state.zoom) + 'px';
     stage.style.width = overlay.style.width = w;
@@ -6999,10 +7013,46 @@
     const pts = () => [...touches.values()];
     const dist = () => { const [a, b] = pts(); return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)); };
     const mid = () => { const [a, b] = pts(); return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+    // While two fingers pinch, the drawing is only stretched and moved on screen (a CSS transform the graphics
+    // chip does, at most once a screen frame); the zoom itself is set once, when the fingers change or lift.
+    // The point of the drawing that was between the fingers stays between them.
+    const wrap = $('stageWrap');
+    let pinchRaf = 0;
+    const pinchBegin = () => {
+      pinchEnd();
+      const R = wrap.getBoundingClientRect(), m0 = mid();
+      wrap.style.willChange = 'transform'; // (its own layer on the graphics chip: stretching it then needs no painting)
+      return { d0: dist(), z0: state.zoom, m0, m: m0, p0: toCanvas({ clientX: m0.x, clientY: m0.y }), C: { x: R.left + R.width / 2, y: R.top + R.height / 2 }, s: 1, live: true };
+    };
+    const pinchScale = g => Math.max(0.1, Math.min(8, g.z0 * dist() / g.d0)) / g.z0;
+    const pinchFrame = () => {
+      pinchRaf = 0;
+      const g = gesture;
+      if (!g || !g.live || touches.size < 2) return;
+      g.s = pinchScale(g); g.m = mid();
+      const tx = g.m.x - g.C.x - g.s * (g.m0.x - g.C.x), ty = g.m.y - g.C.y - g.s * (g.m0.y - g.C.y);
+      wrap.style.transform = `translate(${tx}px, ${ty}px) scale(${g.s})${viewRot ? ` rotate(${viewRot}deg)` : ''}`;
+      $('zoomVal').textContent = Math.round(g.z0 * g.s * 100) + '%';
+    };
+    const pinchSoon = () => { if (!pinchRaf) pinchRaf = requestAnimationFrame(pinchFrame); };
+    function pinchEnd() {
+      const g = gesture;
+      if (pinchRaf) { cancelAnimationFrame(pinchRaf); pinchRaf = 0; if (g && g.live && touches.size >= 2) pinchFrame(); }
+      if (!g || !g.live) return;
+      g.live = false;
+      wrap.style.willChange = '';
+      wrap.style.transform = viewRot ? `rotate(${viewRot}deg)` : '';
+      if (Math.abs(g.s - 1) < 1e-4 && Math.hypot(g.m.x - g.m0.x, g.m.y - g.m0.y) < 0.5) return; // nothing moved
+      setZoom(g.z0 * g.s);
+      const q = clientOf(g.p0.x, g.p0.y);
+      area.scrollLeft += q.x - g.m.x; area.scrollTop += q.y - g.m.y;
+      refresh();
+    }
     area.addEventListener('pointerdown', e => {
       if (e.pointerType !== 'touch') return;
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touches.size === 1 && fingerMovesView() && !(e.target.closest && e.target.closest('#ssRail, .ss-pop'))) { // palm rejection: a finger moves the view, the stylus draws
+      // a finger on the grey round the drawing moves the view (the browser does not scroll it: two fingers there pinch too)
+      if (touches.size === 1 && (fingerMovesView() || e.target === area) && !(e.target.closest && e.target.closest('#ssRail, .ss-pop'))) { // palm rejection: a finger moves the view, the stylus draws
         e.stopPropagation(); e.preventDefault();
         panning = { x: e.clientX, y: e.clientY, sl: area.scrollLeft, st: area.scrollTop };
         tap = { t: performance.now(), n: 1, start: new Map([[e.pointerId, { x: e.clientX, y: e.clientY }]]), moved: false };
@@ -7014,11 +7064,11 @@
       if (tap) { tap.n = Math.max(tap.n, touches.size); tap.start.set(e.pointerId, { x: e.clientX, y: e.clientY }); }
       e.stopPropagation(); e.preventDefault();
       cancelDocDrags(); // a Hand, Zoom or guide drag the first finger began
-      if (gesture) { if (touches.size === 2) gesture = { d0: dist(), z0: state.zoom, m: mid() }; return; } // a finger came back: measure from here
+      if (gesture) { if (touches.size === 2) gesture = pinchBegin(); return; } // a finger came back: measure from here
       if (touches.size !== 2) return;
       if (panning) { // no line was started; the view goes back to where it was before the first finger moved it, if this turns out to be a tap
         if (tap) tap.view = { z: state.zoom, sl: panning.sl, st: panning.st };
-        panning = null; gesture = { d0: dist(), z0: state.zoom, m: mid() }; return;
+        panning = null; gesture = pinchBegin(); return;
       }
       const first = [...touches.keys()][0], keepRedo = redoStack.slice(); // the bit of line taken back must not clear what Redo can bring back
       cancelling = true; // ends the first finger's stroke; this finger is still down
@@ -7028,7 +7078,7 @@
       if (!undoMark || undoStack.includes(undoMark)) while (undoStack.length && undoStack[undoStack.length - 1] !== undoMark) { undoStack.pop().undo(); took = true; }
       redoStack = keepRedo;
       if (took) refresh();
-      gesture = { d0: dist(), z0: state.zoom, m: mid() };
+      gesture = pinchBegin();
       if (tap) tap.view = { z: state.zoom, sl: area.scrollLeft, st: area.scrollTop };
     }, true);
     area.addEventListener('pointermove', e => {
@@ -7039,15 +7089,12 @@
       if (!gesture) return;
       e.stopPropagation(); e.preventDefault();
       if (touches.size < 2) return;
-      const m = mid();
-      area.scrollLeft -= m.x - gesture.m.x; area.scrollTop -= m.y - gesture.m.y;
-      zoomAt(gesture.z0 * dist() / gesture.d0, m.x, m.y);
-      gesture.m = m;
+      pinchSoon();
     }, true);
     const up = e => {
       if (e.pointerType !== 'touch' || cancelling) return;
       touches.delete(e.pointerId);
-      if (gesture || panning) { e.stopPropagation(); if (!touches.size) { gesture = null; panning = null; } else if (gesture && touches.size >= 2) gesture = { d0: dist(), z0: state.zoom, m: mid() }; }
+      if (gesture || panning) { e.stopPropagation(); if (gesture) pinchEnd(); if (!touches.size) { gesture = null; panning = null; } else if (gesture && touches.size >= 2) gesture = pinchBegin(); }
       if (!touches.size && tap) { // all fingers up: a quick tap with two fingers undoes, with three redoes
         const t = tap; tap = null;
         if (!t.moved && t.n >= 2 && performance.now() - t.t < 450) {
@@ -7077,7 +7124,9 @@
     const edge = simpleOn && area.clientWidth < 600 ? 16 : 48; // a phone: use the width there is
     const z = Math.min((area.clientWidth - edge) / state.w, (area.clientHeight - 48) / state.h);
     setZoom(Math.max(0.1, Math.min(1, z)));
+    centerStage();
   }
+  function centerStage() { const A = $('stageArea'); A.scrollLeft = (A.scrollWidth - A.clientWidth) / 2; A.scrollTop = (A.scrollHeight - A.clientHeight) / 2; }
 
   // ---------- Panels: tools (left), properties dock (right), timeline (bottom) ----------
   // Each one resizes by dragging its inner edge (double-click the edge for the normal size) and
@@ -19638,7 +19687,9 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   const STRIP_MARGIN = 60, STRIP_KEEP = ['copy-from', 'copy-to', 'size-new', 'size-cut', 'stretch', 'stretch-a', 'stretch-b']; // (marks of a drag, kept when the cells are made again)
   let stripKindsNow = [], stripWin = null, stripW = 26;
   const kindSay = k => (k === 'key' ? ', keyframe' : k === 'blank' ? ', blank keyframe' : k === 'held' ? ', held' : k === 'tw' ? ', in-between' : ', empty');
-  const stripCellHtml = f => { const k = stripKindsNow[f] || 'none', fps = Math.max(1, state.fps), sec = f > 0 && f % fps === 0; return `<button type="button" class="ss-frame${f === 0 || (f + 1) % 5 === 0 ? ' num' : ''}${sec ? ' sec' : ''}" role="option" data-f="${f}" data-k="${k}" aria-label="Frame ${f + 1}${sec ? ` (${f / fps} s)` : ''}${kindSay(k)}"><span>${sec ? f / fps + 's' : f + 1}</span><i></i><b class="grip" aria-hidden="true"></b></button>`; };
+  // the seconds ruler above the frame numbers: a long tick and the time where each second starts (0s, 1s… 1:05), a shorter one at each half second
+  const secText = s => (s < 60 ? s + 's' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'));
+  const stripCellHtml = f => { const k = stripKindsNow[f] || 'none', fps = Math.max(1, state.fps), sec = f % fps === 0, half = !sec && fps % 2 === 0 && f % (fps / 2) === 0; return `<button type="button" class="ss-frame${f === 0 || (f + 1) % 5 === 0 ? ' num' : ''}${sec ? ' sec' : half ? ' half' : ''}" role="option" data-f="${f}" data-k="${k}" aria-label="Frame ${f + 1}${sec ? ` (${secText(f / fps)})` : ''}${kindSay(k)}"><u aria-hidden="true">${sec ? secText(f / fps) : ''}</u><span>${f + 1}</span><i></i><b class="grip" aria-hidden="true"></b></button>`; };
   // the frame under a point of the screen, whether or not its cell is made
   function stripFrameAtX(x) {
     const first = $('ssFrames').querySelector('.ss-frame');
@@ -19835,6 +19886,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, copyKeyTo, setFolder, hideHome, loopMenu, stopPlay, tlCell: tlCellOf, tlCells: k => tlAllCells().filter(c => !k || c.classList.contains(k)), tlRows: () => (tlModel ? tlModel.rows : []), tlPixel: (x, y) => { const r = tlCanvas.getBoundingClientRect(), k = tlCanvas.width / r.width; return [...tlCanvas.getContext('2d').getImageData(Math.floor((x - r.left) * k), Math.floor((y - r.top) * k), 1, 1).data].slice(0, 3).join(); }, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, copyKeyTo, setFolder, hideHome, loopMenu, stopPlay, zoomFit, tlCell: tlCellOf, tlCells: k => tlAllCells().filter(c => !k || c.classList.contains(k)), tlRows: () => (tlModel ? tlModel.rows : []), tlPixel: (x, y) => { const r = tlCanvas.getBoundingClientRect(), k = tlCanvas.width / r.width; return [...tlCanvas.getContext('2d').getImageData(Math.floor((x - r.left) * k), Math.floor((y - r.top) * k), 1, 1).data].slice(0, 3).join(); }, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();

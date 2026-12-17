@@ -1606,8 +1606,17 @@ body.simple.lefty.ss-more #dock { right: auto; left: 0; box-shadow: 10px 0 28px 
 .ss-pad { flex: none; height: 1px; } /* stands for the frame cells not made (scrolled out of view) */
 /* Simple tool bar: the picked tool lights up at once (no colour fade) */
 .ss-tool { transition: transform .08s ease-out; }
-/* Frame strip: each whole second is marked in the number row (1s, 2s…, at the current speed) */
-.ss-frame.sec span { display: block; color: var(--accent); font-weight: 700; }
+/* Frame strip: a seconds ruler above the frame numbers (0s, 1s, 2s… at the current speed; ticks at each frame,
+   longer at half seconds, a full blue line where a second starts) */
+.ss-frame { height: 64px; padding-top: 32px; }
+.ss-frame u { position: absolute; left: 0; right: 0; top: 0; height: 16px; text-decoration: none; pointer-events: none; border-bottom: 1px solid var(--line);
+  font: 700 11px/16px system-ui, sans-serif; color: var(--text); white-space: nowrap; padding-left: 4px; text-align: left; z-index: 2; }
+.ss-frame u::before { content: ""; position: absolute; left: 0; bottom: 0; width: 1px; height: 4px; background: var(--line); }
+.ss-frame.half u::before { height: 8px; background: var(--muted, #9aa1b2); }
+.ss-frame.sec u::before { width: 2px; height: 16px; background: var(--accent); }
+.ss-frames .ss-frame span { top: 16px; }
+.ss-frames .ss-frame .grip { top: 32px; }
+.ss-frames .ss-frame.picked:not(.held)::after { top: 34px; }
 /* Loop part: its first and last frames get a bracket; frames outside it are already faded (.unplayed) */
 .ss-frames .ss-frame.in-loop span { border-bottom: 3px solid #f5a524; height: 13px; line-height: 13px; }
 .ss-frames .ss-frame.loop-a span { box-shadow: inset 3px 0 0 #f5a524; }
@@ -1632,3 +1641,5 @@ body.simple.lefty.ss-more #dock { right: auto; left: 0; box-shadow: 10px 0 28px 
 #tlCanvas { position: sticky; left: 0; top: 32px; display: block; cursor: pointer; }
 .tl-over { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 1; }
 #tlGrid.size-hover #tlCanvas, #tlGrid.sizing #tlCanvas { cursor: ew-resize; }
+/* Touches on the grey round the drawing come to the app too (one finger moves the view, two pinch), not to the browser's own scrolling */
+#stageArea { touch-action: none; }
