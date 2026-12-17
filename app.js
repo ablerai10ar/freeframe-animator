@@ -17786,18 +17786,28 @@ canvas{max-width:100vw;max-height:100vh;display:block}
 
   // ---------- Preferences ----------
   const PREFS_KEY = 'freeframe-prefs';
-  const PREFS_DEFAULT = { theme: 'dark', ui: 1, bigText: false, undo: 40, autosave: 2, newW: 960, newH: 540, newFps: 12, newBg: '#ffffff', finger: 'auto', hand: 'right', awake: true, orient: 'any', backup: true, buzz: true };
+  const PREFS_DEFAULT = { theme: 'dark', ui: 1, bigText: false, undo: 40, autosave: 2, newW: 960, newH: 540, newFps: 12, newBg: '#ffffff', finger: 'auto', hand: 'right', awake: true, full: true, orient: 'any', backup: true, buzz: true };
   let prefs = { ...PREFS_DEFAULT };
   try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')); } catch (e) { /* defaults */ }
   var uiScale = 1;
   const clampN = (v, lo, hi, def) => { const n = Math.round(+v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def; };
   if (window.matchMedia) { try { window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (prefs.theme === 'auto') applyPrefs(); }); } catch (err) { /* old browser */ } }
+  // The strip Android keeps clear around the front camera takes the app's colour, dark or light (Android paints it again when the screen turns)
+  function nativeBg() {
+    const N = onAndroid && nativePlugin('FreeFrameNative'), m = getComputedStyle(document.body).backgroundColor.match(/\d+/g);
+    if (N && m) try { N.setBackground({ color: '#' + m.slice(0, 3).map(v => (+v).toString(16).padStart(2, '0')).join('') }).catch(() => {}); } catch (err) { /* an app from before full screen */ }
+  }
+  if (onAndroid) { let t = 0; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(nativeBg, 250); }); }
   function applyPrefs() {
     const deviceLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
     document.body.classList.toggle('light', prefs.theme === 'light' || (prefs.theme === 'auto' && deviceLight));
     if (nativeApp) { // the Android and iOS apps: screen on, which way it may turn
       const N = nativePlugin('FreeFrameNative');
-      if (N) { try { N.keepScreenOn({ on: prefs.awake !== false }).catch(() => {}); N.setOrientation({ orientation: prefs.orient || 'any' }).catch(() => {}); } catch (err) { /* older app */ } }
+      if (N) { try { N.keepScreenOn({ on: prefs.awake !== false }).catch(() => {}); N.setOrientation({ orientation: prefs.orient || 'any' }).catch(() => {}); } catch (err) { /* older app */ }
+        if (onAndroid) try {
+          N.setFullScreen({ on: prefs.full !== false }).catch(() => {});
+          nativeBg();
+        } catch (err) { /* an app from before full screen */ } }
     }
     document.body.classList.toggle('big-text', !!prefs.bigText);
     document.body.classList.toggle('lefty', prefs.hand === 'left'); // the tools stand on the right, under the left hand
@@ -17892,7 +17902,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   function showPrefs(p) {
     $('pfTheme').value = p.theme; $('pfUi').value = String(p.ui); $('pfBigText').checked = !!p.bigText;
-    $('pfFinger').value = p.finger || 'auto'; $('pfHand').value = p.hand === 'left' ? 'left' : 'right'; $('pfAwake').checked = p.awake !== false; $('pfBackup').checked = p.backup !== false; $('pfBuzz').checked = p.buzz !== false; $('pfOrient').value = p.orient || 'any';
+    $('pfFinger').value = p.finger || 'auto'; $('pfHand').value = p.hand === 'left' ? 'left' : 'right'; $('pfAwake').checked = p.awake !== false; $('pfFull').checked = p.full !== false; $('pfBackup').checked = p.backup !== false; $('pfBuzz').checked = p.buzz !== false; $('pfOrient').value = p.orient || 'any';
     document.querySelectorAll('#prefsDialog .pf-native').forEach(e => { e.hidden = !nativeApp; });
     document.querySelectorAll('#prefsDialog .pf-android').forEach(e => { e.hidden = !onAndroid; });
     $('pfUndo').value = p.undo; $('pfAutosave').value = String(p.autosave);
@@ -17911,7 +17921,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     prefs = {
       ...prefs, // what this box doesn't show stays as it is (it used to switch the start screen back on)
       theme: ['light', 'auto'].includes($('pfTheme').value) ? $('pfTheme').value : 'dark', ui: +$('pfUi').value || 1, bigText: $('pfBigText').checked,
-      finger: ['auto', 'on', 'off'].includes($('pfFinger').value) ? $('pfFinger').value : 'auto', hand: $('pfHand').value === 'left' ? 'left' : 'right', awake: $('pfAwake').checked, backup: $('pfBackup').checked, buzz: $('pfBuzz').checked, orient: ['any', 'portrait', 'landscape'].includes($('pfOrient').value) ? $('pfOrient').value : 'any',
+      finger: ['auto', 'on', 'off'].includes($('pfFinger').value) ? $('pfFinger').value : 'auto', hand: $('pfHand').value === 'left' ? 'left' : 'right', awake: $('pfAwake').checked, full: $('pfFull').checked, backup: $('pfBackup').checked, buzz: $('pfBuzz').checked, orient: ['any', 'portrait', 'landscape'].includes($('pfOrient').value) ? $('pfOrient').value : 'any',
       undo: clampN($('pfUndo').value, 10, 500, 40), autosave: clampN($('pfAutosave').value, 1, 60, 2),
       newW: clampN($('pfW').value, 16, 4096, 960), newH: clampN($('pfH').value, 16, 4096, 540),
       newFps: clampN($('pfFps').value, 1, 60, 12), newBg: $('pfBg').value || '#ffffff',
@@ -18473,7 +18483,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssMenuBtn').onclick = () => showPop($('ssMenuBtn'), [
       ['My animations', () => showHome()], ['New animation…', () => showNewSheet()], ['Open…', () => $('btnOpen').click()], ['Save', () => $('btnSave').click()], ['Import…', () => $('btnImport').click()],
       ['Export…', () => $('btnExport').click()], ['Settings', () => showSimpleProps()], ['All settings (Properties)', () => openSimpleSettings()],
-      ['Help and samples', () => $('btnHelp').click()], ['Full interface', () => setSimple(false)],
+      ['Screen…', () => screenMenu($('ssMenuBtn'))], ['Help and samples', () => $('btnHelp').click()], ['Full interface', () => setSimple(false)],
     ]);
     $('ssUndo').onclick = () => undo();
     $('ssRedo').onclick = () => redo();
@@ -18617,7 +18627,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     onDoubleTap($('ssStrip'), t => !t.closest('button'), () => openTimelineSettings());
     longPress($('ssLayerList'), '.ss-layer', (row, tg) => { const l = state.layers[+row.dataset.l]; if (l && tg && tg.closest && tg.closest('.ss-eye')) { toggleSee(l); refresh(); } else layerRowMenu(+row.dataset.l, row); });
     $('ssFps').onclick = () => speedMenu($('ssFps'));
-    $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Back up all animations', () => backUpAll()], ['Restore from a backup…', () => $('backupInput').click()], ['Recently deleted…', () => showBin()], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Preferences…', () => $('btnPrefs').click()], ['Report a problem…', () => openReport()], ['Privacy', () => openPrivacy()], ['Full interface', () => { hideHome(); setSimple(false); }]]);
+    $('ssHomeMenu').onclick = () => showPop($('ssHomeMenu'), [['Open a file…', () => { hideHome(); $('btnOpen').click(); }], ['Back up all animations', () => backUpAll()], ['Restore from a backup…', () => $('backupInput').click()], ['Recently deleted…', () => showBin()], ['Screen…', () => screenMenu($('ssHomeMenu'))], ['Help and samples', () => { hideHome(); $('btnHelp').click(); }], ['Preferences…', () => $('btnPrefs').click()], ['Report a problem…', () => openReport()], ['Privacy', () => openPrivacy()], ['Full interface', () => { hideHome(); setSimple(false); }]]);
     // a tile plays while it is pressed and held (under a mouse it plays by hovering: see the styles)
   { const letGo = () => document.querySelectorAll('#ssHomeGrid .ss-tile.held').forEach(t => t.classList.remove('held'));
     $('ssHomeGrid').addEventListener('pointerdown', e => { letGo(); const t = e.target.closest('.ss-tile'); if (t && !e.target.closest('.ss-tile-more')) t.classList.add('held'); });
@@ -19265,6 +19275,27 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       ['Rename…', async () => { const m = await galMeta(id); const n = await askText('Rename the animation', m ? m.name : ''); if (!n || !n.trim() || !m) return; m.name = n.trim(); await dbRun('readwrite', st => st.put(m, 'meta:' + id)); if (id === galleryId) setGalleryCurrent(id, m.name); showHome(); }],
       ['Duplicate', async () => { const [rec, m] = await Promise.all([galRead(id), galMeta(id)]); if (!rec || !m) return; const nid = newGalleryId(); await dbRun('readwrite', st => { st.put({ data: rec.data }, 'proj:' + nid); return st.put({ ...m, id: nid, name: m.name + ' copy', savedAt: Date.now(), rev: 1, hn: null }, 'meta:' + nid); }); showHome(); }], // (the copy holds its own drawings until it is first saved)
       ['Delete', async () => { const m = await galMeta(id); if (!(await askYes(`Delete "${m ? m.name : 'this animation'}"? It stays in Recently deleted for ${BIN_DAYS} days, where you can bring it back.${onAndroid && backSet.files[id] ? ' Its backup copy stays in Documents/Animation/Backups.' : ''}`, { yes: 'Delete', danger: true }))) return; await galDelete(id); delete backSet.files[id]; saveBackSet(); if (id === galleryId) { galOpening = true; try { newProject(state.w, state.h, state.bg, state.fps); } finally { galOpening = false; } setGalleryCurrent(null, ''); } showHome(); }], // the one that was open: its canvas is cleared too, so it isn't kept again
+    ]);
+  }
+  // Screen: which way it may turn and full screen (the phone apps), or the window as the whole screen (a computer)
+  function setScreenPref(change) {
+    prefs = { ...prefs, ...change };
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) { /* private mode */ }
+    applyPrefs();
+  }
+  function screenMenu(anchor) {
+    const mark = on => (on ? '✓ ' : '');
+    if (!nativeApp) {
+      const full = !!document.fullscreenElement;
+      showPop(anchor, [[full ? 'Leave full screen' : 'Full screen', () => { (full ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => toast('Full screen is not available here', 2400)); }]]);
+      return;
+    }
+    const o = prefs.orient || 'any';
+    showPop(anchor, [
+      [mark(o === 'any') + 'Turns with the phone', () => setScreenPref({ orient: 'any' })],
+      [mark(o === 'landscape') + 'Landscape (sideways)', () => setScreenPref({ orient: 'landscape' })],
+      [mark(o === 'portrait') + 'Portrait (upright)', () => setScreenPref({ orient: 'portrait' })],
+      ...(onAndroid ? [[mark(prefs.full !== false) + 'Full screen', () => setScreenPref({ full: prefs.full === false })]] : []),
     ]);
   }
   function showPop(anchor, items) {
