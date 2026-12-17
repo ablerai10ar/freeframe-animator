@@ -52,6 +52,7 @@
   // Icons, 24×24, drawn in the text colour
   const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const SS_ICONS = {
+    range: '<path d="M7 5H4v14h3"/><path d="M17 5h3v14h-3"/><path d="M8.500 10.500a4 4 0 0 1 7-1.500l1 1.500M15.500 13.500a4 4 0 0 1-7 1.500l-1-1.500"/>',
     object: '<path d="M5 3l12 9-5.200.800 3 6.200-2.300 1.100-3-6.200L5 18z"/><rect x="14.500" y="3" width="6.500" height="6.500" rx="1" stroke-dasharray="2 1.5"/>',
     brush: '<path d="M14.5 5.5l4 4L10 18l-4-4z"/><path d="M6 14c-2 0-3 1.5-3 3.5V20h2.5C7.5 20 9 19 9 17"/>',
     pencil: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>',
@@ -16298,6 +16299,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     updateVecPanel();
     if (toolSet && !toolSet.own) showToolPanels(TOOL_PANELS[t] || ['docPanel'], toolLabel());
     if (SS_SHAPES.some(([k]) => k === t)) lastShape = t;
+    markSimpleTools();
     keepSession();
   }
   var lastShape = 'rect';
@@ -18414,6 +18416,8 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   const stripSeq = () => dataSeq + (stripLayer ? ':' + state.layer : '');
   function setStripLayer(on) { stripLayer = !!on; try { localStorage.setItem('freeframe-strip-layer', on ? '1' : '0'); } catch (err) { /* no storage */ } if (simpleOn) updateSimple(); }
   var simpleOn = false, simpleBuilt = false, simpleTimer = 0, simpleSeq = -1, simpleCount = -1, simpleHeld = -1, shownFrame = -1;
+  // The strip's cells by frame, and which ones carry a mark now: a step to another frame touches only those, not every cell
+  var stripCells = [], stripMarks = { on: null, run: [], onion: [], pickSig: '' }; // (sparse: only the cells made)
   const SIMPLE_KEY = 'freeframe-simple';
   let lastSoft = 'smudge';
   const SS_EXTRA = ['object', 'text', 'shapes', 'picker']; // on a phone held sideways these are behind the rail's More button, so the rail fits without scrolling
@@ -18441,7 +18445,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       '<button type="button" id="ssStripLayer" class="ss-strip-layer" title="Whose keyframes the strip shows: all layers, or one layer\'s" aria-haspopup="menu"><b></b><small></small></button>' +
       '<div class="ss-frames" id="ssFrames" role="listbox" aria-label="Frames"></div>' +
       // each button of the bar says what it is, under its picture
-      '<div class="ss-bar" id="ssBar">' + lab('ssUndoB', 'undo', 'Undo', 'Undo') + lab('ssRedoB', 'redo', 'Redo', 'Redo') +
+      '<div class="ss-bar" id="ssBar">' + lab('ssUndoB', 'undo', 'Undo', 'Undo') + lab('ssRedoB', 'redo', 'Redo', 'Redo') + lab('ssLoopBtn', 'range', 'Loop part: play from one frame to another, again and again. Tap to choose the frames', 'Loop', 'ss-has-more') +
       lab('ssAdd', 'add', 'New frame after this one. Press and hold for more ways to add frames', 'Add', 'ss-add ss-has-more') + lab('ssDup', 'dup', 'A copy of this frame, right after it. Press and hold for more copies', 'Duplicate', 'ss-has-more') + lab('ssDel', 'del', 'Delete this frame. Press and hold for more choices', 'Delete', 'ss-has-more') +
       lab('ssCopy', 'copy', 'Copy this frame, to paste it somewhere else', 'Copy') + lab('ssPaste', 'paste', 'Paste the copied frames after this one', 'Paste') +
       lab('ssLayerQ', 'layers', 'Layers: add a layer to draw on, or pick another one', 'Layers') + lab('ssSound', 'sound', 'Sound: add a sound, record your voice, or remove one', 'Sound') + lab('ssBg', 'image', 'Background: its colour, a picture, or draw one', 'Backdrop') +
@@ -18504,6 +18508,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     barButton('ssDup', () => simpleNewFrame(true), copyMenu);
     barButton('ssDel', () => simpleDeleteFrame(), deleteMenu);
     $('ssBar').addEventListener('scroll', barHint, { passive: true });
+    $('ssFrames').addEventListener('scroll', () => { if (simpleOn && stripWindow()) updateStrip(); }, { passive: true }); // more cells as they come into view
     window.addEventListener('resize', () => setTimeout(barHint, 80));
     $('ssBarHint').onclick = () => { // on to the next buttons; from the end, all the way back to the first
       const b = $('ssBar');
@@ -18526,10 +18531,11 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     $('ssPkRight').onclick = () => needPick(S => movePicked(S, 1));
     $('ssPkDel').onclick = () => needPick(S => deleteFrames(S));
     $('ssPkMore').onclick = () => needPick(() => pickMenu($('ssPkMore')));
-    $('ssStripLayer').onclick = () => showPop($('ssStripLayer'), [
+    $('ssLoopBtn').onclick = () => togglePop($('ssLoopBtn'), () => loopMenu($('ssLoopBtn')));
+    $('ssStripLayer').onclick = () => togglePop($('ssStripLayer'), () => showPop($('ssStripLayer'), [
       [(stripLayer ? '' : '✓ ') + 'All layers', () => setStripLayer(false)],
       ...state.layers.map((l, i) => [l, i]).filter(([l]) => l.type !== 'folder').reverse().map(([l, i]) => [(stripLayer && i === state.layer ? '✓ ' : '') + l.name + ' only', () => { state.layer = i; setStripLayer(true); refresh(); }]),
-    ]);
+    ]));
     // Drag the handle at the end of the current picture: right, it lasts longer (held frames are added after it,
     // and what follows on this layer moves along); left, shorter. Like the end of a keyframe in the full
     // timeline. The speed (frames a second) is never changed.
@@ -18539,27 +18545,26 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       const box = $('ssFrames'), l = curLayer(), r = runAt(l, state.frame);
       if (!r || isLocked(l)) return;
       e.preventDefault(); e.stopPropagation(); stopPlay();
-      const first = box.querySelector('.ss-frame'), w = first.getBoundingClientRect().width;
       stripDrag = { l, f: state.frame, a: r.a, b: r.b, to: r.b, id: e.pointerId };
       try { box.setPointerCapture(e.pointerId); } catch (err) { /* keep going without capture */ }
       const show = () => {
         const d = stripDrag;
-        box.querySelectorAll('.ss-frame.size-new, .ss-frame.size-cut').forEach(c => c.classList.remove('size-new', 'size-cut'));
-        for (let g = Math.min(d.to, d.b) + 1; g <= Math.max(d.to, d.b); g++) { const c = box.querySelector(`.ss-frame[data-f="${g}"]`); if (c) c.classList.add(d.to > d.b ? 'size-new' : 'size-cut'); }
+        box.querySelectorAll('.ss-frame.size-new, .ss-frame.size-cut, .ss-frame.stretch').forEach(c => c.classList.remove('size-new', 'size-cut', 'stretch', 'stretch-a', 'stretch-b'));
+        for (let g = Math.min(d.to, d.b) + 1; g <= Math.max(d.to, d.b); g++) { const c = stripCells[g]; if (c) c.classList.add(d.to > d.b ? 'size-new' : 'size-cut'); }
+        for (let g = d.a; g <= d.to; g++) { const c = stripCells[g]; if (c) c.classList.add('stretch', ...(g === d.a ? ['stretch-a'] : []), ...(g === d.to ? ['stretch-b'] : [])); } // (the picture as it will be: one box)
         const n = d.to - d.a + 1, was = d.b - d.a + 1;
         setStatus(n === was ? '' : `Let go: this picture will last ${manyText(n)} (now ${was}) at ${state.fps} fps`);
       };
       const move = ev => {
         if (ev.pointerId !== stripDrag.id) return;
-        const x0 = box.querySelector('.ss-frame').getBoundingClientRect().left;
-        stripDrag.to = Math.max(stripDrag.a, Math.min(state.frameCount - 1 + 120, Math.floor((ev.clientX - x0) / w)));
+        stripDrag.to = Math.max(stripDrag.a, Math.min(state.frameCount - 1 + 120, stripFrameAtX(ev.clientX)));
         show();
       };
       const end = ev => {
         if (ev.pointerId !== stripDrag.id) return;
         box.removeEventListener('pointermove', move); box.removeEventListener('pointerup', end); box.removeEventListener('pointercancel', end);
         const d = stripDrag; stripDrag = null; longFired = true; // (the click that follows is not a tap on a frame)
-        box.querySelectorAll('.ss-frame.size-new, .ss-frame.size-cut').forEach(c => c.classList.remove('size-new', 'size-cut'));
+        box.querySelectorAll('.ss-frame.size-new, .ss-frame.size-cut, .ss-frame.stretch').forEach(c => c.classList.remove('size-new', 'size-cut', 'stretch', 'stretch-a', 'stretch-b'));
         if (ev.type === 'pointerup' && d.to !== d.b) { resizeRun(d.l, d.f, d.to - d.a + 1); queueSimple(); }
         else { setStatus(''); updateSimple(); }
       };
@@ -18572,7 +18577,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     {
       const box = $('ssFrames'), HOLD = 420;
       let hold = null;
-      const cellAtX = x => { const first = box.querySelector('.ss-frame'); if (!first) return -1; const r = first.getBoundingClientRect(); return Math.max(0, Math.min(state.frameCount - 1 + 60, Math.floor((x - r.left) / r.width))); };
+      const cellAtX = x => { const f = stripFrameAtX(x); return f < 0 ? -1 : Math.max(0, Math.min(state.frameCount - 1 + 60, f)); };
       const clear = () => { box.querySelectorAll('.ss-frame.copy-from, .ss-frame.copy-to').forEach(c => c.classList.remove('copy-from', 'copy-to')); box.classList.remove('copying'); };
       const stop = () => { if (hold) { clearTimeout(hold.timer); clearInterval(hold.scroll); } hold = null; clear(); };
       box.addEventListener('pointerdown', e => {
@@ -18658,7 +18663,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       else state.layer = +row.dataset.l;
       refresh();
     });
-    document.addEventListener('pointerdown', e => { const p = $('ssPop'); if (p && !p.hidden && !p.contains(e.target) && !e.target.closest('#ssMenuBtn, #ssColor, #ssTool-shapes, #ssTool-soften, #ssToolMore')) { p.hidden = true; } }, true);
+    document.addEventListener('pointerdown', e => { const p = $('ssPop'); if (p && !p.hidden && !p.contains(e.target) && !(p._toggle && p._anchor && p._anchor.contains(e.target)) && !e.target.closest('#ssMenuBtn, #ssColor, #ssTool-shapes, #ssTool-soften, #ssToolMore')) { p.hidden = true; } }, true);
   }
   let longFired = false, stripDrag = null;
   // Press and hold (a finger or a stylus; a right-click with a mouse) on a frame, a layer or an animation
@@ -19298,6 +19303,41 @@ canvas{max-width:100vw;max-height:100vh;display:block}
       ...(onAndroid ? [[mark(prefs.full !== false) + 'Full screen', () => setScreenPref({ full: prefs.full === false })]] : []),
     ]);
   }
+  // a button whose panel a second press closes (the press on it does not close the panel first, to open it again)
+  function togglePop(anchor, open) {
+    const p = $('ssPop');
+    if (p && !p.hidden && p._anchor === anchor && p._toggle) { p.hidden = true; return; }
+    open();
+    p._toggle = true;
+  }
+  // Loop part: playback goes round frames a..b only (the play range). The panel turns it on and off and sets both ends.
+  let lastLoop = null;
+  function loopMenu(a) {
+    const R = state.range, n = state.frameCount, S = picking ? pickedList() : [];
+    const from = R ? R.a : lastLoop ? Math.min(lastLoop.a, n - 1) : state.frame, to = R ? R.b : lastLoop ? Math.min(lastLoop.b, n - 1) : Math.min(n - 1, state.frame + Math.max(1, state.fps) - 1);
+    const num = (id, v) => `<input type="number" id="${id}" min="1" max="${n}" value="${v + 1}" inputmode="numeric">`;
+    barPop(a, 'Loop part', [
+      { html: switchRow('lpOn', 'Loop only these frames', !!R) +
+        `<div class="ss-loop-ends"><label>From frame ${num('lpA', from)}</label><button type="button" class="ss-chip" id="lpAHere">This frame</button>` +
+        `<label>To frame ${num('lpB', to)}</label><button type="button" class="ss-chip" id="lpBHere">This frame</button></div>` +
+        `<small id="lpSay"></small>` +
+        (S.length > 1 ? `<button type="button" class="ss-chip" id="lpPicked">Use the picked frames (${S[0] + 1}–${S[S.length - 1] + 1})</button>` : '') +
+        '<button type="button" class="ss-create" id="lpPlay">Play the loop</button>', wire(box) {
+        const A = box.querySelector('#lpA'), B = box.querySelector('#lpB'), on = box.querySelector('#lpOn');
+        const ends = () => { let x = Math.round(+A.value) - 1, y = Math.round(+B.value) - 1; x = Math.max(0, Math.min(n - 1, Number.isFinite(x) ? x : 0)); y = Math.max(0, Math.min(n - 1, Number.isFinite(y) ? y : n - 1)); return x <= y ? [x, y] : [y, x]; };
+        const say = () => { const [x, y] = ends(), k = y - x + 1; box.querySelector('#lpSay').textContent = `${manyText(k)}, ${(k / Math.max(1, state.fps)).toFixed(k / state.fps < 10 ? 1 : 0)} seconds at ${state.fps} fps`; };
+        const apply = () => { const [x, y] = ends(); lastLoop = { a: x, b: y }; if (on.checked && (!state.range || state.range.a !== x || state.range.b !== y)) setPlayRange(x, y); queueSimple(); say(); };
+        const pickEnds = () => { on.checked = true; apply(); }; // (choosing an end means: loop these)
+        A.onchange = B.onchange = pickEnds; A.oninput = B.oninput = say;
+        on.onchange = () => { if (on.checked) apply(); else { if (state.range) { lastLoop = { ...state.range }; setPlayRange(null); } queueSimple(); } };
+        box.querySelector('#lpAHere').onclick = () => { A.value = state.frame + 1; if (+B.value < +A.value) B.value = A.value; pickEnds(); };
+        box.querySelector('#lpBHere').onclick = () => { B.value = state.frame + 1; if (+A.value > +B.value) A.value = B.value; pickEnds(); };
+        const P = box.querySelector('#lpPicked'); if (P) P.onclick = () => { A.value = S[0] + 1; B.value = S[S.length - 1] + 1; on.checked = true; apply(); };
+        box.querySelector('#lpPlay').onclick = () => { on.checked = true; apply(); $('ssPop').hidden = true; if (!$('loop').checked) $('loop').click(); stopPlay(); state.frame = state.range.a; refresh(); play(); };
+        say();
+      } },
+    ]);
+  }
   function showPop(anchor, items) {
     const p = $('ssPop');
     p.innerHTML = '';
@@ -19307,6 +19347,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   }
   function placePop(anchor) {
     const p = $('ssPop'), r = anchor.getBoundingClientRect();
+    p._anchor = anchor; p._toggle = false;
     p.hidden = false;
     const w = p.offsetWidth, h = p.offsetHeight;
     let x = r.right + 8, y = r.top;
@@ -19445,6 +19486,95 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     const say = atEnd ? 'Back to the first buttons' : 'More buttons: swipe the bar, or tap here';
     h.title = say; h.setAttribute('aria-label', say);
   }
+  // ---------- The frame strip (Simple mode): one cell per frame ----------
+  // A long animation has thousands of frames. Only the cells in view, and a margin either side, are made; two
+  // spacers stand for the rest, so the strip scrolls as if every cell were there. Every cell has the same width.
+  const STRIP_MARGIN = 60, STRIP_KEEP = ['copy-from', 'copy-to', 'size-new', 'size-cut', 'stretch', 'stretch-a', 'stretch-b']; // (marks of a drag, kept when the cells are made again)
+  let stripKindsNow = [], stripWin = null, stripW = 26;
+  const kindSay = k => (k === 'key' ? ', keyframe' : k === 'blank' ? ', blank keyframe' : k === 'held' ? ', held' : k === 'tw' ? ', in-between' : ', empty');
+  const stripCellHtml = f => { const k = stripKindsNow[f] || 'none', fps = Math.max(1, state.fps), sec = f > 0 && f % fps === 0; return `<button type="button" class="ss-frame${f === 0 || (f + 1) % 5 === 0 ? ' num' : ''}${sec ? ' sec' : ''}" role="option" data-f="${f}" data-k="${k}" aria-label="Frame ${f + 1}${sec ? ` (${f / fps} s)` : ''}${kindSay(k)}"><span>${sec ? f / fps + 's' : f + 1}</span><i></i><b class="grip" aria-hidden="true"></b></button>`; };
+  // the frame under a point of the screen, whether or not its cell is made
+  function stripFrameAtX(x) {
+    const first = $('ssFrames').querySelector('.ss-frame');
+    if (!first) return -1;
+    const r = first.getBoundingClientRect();
+    return Math.floor((x - (r.left - +first.dataset.f * r.width)) / r.width);
+  }
+  // makes the cells of the frames in view, again only when the view nears the edge of the ones made; true when it did
+  function stripWindow() {
+    const box = $('ssFrames'), n = state.frameCount, cw = box.clientWidth, sl = box.scrollLeft;
+    const va = cw ? Math.floor(sl / stripW) : state.frame - STRIP_MARGIN, vb = cw ? Math.ceil((sl + cw) / stripW) : state.frame + STRIP_MARGIN;
+    const w = stripWin;
+    if (w && w.n === n && w.a <= Math.max(0, va - STRIP_MARGIN / 2) && w.b >= Math.min(n - 1, vb + STRIP_MARGIN / 2)) return false;
+    const a = Math.max(0, va - STRIP_MARGIN), b = Math.min(n - 1, vb + STRIP_MARGIN);
+    const keep = new Map();
+    box.querySelectorAll(STRIP_KEEP.map(k => '.ss-frame.' + k).join(',')).forEach(c => keep.set(+c.dataset.f, STRIP_KEEP.filter(k => c.classList.contains(k))));
+    const cells = [];
+    for (let f = a; f <= b; f++) cells.push(stripCellHtml(f));
+    box.innerHTML = `<div class="ss-pad" style="flex:none;width:${a * stripW}px"></div>${cells.join('')}<div class="ss-pad" style="flex:none;width:${Math.max(0, n - 1 - b) * stripW}px"></div>`;
+    if (box.scrollLeft !== sl) box.scrollLeft = sl;
+    stripCells = new Array(n);
+    for (const c of box.children) if (c.dataset.f) stripCells[+c.dataset.f] = c;
+    keep.forEach((k, f) => { if (stripCells[f]) stripCells[f].classList.add(...k); });
+    stripWin = { a, b, n };
+    stripMarks.on = null; stripMarks.run = []; stripMarks.onion = []; stripMarks.pickSig = '';
+    const c0 = stripCells[a]; // (the width, once a cell can be measured)
+    if (c0 && c0.offsetWidth && c0.offsetWidth !== stripW) { stripW = c0.offsetWidth; stripWin = null; return stripWindow(); }
+    return true;
+  }
+  function updateStrip() {
+    const box = $('ssFrames');
+    const shape = state.frameCount + '|' + state.fps; // (another speed puts the seconds on other frames)
+    if (simpleCount !== shape) { simpleCount = shape; stripWin = null; simpleSeq = simpleHeld = shownFrame = -1; }
+    if (simpleSeq !== stripSeq() || simpleHeld !== state.frameCount) { // what each frame holds, worked out again only when something changed
+      simpleSeq = stripSeq(); simpleHeld = state.frameCount;
+      stripKindsNow = stripKinds();
+      stripCells.forEach((c, f) => { const k = stripKindsNow[f] || 'none'; if (c.dataset.k === k) return; c.dataset.k = k; c.setAttribute('aria-label', `Frame ${f + 1}${kindSay(k)}`); });
+    }
+    // the current frame comes into view (worked out from its place: its cell may not be made yet)
+    if (!picking && shownFrame !== state.frame && box.clientWidth) {
+      shownFrame = state.frame;
+      const a = state.frame * stripW, w = stripW;
+      if (a < box.scrollLeft || a + w > box.scrollLeft + box.clientWidth) box.scrollLeft = state.playing ? a - 8 : a - (box.clientWidth - w) / 2;
+    }
+    stripWindow();
+    const pk = picking ? new Set(pickedList()) : null, R0 = state.range;
+    $('ssBar').hidden = picking; $('ssPickBar').hidden = !picking; $('ssStrip').classList.toggle('picking', picking);
+    if (pk) { $('ssPkCount').textContent = pk.size || '0'; $('ssPkCount').title = `${manyText(pk.size)} picked`; $('ssPkPaste').disabled = !frameClip; ['ssPkCopy', 'ssPkDup', 'ssPkLeft', 'ssPkRight', 'ssPkDel', 'ssPkMore'].forEach(id => { $(id).disabled = !pk.size; }); }
+    box.setAttribute('aria-multiselectable', String(picking));
+    const pickSig = `${picking}|${pk ? [...pk].join(',') : ''}|${R0 ? R0.a + '-' + R0.b : ''}`;
+    if (stripMarks.pickSig !== pickSig) stripMarks.pickSig = pickSig, stripCells.forEach((c, f) => { c.classList.toggle('picked', !!pk && pk.has(f)); c.classList.toggle('unplayed', !!R0 && (f < R0.a || f > R0.b)); c.classList.toggle('in-loop', !!R0 && f >= R0.a && f <= R0.b); c.classList.toggle('loop-a', !!R0 && f === R0.a); c.classList.toggle('loop-b', !!R0 && f === R0.b); if (pk) c.setAttribute('aria-selected', String(pk.has(f))); });
+    if (stripMarks.on) { stripMarks.on.classList.remove('on'); if (!picking) stripMarks.on.setAttribute('aria-selected', 'false'); stripMarks.on = null; }
+    // the picture on this frame: its frames are marked, and its last one has the handle that makes it last longer or shorter
+    if (!stripDrag) {
+      stripMarks.run.forEach(c => c.classList.remove('in-run', 'run-end')); stripMarks.run = [];
+      const r = !picking && !state.playing ? runAt(curLayer(), state.frame) : null;
+      if (r && !isLocked(curLayer())) for (let g = r.a; g <= r.b; g++) { const c = stripCells[g]; if (c) { c.classList.add('in-run', ...(g === r.b ? ['run-end'] : [])); stripMarks.run.push(c); } }
+    }
+    const cur = stripCells[state.frame];
+    if (cur) { cur.classList.add('on'); stripMarks.on = cur; if (!picking) cur.setAttribute('aria-selected', 'true'); }
+    // onion skin: the frames it shows get its colour (before / after), fainter further away
+    stripMarks.onion.forEach(c => { c.classList.remove('ss-onion'); c.style.removeProperty('--oc'); c.style.removeProperty('--oo'); c.removeAttribute('data-onion'); }); stripMarks.onion = [];
+    if (state.onion && !state.playing) {
+      const mark = (k, n, col, sign) => {
+        const g = onionFrame(state.frame + sign * k);
+        if (g < 0 || g === state.frame) return;
+        const c = stripCells[g];
+        if (!c || c.classList.contains('ss-onion')) return;
+        c.classList.add('ss-onion'); stripMarks.onion.push(c); c.style.setProperty('--oc', col);
+        c.style.setProperty('--oo', onionSet.fade ? String(1 - (k - 1) / (n + 1)) : '1');
+        c.dataset.onion = (sign < 0 ? '−' : '+') + k;
+      };
+      for (let k = 1; k <= onionSet.before; k++) mark(k, onionSet.before, onionSet.colBefore, -1);
+      for (let k = 1; k <= onionSet.after; k++) mark(k, onionSet.after, onionSet.colAfter, 1);
+    }
+  }
+  // which tool is lit in the Simple tool bar: done as soon as a tool is picked, not with the rest of the screen
+  function markSimpleTools() {
+    if (!simpleOn || !simpleBuilt) return;
+    SS_TOOLS.forEach(([t]) => { const on = t === 'shapes' ? SS_SHAPES.some(([k]) => k === state.tool) : t === 'soften' ? softTool(state.tool) : state.tool === t; $('ssTool-' + t).classList.toggle('on', on); $('ssTool-' + t).setAttribute('aria-pressed', on); });
+    { const more = ['object', 'text', 'picker'].includes(state.tool) || SS_SHAPES.some(([k]) => k === state.tool); $('ssToolMore').classList.toggle('on', more); $('ssToolMore').setAttribute('aria-pressed', more); }
+  }
   function queueSimple() {
     if (!simpleOn || (state.playing && simpleTimer)) return; // while playing, every frame asks: the one that is waiting must get its turn
     clearTimeout(simpleTimer);
@@ -19453,8 +19583,7 @@ canvas{max-width:100vw;max-height:100vh;display:block}
   function updateSimple() {
     if (!simpleOn || !simpleBuilt) return;
     // tools, colour, size, onion
-    SS_TOOLS.forEach(([t]) => { const on = t === 'shapes' ? SS_SHAPES.some(([k]) => k === state.tool) : t === 'soften' ? softTool(state.tool) : state.tool === t; $('ssTool-' + t).classList.toggle('on', on); $('ssTool-' + t).setAttribute('aria-pressed', on); });
-    { const more = ['object', 'text', 'picker'].includes(state.tool) || SS_SHAPES.some(([k]) => k === state.tool); $('ssToolMore').classList.toggle('on', more); $('ssToolMore').setAttribute('aria-pressed', more); }
+    markSimpleTools();
     $('ssColor').querySelector('span').style.background = state.color;
     $('ssSize').value = $('size').value; $('ssSizeVal').textContent = $('size').value;
     $('ssOnion').classList.toggle('on', $('onion').checked);
@@ -19467,50 +19596,10 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     { const b = $('ssStripLayer'), l = curLayer(); b.classList.toggle('on', stripLayer); b.querySelector('b').textContent = stripLayer && l ? l.name : 'All layers'; b.querySelector('small').textContent = stripLayer ? 'this layer' : 'keyframes'; }
     $('ssUndo').disabled = $('ssUndoB').disabled = !undoStack.length && !canHistBack(); $('ssRedo').disabled = $('ssRedoB').disabled = !redoStack.length && !canHistFwd();
     $('ssPaste').disabled = !frameClip;
+    { const R = state.range, b = $('ssLoopBtn'); b.classList.toggle('on', !!R); b.setAttribute('aria-pressed', !!R); b.querySelector('small').textContent = R ? `${R.a + 1}–${R.b + 1}` : 'Loop'; }
     barHint();
     { const up = document.body.classList.contains('ss-tl'); $('ssTlPull').classList.toggle('on', up); $('ssTlPull').setAttribute('aria-pressed', up); }
-    // frame strip: one card per frame, the pictures drawn as they come into view
-    const box = $('ssFrames');
-    const shape2 = `${state.frameCount} ${state.w}×${state.h}`; // another size has pictures of another shape
-    if (simpleCount !== shape2) {
-      simpleCount = shape2;
-      box.innerHTML = Array.from({ length: state.frameCount }, (_, f) => `<button type="button" class="ss-frame${f === 0 || (f + 1) % 5 === 0 ? ' num' : ''}" role="option" data-f="${f}" aria-label="Frame ${f + 1}"><span>${f + 1}</span><i></i><b class="grip" aria-hidden="true"></b></button>`).join('');
-      simpleSeq = simpleHeld = shownFrame = -1;
-    }
-    if (simpleSeq !== stripSeq() || simpleHeld !== state.frameCount) { // what each frame holds, worked out again only when something changed
-      simpleSeq = stripSeq(); simpleHeld = state.frameCount;
-      const kinds = stripKinds();
-      box.querySelectorAll('.ss-frame').forEach(c => { const k = kinds[+c.dataset.f] || 'none'; if (c.dataset.k !== k) c.dataset.k = k; c.setAttribute('aria-label', `Frame ${+c.dataset.f + 1}${k === 'key' ? ', keyframe' : k === 'blank' ? ', blank keyframe' : k === 'held' ? ', held' : k === 'tw' ? ', in-between' : ', empty'}`); });
-    }
-    const pk = picking ? new Set(pickedList()) : null, R0 = state.range;
-    $('ssBar').hidden = picking; $('ssPickBar').hidden = !picking; $('ssStrip').classList.toggle('picking', picking);
-    if (pk) { $('ssPkCount').textContent = pk.size || '0'; $('ssPkCount').title = `${manyText(pk.size)} picked`; $('ssPkPaste').disabled = !frameClip; ['ssPkCopy', 'ssPkDup', 'ssPkLeft', 'ssPkRight', 'ssPkDel', 'ssPkMore'].forEach(id => { $(id).disabled = !pk.size; }); }
-    box.setAttribute('aria-multiselectable', String(picking));
-    box.querySelectorAll('.ss-frame').forEach(c => { const f = +c.dataset.f; c.classList.toggle('picked', !!pk && pk.has(f)); c.classList.toggle('unplayed', !!R0 && (f < R0.a || f > R0.b)); if (pk) c.setAttribute('aria-selected', String(pk.has(f))); });
-    box.querySelectorAll('.ss-frame.on').forEach(c => { c.classList.remove('on'); if (!picking) c.setAttribute('aria-selected', 'false'); });
-    // the picture on this frame: its frames are marked, and its last one has the handle that makes it last longer or shorter
-    if (!stripDrag) {
-      box.querySelectorAll('.ss-frame.in-run, .ss-frame.run-end').forEach(c => c.classList.remove('in-run', 'run-end'));
-      const r = !picking && !state.playing ? runAt(curLayer(), state.frame) : null;
-      if (r && !isLocked(curLayer())) for (let g = r.a; g <= r.b; g++) { const c = box.querySelector(`.ss-frame[data-f="${g}"]`); if (c) c.classList.add('in-run', ...(g === r.b ? ['run-end'] : [])); }
-    }
-    const cur = box.querySelector(`.ss-frame[data-f="${state.frame}"]`);
-    if (cur) { cur.classList.add('on'); if (!picking) cur.setAttribute('aria-selected', 'true'); if (!picking && shownFrame !== state.frame) { shownFrame = state.frame; const a = cur.offsetLeft - box.offsetLeft, w = cur.offsetWidth; if (a < box.scrollLeft || a + w > box.scrollLeft + box.clientWidth) box.scrollLeft = state.playing ? a - 8 : a - (box.clientWidth - w) / 2; } }
-    // onion skin: the frames it shows get its colour (before / after), fainter further away
-    box.querySelectorAll('.ss-frame.ss-onion').forEach(c => { c.classList.remove('ss-onion'); c.style.removeProperty('--oc'); c.style.removeProperty('--oo'); c.removeAttribute('data-onion'); });
-    if (state.onion && !state.playing) {
-      const mark = (k, n, col, sign) => {
-        const g = onionFrame(state.frame + sign * k);
-        if (g < 0 || g === state.frame) return;
-        const c = box.querySelector(`.ss-frame[data-f="${g}"]`);
-        if (!c || c.classList.contains('ss-onion')) return;
-        c.classList.add('ss-onion'); c.style.setProperty('--oc', col);
-        c.style.setProperty('--oo', onionSet.fade ? String(1 - (k - 1) / (n + 1)) : '1');
-        c.dataset.onion = (sign < 0 ? '−' : '+') + k;
-      };
-      for (let k = 1; k <= onionSet.before; k++) mark(k, onionSet.before, onionSet.colBefore, -1);
-      for (let k = 1; k <= onionSet.after; k++) mark(k, onionSet.after, onionSet.colAfter, 1);
-    }
+    updateStrip(); // the frame strip
     // layers sheet
     if (!$('ssLayers').hidden) {
       $('ssLayerList').innerHTML = tlOrder.map(i => {
@@ -19600,6 +19689,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, copyKeyTo, setFolder, hideHome, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, copyKeyTo, setFolder, hideHome, loopMenu, stopPlay, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();
