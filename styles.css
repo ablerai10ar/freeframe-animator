@@ -1626,3 +1626,9 @@ body.simple.lefty.ss-more #dock { right: auto; left: 0; box-shadow: 10px 0 28px 
 .ss-frames .ss-frame.stretch-a { box-shadow: inset 2px 0 0 var(--accent), inset 0 -2px 0 var(--accent); }
 .ss-frames .ss-frame.stretch-b { box-shadow: inset -2px 0 0 var(--accent), inset 0 -2px 0 var(--accent); }
 .ss-frames .ss-frame.stretch-a.stretch-b { box-shadow: inset 2px 0 0 var(--accent), inset -2px 0 0 var(--accent), inset 0 -2px 0 var(--accent); }
+/* The timeline's frame grid is drawn on one canvas (tlPaint in app.js), kept in view while the timeline scrolls;
+   frame labels and sound clips are elements on top of it */
+#tlGrid { position: relative; }
+#tlCanvas { position: sticky; left: 0; top: 32px; display: block; cursor: pointer; }
+.tl-over { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 1; }
+#tlGrid.size-hover #tlCanvas, #tlGrid.sizing #tlCanvas { cursor: ew-resize; }

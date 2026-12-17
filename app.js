@@ -5302,8 +5302,161 @@
   // The timeline's width and scroll position are kept here: reading them from the page while
   // playing would make the browser lay out the whole grid again on every frame.
   let tlView = { w: tlScroll.clientWidth, x: 0 };
-  new ResizeObserver(() => { tlView.w = tlScroll.clientWidth; }).observe(tlScroll);
-  tlScroll.addEventListener('scroll', () => { tlView.x = tlScroll.scrollLeft; }, { passive: true });
+  new ResizeObserver(() => { tlView.w = tlScroll.clientWidth; tlView.h = tlScroll.clientHeight; tlPaintSoon(); }).observe(tlScroll);
+  tlScroll.addEventListener('scroll', () => { tlView.x = tlScroll.scrollLeft; tlView.y = tlScroll.scrollTop; tlPaintSoon(); }, { passive: true });
+  // ----- The frame grid on a canvas -----
+  // One canvas, the size of the visible part of the grid, stays in view (CSS sticky) and is drawn again when
+  // the frame, the scroll or the timeline changes. renderTimeline works out each row's cells as lists of class
+  // names (tlModel); the code that handles taps and drags gets stand-ins for cells (TlCell) with the same
+  // dataset, classList and on-screen box a cell element had, found by position instead of from the page.
+  const tlCanvas = document.createElement('canvas'), tlOver = document.createElement('div');
+  tlCanvas.id = 'tlCanvas'; tlCanvas.setAttribute('aria-hidden', 'true'); tlOver.className = 'tl-over';
+  tlGrid.append(tlCanvas, tlOver);
+  let tlModel = null, tlHeadH = 32, tlForced = null, tlXY = null, tlPaintQueued = false;
+  const tlMarks = new Map(), tlProxies = new Map(), tlThumbs = new Map(); // drag marks by 'row:frame'; cell stand-ins; preview pictures
+  tlView.h = tlScroll.clientHeight; tlView.y = 0;
+  function tlPaintSoon() { if (tlPaintQueued || !tlModel) return; tlPaintQueued = true; requestAnimationFrame(() => { tlPaintQueued = false; tlPaint(); }); }
+  const TL_THEME = {
+    dark: { base: '#3a3d45', ghost: '#2b2d33', ghost5: '#34363d', empty: '#3f424b', fill: '#6b6f7a', instTw: '#6f6f9c', sep: '#383a42', sepFive: '#4b4e58', endLine: '#1d1f24', startLine: '#17181c' },
+    light: { base: '#e7e9ee', ghost: '#d3d6dd', ghost5: '#dadde3', empty: '#fafafa', fill: '#c8ccd5', instTw: '#c9c6e6', sep: '#e0e2e8', sepFive: '#c5c9d1', endLine: '#8a909c', startLine: '#8a909c' },
+  };
+  // does the cell at row r, frame f carry class k (as a cell element did)
+  function tlHas(r, f, k) {
+    const row = tlModel && tlModel.rows[r];
+    if (!row || f < tlModel.b0 || f >= tlModel.b1) return false;
+    if (k === 'cell') return true;
+    const cls = row.cls[f - tlModel.b0];
+    if (k === 'current' || k === 'current-col') return f === state.frame && tlCurrentKind(row, cls) === k;
+    const m = tlMarks.get(r + ':' + f);
+    return (m && m.has(k)) || (' ' + cls + ' ').includes(' ' + k + ' ');
+  }
+  function tlCurrentKind(row, cls) {
+    if (row.kind === 'layer') return (' ' + cls + ' ').includes(' ghost ') ? '' : row.i === state.layer ? 'current' : 'current-col';
+    if (row.kind === 'cam') return state.tool === 'camera' ? 'current' : 'current-col';
+    return 'current-col';
+  }
+  function tlMark(r, f, ks, on) {
+    const key = r + ':' + f, m = tlMarks.get(key) || new Set();
+    ks.forEach(k => (on ? m.add(k) : m.delete(k)));
+    if (m.size) tlMarks.set(key, m); else tlMarks.delete(key);
+    tlPaintSoon();
+  }
+  function tlUnmark(...ks) { for (const [key, m] of tlMarks) { ks.forEach(k => m.delete(k)); if (!m.size) tlMarks.delete(key); } tlPaintSoon(); }
+  function tlCellMatches(c, sel) {
+    return sel.split(',').some(part => {
+      const p = part.trim().replace(/^#tlGrid\s+/, '');
+      if (!p.startsWith('.cell')) return false;
+      const rest = p.slice(5), classes = rest.match(/\.[\w-]+/g) || [], attrs = [...rest.matchAll(/\[data-([\w-]+)(?:="([^"]*)")?\]/g)];
+      return classes.every(k => c.classList.contains(k.slice(1))) && attrs.every(([, k, v]) => (v === undefined ? c.dataset[k] !== undefined : c.dataset[k] === v));
+    });
+  }
+  class TlCell {
+    constructor(r, f) {
+      const row = tlModel.rows[r];
+      this.r = r; this.f = f; this.row = row;
+      this.dataset = { f: String(f) };
+      if (row.kind === 'layer') this.dataset.l = String(row.i); else if (row.kind === 'cam') this.dataset.cam = '1'; else if (row.kind === 'lab') this.dataset.lab = '1'; else this.dataset.s = String(row.i);
+      this.classList = { contains: k => tlHas(r, f, k), add: (...k) => tlMark(r, f, k, true), remove: (...k) => tlMark(r, f, k, false), toggle: (k, on) => tlMark(r, f, [k], on === undefined ? !tlHas(r, f, k) : !!on) };
+    }
+    get className() { return 'cell ' + this.row.cls[this.f - tlModel.b0]; }
+    getBoundingClientRect() { const g = tlGrid.getBoundingClientRect(); return new DOMRect(g.left + this.f * FW, g.top + this.row.y, FW, this.row.h - 1); }
+    closest(sel) { return tlCellMatches(this, sel) ? this : null; }
+    matches(sel) { return tlCellMatches(this, sel); }
+    dispatchEvent(ev) { tlForced = this; try { return tlCanvas.dispatchEvent(ev); } finally { tlForced = null; } }
+    click() { const b = this.getBoundingClientRect(); this.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 })); }
+    scrollIntoView() {}
+  }
+  const tlCellRF = (r, f) => { const k = r + ':' + f; let c = tlProxies.get(k); if (!c) tlProxies.set(k, (c = new TlCell(r, f))); return c; };
+  // the cell of layer i (an index into state.layers) at frame f, if it is drawn now
+  function tlCellOf(i, f) {
+    if (!tlModel || f < tlModel.b0 || f >= tlModel.b1) return null;
+    const r = tlModel.rows.findIndex(x => x.kind === 'layer' && x.i === i);
+    return r < 0 ? null : tlCellRF(r, f);
+  }
+  // the cell under a point of the screen
+  function tlCellAt(x, y) {
+    if (!tlModel) return null;
+    const g = tlGrid.getBoundingClientRect(), gx = x - g.left, gy = y - g.top, f = Math.floor(gx / FW);
+    if (gx < 0 || gy < 0 || f < tlModel.b0 || f >= tlModel.b1) return null;
+    const r = tlModel.rows.findIndex(row => gy >= row.y && gy < row.y + row.h);
+    return r < 0 ? null : tlCellRF(r, f);
+  }
+  // every cell drawn now, for a look round them (tests, screen readers)
+  function tlAllCells() { const out = []; if (tlModel) tlModel.rows.forEach((row, r) => { for (let f = tlModel.b0; f < tlModel.b1; f++) out.push(tlCellRF(r, f)); }); return out; }
+  // the canvas answers closest('.cell…') with the cell under the pointer, so the handlers below work as they did with cell elements
+  ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click', 'dblclick', 'contextmenu', 'mousemove'].forEach(t => tlGrid.addEventListener(t, e => { tlXY = { x: e.clientX, y: e.clientY }; }, true));
+  tlCanvas.closest = tlGrid.closest = function (sel) { // (the grid too: an event sent to it at a cell's place)
+    const c = tlForced || (tlXY && tlCellAt(tlXY.x, tlXY.y));
+    if (c && tlCellMatches(c, sel)) return c;
+    return Element.prototype.closest.call(this, sel);
+  };
+  function tlThumb(url) {
+    let im = tlThumbs.get(url);
+    if (!im) { if (tlThumbs.size > 400) tlThumbs.clear(); im = new Image(); im.onload = tlPaintSoon; im.src = url; tlThumbs.set(url, im); }
+    return im.complete && im.naturalWidth ? im : null;
+  }
+  function tlPaint() {
+    if (!tlModel) return;
+    const M = tlModel, dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.min(tlView.w || 600, M.W)), h = Math.max(1, Math.min(Math.max(0, (tlView.h || 130) - tlHeadH), M.H));
+    const ox = Math.max(0, Math.min(tlView.x, M.W - w)), oy = Math.max(0, Math.min(tlView.y || 0, M.H - h));
+    const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if (tlCanvas.width !== pw || tlCanvas.height !== ph) { tlCanvas.width = pw; tlCanvas.height = ph; tlCanvas.style.width = w + 'px'; tlCanvas.style.height = h + 'px'; tlCanvas.style.marginBottom = -h + 'px'; }
+    const g = tlCanvas.getContext('2d'), cs = getComputedStyle(tlGrid), v = n => cs.getPropertyValue(n).trim();
+    const T = TL_THEME[document.body.classList.contains('light') ? 'light' : 'dark'], KEY = v('--key') || '#e6e7ea', ACC = v('--accent') || '#4f8cff', LINE = v('--line') || '#43464f', MUTED = v('--muted') || '#9aa0aa';
+    const focus = document.activeElement === tlGrid;
+    g.setTransform(dpr, 0, 0, dpr, -ox * dpr, -oy * dpr);
+    g.clearRect(ox, oy, w, h);
+    const fa = Math.max(M.b0, Math.floor(ox / FW)), fb = Math.min(M.b1 - 1, Math.floor((ox + w) / FW));
+    const box = (x, y, bw, bh, col) => { g.fillStyle = col; g.fillRect(x, y, bw, bh); };
+    const ring = (x, y, bw, bh, t, col) => { g.fillStyle = col; g.fillRect(x, y, bw, t); g.fillRect(x, y + bh - t, bw, t); g.fillRect(x, y, t, bh); g.fillRect(x + bw - t, y, t, bh); };
+    M.rows.forEach((row, r) => {
+      if (row.y >= oy + h || row.y + row.h <= oy) return;
+      const ch = row.h - 1;
+      for (let f = fa; f <= fb; f++) {
+        const cls = ' ' + row.cls[f - M.b0] + ' ', has = k => cls.includes(' ' + k + ' '), x = f * FW, y = row.y;
+        const m = tlMarks.get(r + ':' + f), mk = k => !!(m && m.has(k));
+        const ghost = has('ghost');
+        g.globalAlpha = ghost ? 0.45 : 1;
+        let bg = T.base, sep = T.sep;
+        if (ghost) { bg = has('five') ? T.ghost5 : T.ghost; sep = has('five') ? T.sepFive : T.sep; }
+        else if (has('inst-tw')) { bg = T.instTw; sep = null; }
+        else if (has('tw') || has('inst-span') || has('filled') || has('hold') || has('span')) { bg = T.fill; sep = null; }
+        else if (has('empty-span') || has('blank-key') || has('empty-end')) { bg = T.empty; sep = null; }
+        box(x, y, FW, ch, bg);
+        if (has('cam-span')) { box(x, y, FW, ch, 'rgba(251,191,36,.22)'); sep = null; }
+        const th = has('thumb') && row.thumbs ? tlThumb(row.thumbs[f]) : null;
+        if (th) { const k = Math.max(FW / th.naturalWidth, ch / th.naturalHeight), tw = th.naturalWidth * k, thh = th.naturalHeight * k; g.save(); g.beginPath(); g.rect(x, y, FW, ch); g.clip(); g.drawImage(th, x + (FW - tw) / 2, y + (ch - thh) / 2, tw, thh); g.restore(); }
+        if (has('hold-end') || has('empty-end') || has('inst-end') || has('tw-end')) sep = T.endLine;
+        if (sep) box(x + FW - 1, y, 1, ch, sep);
+        if (has('blank-key') || (has('filled') && !has('hold') && !has('tw')) || has('inst-key') || has('cam-key') || has('tw-start')) box(x, y, 1, ch, T.startLine);
+        // the marks at the foot of the frame
+        if (!th) {
+          const cx = x + FW / 2, by = y + ch - 3;
+          g.fillStyle = KEY; g.strokeStyle = KEY; g.lineWidth = 1;
+          const dot = (d, col) => { g.fillStyle = col; g.beginPath(); g.arc(cx, by - d / 2, d / 2, 0, Math.PI * 2); g.fill(); };
+          const tab = () => g.strokeRect(Math.round(cx - 2) + 0.5, by - 7 + 0.5, 3, 6); // ▯ the end of a run
+          if (has('cam-key')) { g.save(); g.translate(cx, by - 3); g.rotate(Math.PI / 4); g.fillStyle = '#fbbf24'; g.fillRect(-2.5, -2.5, 5, 5); g.restore(); }
+          else if (has('filled') || has('inst-key') || has('tw-key')) dot(FW < 12 ? 5 : 6, row.guide && has('filled') ? MUTED : KEY);
+          else if (has('blank-key')) { g.beginPath(); g.arc(cx, by - 2.5, 2.5, 0, Math.PI * 2); g.stroke(); }
+          else if ((has('hold-end') && has('hold')) || has('empty-end') || has('inst-end') || (has('tw-end') && !has('tw-shape'))) tab();
+        }
+        g.globalAlpha = 1;
+        // over the frame: the current frame, the picked frames, and what a drag will do
+        const cur = f === state.frame ? tlCurrentKind(row, cls) : '';
+        if (cur === 'current') box(x, y, FW, ch, 'rgba(239,68,68,.2)');
+        else if (cur === 'current-col') box(x, y, FW, ch, 'rgba(79,140,255,.18)');
+        if (has('sel')) box(x, y, FW, ch, 'rgba(79,140,255,.38)');
+        if (cur === 'current' && focus) { ring(x, y, FW, ch, 2, '#fff'); ring(x + 2, y + 2, FW - 4, ch - 4, 2, ACC); }
+        if (mk('drop')) ring(x, y, FW, ch, 2, '#fbbf24');
+        if (mk('size-cut')) ring(x, y, FW, ch, 2, '#ef4444');
+        if (mk('size-hot')) box(x + FW - 3, y, 3, ch, ACC);
+        if (mk('start-hot')) box(x, y, 3, ch, ACC);
+        if (has('grp-loop')) { g.font = '600 9px system-ui, sans-serif'; const tw = g.measureText('Loop').width + 8; box(x + 2, y + 1, tw, 12, v('--panel') || '#2a2c33'); g.fillStyle = v('--text') || '#e6e7ea'; g.fillText('Loop', x + 6, y + 10); }
+      }
+      box(fa * FW, row.y + ch, (fb - fa + 1) * FW, 1, LINE); // the line under the row
+    });
+  }
   const setTlScroll = x => { x = Math.max(0, x); tlScroll.scrollLeft = x; tlView.x = x; };
   // Layer colours (outline view, the square in each layer row), timeline zoom and onion skin
   // settings. Zoom and onion settings are kept in this browser, not in the project.
@@ -5389,14 +5542,7 @@
     each(f - onB, f - 1, el => el.classList.add('onion-b'));
     each(f + 1, f + onA, el => el.classList.add('onion-a'));
     if (at(f)) at(f).classList.add('current');
-    const io = old - tlB0 + 1, ix = f - tlB0 + 1;
-    for (const row of tlGrid.children) {
-      const a = old >= tlB0 && old < tlB1 ? row.children[io] : null, b = f >= tlB0 && f < tlB1 ? row.children[ix] : null;
-      if (a && a.classList.contains('cell')) a.classList.remove('current', 'current-col');
-      if (!b || !b.classList.contains('cell') || b.classList.contains('ghost')) continue;
-      b.classList.add(row.classList.contains('cam-row') ? (state.tool === 'camera' ? 'current' : 'current-col')
-        : b.dataset.l !== undefined && +b.dataset.l === state.layer ? 'current' : 'current-col');
-    }
+    tlPaint(); // (the grid shows the current frame from state.frame)
   }
   function renderTimeline() {
     const sig = timelineSig();
@@ -5514,36 +5660,37 @@
     h += pad(b1, shownCount);
     tlHeader.innerHTML = h;
 
-    let g = '';
+    // The frame grid is drawn on one canvas (tlPaint): thousands of page elements made every step slow on a
+    // phone. Here each row's cells are worked out as lists of class names (the same names as before); labels
+    // and sound clips stay page elements on top of the canvas.
+    const RH = tlView2.preview ? 44 : tlView2.short ? 16 : 24, rows = [];
+    let ry = 0, ov = '';
+    const addRow = r => { r.y = ry; ry += r.h; rows.push(r); return r; };
+    const plain = f => five(f).trim() + (f >= state.frameCount ? ' ghost' : '');
     if (labels.length) {
-      g += '<div class="tl-row label-row">' + pad(0, b0);
-      for (let f = b0; f < b1; f++) g += `<div class="cell${five(f)}${f >= state.frameCount ? ' ghost' : ''}${f === state.frame ? ' current-col' : ''}" data-f="${f}" data-lab="1"></div>`;
-      g += pad(b1, shownCount);
+      const r = addRow({ kind: 'lab', h: RH, cls: [] });
+      for (let f = b0; f < b1; f++) r.cls.push(plain(f));
       labels.forEach((x, k) => {
         const next = k + 1 < labels.length ? labels[k + 1].f : shownCount, comment = x.name.startsWith('//');
-        g += `<div class="tl-label${comment ? ' comment' : ''}" style="left:${x.f * FW}px;max-width:${(next - x.f) * FW}px" title="${escHtml(x.name)}${x.stop ? ' (the web page stops here)' : ''} (frame ${x.f + 1})">` +
+        ov += `<div class="tl-label${comment ? ' comment' : ''}" style="left:${x.f * FW}px;top:${r.y + 3}px;height:${RH - 7}px;max-width:${(next - x.f) * FW}px" title="${escHtml(x.name)}${x.stop ? ' (the web page stops here)' : ''} (frame ${x.f + 1})">` +
           `${x.stop ? '⏹ ' : ''}${comment || !x.name ? '' : '⚑ '}${escHtml(comment ? x.name.slice(2).trim() : x.name)}</div>`;
       });
-      g += '</div>';
     }
     if (showCam) {
       const keys = state.camera, first = keys.length ? keys[0].f : -1, last = keys.length ? keys[keys.length - 1].f : -1;
-      g += '<div class="tl-row cam-row">' + pad(0, b0);
+      const r = addRow({ kind: 'cam', h: RH, cls: [] });
       for (let f = b0; f < b1; f++) {
-        let cls = 'cell' + five(f) + (f >= state.frameCount ? ' ghost' : '');
+        let cls = plain(f);
         if (camKeyAt(f)) cls += ' filled cam-key';
         else if (f > first && f < last) cls += ' cam-span';
-        if (f === state.frame) cls += state.tool === 'camera' ? ' current' : ' current-col';
-        g += `<div class="${cls}" data-f="${f}" data-cam="1"></div>`;
+        r.cls.push(cls);
       }
-      g += pad(b1, shownCount) + '</div>';
     }
     order.forEach(i => {
-      const l = state.layers[i];
-      g += `<div role="row" aria-label="${escHtml(l.name)}"${l.rowH > 1 ? ` style="--row-h:calc(${l.rowH} * ${tlView2.preview ? 44 : tlView2.short ? 16 : 24}px)"` : ''} class="tl-row${l.type === 'guide' ? ' guide-row' : ''}${l.type === 'folder' ? ' folder-row' : ''}${i === state.layer ? ' active-row' : ''}">` + pad(0, b0);
+      const l = state.layers[i], r = addRow({ kind: 'layer', i, h: RH * (l.rowH > 1 ? l.rowH : 1), cls: [], thumbs: null, guide: l.type === 'guide' });
       for (let f = b0; f < b1; f++) {
-        let cls = 'cell' + five(f) + (inSel(i, f) ? ' sel' : '');
-        if (f >= state.frameCount) { g += `<div class="${cls} ghost" data-f="${f}" data-l="${i}"></div>`; continue; }
+        let cls = five(f).trim() + (inSel(i, f) ? ' sel' : '');
+        if (f >= state.frameCount) { r.cls.push(cls + ' ghost'); continue; }
         const tw = tweenAt(l, f);
         const c = l.cels[f];
         if (l.inst) {
@@ -5573,26 +5720,25 @@
           if (f === tw.end) cls += ' tw-end';
           if (!tw.shape && (tw.mid || []).some(m => m.f === f)) cls += ' tw-key';
         }
-        if (f === state.frame) cls += i === state.layer ? ' current' : ' current-col';
         const th = tlView2.preview && c && !tw && !l.inst && !isHeld(l, f) ? celThumb(c) : null;
-        const cur = f === state.frame && i === state.layer ? ` id="tlCurCell" role="gridcell" aria-selected="true" aria-label="${escHtml(cellWords(i, f))}"` : ' role="gridcell"';
-        g += th ? `<div${cur} class="${cls} thumb" data-f="${f}" data-l="${i}" style="background-image:url(${th})"></div>` : `<div${cur} class="${cls}" data-f="${f}" data-l="${i}"></div>`;
+        if (th) { cls += ' thumb'; (r.thumbs || (r.thumbs = {}))[f] = th; }
+        r.cls.push(cls);
       }
-      g += pad(b1, shownCount) + '</div>';
     });
     state.sounds.forEach((s, i) => {
-      g += '<div class="tl-row snd-row">' + pad(0, b0);
-      for (let f = b0; f < b1; f++) {
-        g += `<div class="cell${five(f)}${f >= state.frameCount ? ' ghost' : ''}${f === state.frame ? ' current-col' : ''}" data-f="${f}" data-s="${i}"></div>`;
-      }
-      g += pad(b1, shownCount);
-      g += `<div class="clip${s.muted ? ' muted' : ''}${s === selSound ? ' sel' : ''}" data-s="${i}" ` +
-        `style="left:${s.start * FW}px;width:${soundFrames(s) * FW}px" title="Drag to move this sound"></div></div>`;
+      const r = addRow({ kind: 'snd', i, h: RH, cls: [] });
+      for (let f = b0; f < b1; f++) r.cls.push(plain(f));
+      ov += `<div class="clip${s.muted ? ' muted' : ''}${s === selSound ? ' sel' : ''}" data-s="${i}" ` +
+        `style="left:${s.start * FW}px;width:${soundFrames(s) * FW}px;top:${r.y + 2}px;height:${RH - 6}px" title="Drag to move this sound"></div>`;
     });
-    tlGrid.innerHTML = g;
-    tlGrid.querySelectorAll('.clip').forEach(el => {
+    tlModel = { rows, b0, b1, H: ry, W: shownCount * FW };
+    tlMarks.clear(); tlProxies.clear();
+    tlGrid.style.width = tlModel.W + 'px'; tlGrid.style.height = ry + 'px';
+    tlOver.innerHTML = ov;
+    tlOver.querySelectorAll('.clip').forEach(el => {
       el.style.backgroundImage = `url(${waveUrl(state.sounds[+el.dataset.s])})`;
     });
+    tlPaint();
     tlSig = sig; tlAt = state.frame; tlCount = shownCount; tlB0 = b0; tlB1 = b1;
     timelineTail(true);
   }
@@ -5621,12 +5767,12 @@
   // Keyboard on the timeline grid (Tab to it): Alt+arrows move between frames and layers, Alt+Shift+arrows
   // pick frames, Home/End go to the first/last frame, the Menu key (or Shift+F10) opens the frame menu.
   tlGrid.tabIndex = 0;
+  tlGrid.addEventListener('focus', () => tlPaintSoon()); tlGrid.addEventListener('blur', () => tlPaintSoon());
   let soundPicked = false; // the last thing pressed in the timeline was a sound, not a frame
   tlGrid.addEventListener('pointerdown', e => { soundPicked = !!e.target.closest('.clip'); }, true);
   stage.addEventListener('pointerdown', () => { soundPicked = false; }, true);
   tlGrid.setAttribute('role', 'grid');
   tlGrid.setAttribute('aria-label', 'Timeline. Alt with the arrow keys moves between frames and layers, with Shift too it picks frames; comma and full stop step through the frames; F5, F6 and F7 add frames and keyframes; the Menu key opens the frame menu.');
-  tlGrid.setAttribute('aria-activedescendant', 'tlCurCell');
   tlGrid.addEventListener('keydown', e => {
     const arrow = /^Arrow/.test(e.key);
     if (e.ctrlKey || e.metaKey || arrow !== e.altKey) return; // plain arrows move the drawing; Alt+arrows walk round the timeline
@@ -5653,7 +5799,7 @@
     }
     else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       e.preventDefault(); e.stopPropagation();
-      const c = $('tlCurCell'), r = (c || tlGrid).getBoundingClientRect();
+      const c = tlCellOf(state.layer, state.frame), r = (c || tlGrid).getBoundingClientRect();
       if (!tlSel || !inTlSel(at)) tlSel = { a: at, b: { ...at } };
       refresh();
       showFrameMenu(r.left + 8, r.bottom);
@@ -5666,11 +5812,11 @@
     // the playhead: a line through every row at the current frame
     const ph = $('tlPlayhead');
     ph.style.left = (state.frame * FW + FW / 2) + 'px';
-    if (full) ph.style.height = (tlHeader.offsetHeight + tlGrid.offsetHeight) + 'px'; // reading sizes makes the browser lay out the whole grid
+    if (full) { tlHeadH = tlHeader.offsetHeight || 32; ph.style.height = (tlHeadH + (tlModel ? tlModel.H : tlGrid.offsetHeight)) + 'px'; tlPaint(); } // reading sizes makes the browser lay out the whole grid
     if (document.activeElement === tlGrid) { // tell screen readers where the keyboard is now
       const words = cellWords(state.layer, state.frame);
       if (words !== tlSaid) { tlSaid = words; $('tlLive').textContent = words; }
-      const cc = $('tlCurCell'); if (cc) cc.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      tlPaint(); // (the focus ring)
     }
     const fps = state.fps || 12, t = state.frame / fps;
     const here = labels.filter(x => x.f <= state.frame && x.name && !x.name.startsWith('//')).pop();
@@ -5688,7 +5834,7 @@
   // Frames: click to pick one, Shift+click or drag to pick a block (across layers too), drag a
   // picked block to move it (Alt: copy it), right-click for the frame menu.
   let tlDrag = null;
-  const cellAt = (x, y) => { const el = document.elementFromPoint(x, y); return el && el.closest && el.closest('#tlGrid .cell[data-l]'); };
+  const cellAt = (x, y) => { const c = tlCellAt(x, y); return c && c.dataset.l !== undefined ? c : null; };
   const cellPos = c => ({ row: tlOrder.indexOf(+c.dataset.l), f: +c.dataset.f });
   function inTlSel(p) {
     if (!tlSel) return false;
@@ -5764,25 +5910,25 @@
       return;
     }
     if (tlDrag.mode === 'start') { // the frame under the pointer becomes the keyframe's first
-      const d = tlDrag, i = state.layers.indexOf(d.l), row = tlGrid.querySelector(`.cell[data-l="${i}"]`), w = row ? row.getBoundingClientRect() : null;
+      const d = tlDrag, i = state.layers.indexOf(d.l), row = tlCellOf(i, tlB0), w = row ? row.getBoundingClientRect() : null;
       if (!w || !w.width) return;
       const t = Math.max(d.min, Math.min(d.b, +row.dataset.f + Math.floor((e.clientX - w.left) / w.width)));
       if (t === d.to) return;
       d.to = t;
-      tlGrid.querySelectorAll('.cell.drop, .cell.size-cut').forEach(el => el.classList.remove('drop', 'size-cut'));
-      for (let f = Math.min(t, d.a); f < Math.max(t, d.a); f++) { const el = tlGrid.querySelector(`.cell[data-l="${i}"][data-f="${f}"]`); if (el) el.classList.add(t < d.a ? 'drop' : 'size-cut'); }
+      tlUnmark('drop', 'size-cut');
+      for (let f = Math.min(t, d.a); f < Math.max(t, d.a); f++) { const el = tlCellOf(i, f); if (el) el.classList.add(t < d.a ? 'drop' : 'size-cut'); }
       setStatus(t === d.a ? '' : `Let go: the ${d.blank ? 'blank keyframe' : 'keyframe'} will start at frame ${t + 1} (now ${d.a + 1})`);
       return;
     }
     if (tlDrag.mode === 'size') { // the frame under the pointer becomes the keyframe's last (ones past the end count too)
-      const d = tlDrag, row = tlGrid.querySelector(`.cell[data-l="${state.layers.indexOf(d.l)}"]`), w = row ? row.getBoundingClientRect() : null;
+      const d = tlDrag, row = tlCellOf(state.layers.indexOf(d.l), tlB0), w = row ? row.getBoundingClientRect() : null;
       if (!w || !w.width) return;
       const f0 = +row.dataset.f, t = Math.max(d.a, Math.min(tlCount - 1, f0 + Math.floor((e.clientX - w.left) / w.width)));
       if (t === d.to) return;
       d.to = t;
       const i = state.layers.indexOf(d.l), now = t - d.a + 1, was = d.b - d.a + 1;
-      tlGrid.querySelectorAll('.cell.drop, .cell.size-cut').forEach(el => el.classList.remove('drop', 'size-cut'));
-      for (let f = Math.min(t, d.b) + 1; f <= Math.max(t, d.b); f++) { const el = tlGrid.querySelector(`.cell[data-l="${i}"][data-f="${f}"]`); if (el) el.classList.add(t > d.b ? 'drop' : 'size-cut'); }
+      tlUnmark('drop', 'size-cut');
+      for (let f = Math.min(t, d.b) + 1; f <= Math.max(t, d.b); f++) { const el = tlCellOf(i, f); if (el) el.classList.add(t > d.b ? 'drop' : 'size-cut'); }
       setStatus(now === was ? '' : `Let go: the ${d.blank ? 'blank keyframe' : 'keyframe'} will last ${now} frame${now === 1 ? '' : 's'} (now ${was})`);
       return;
     }
@@ -5794,8 +5940,8 @@
       const r = keyDragRange(tlDrag.l, tlDrag.from.f), t = Math.max(r.min, Math.min(r.max, p.f));
       if (t !== tlDrag.to) {
         tlDrag.to = t;
-        tlGrid.querySelectorAll('.cell.drop').forEach(el => el.classList.remove('drop'));
-        const el = tlGrid.querySelector(`.cell[data-l="${tlOrder[tlDrag.from.row]}"][data-f="${t}"]`);
+        tlUnmark('drop');
+        const el = tlCellOf(tlOrder[tlDrag.from.row], t);
         if (el && t !== tlDrag.from.f) el.classList.add('drop');
         setStatus(t !== tlDrag.from.f ? `Let go to move the ${tlDrag.l.cels[tlDrag.from.f] ? 'keyframe' : 'blank keyframe'} to frame ${t + 1}` : '');
       }
@@ -5808,8 +5954,8 @@
       if (df !== tlDrag.df) {
         tlDrag.df = df;
         const S = selInfo();
-        tlGrid.querySelectorAll('.cell.drop').forEach(el => el.classList.remove('drop'));
-        S.rows.forEach(i => { for (let f = S.f0 + df; f <= S.f1 + df; f++) { const el = tlGrid.querySelector(`.cell[data-l="${i}"][data-f="${f}"]`); if (el) el.classList.add('drop'); } });
+        tlUnmark('drop');
+        S.rows.forEach(i => { for (let f = S.f0 + df; f <= S.f1 + df; f++) { const el = tlCellOf(i, f); if (el) el.classList.add('drop'); } });
         setStatus(df ? `Let go to ${e.altKey ? 'copy' : 'move'} the frames ${df > 0 ? df + ' to the right' : -df + ' to the left'}` : '');
       }
     }
@@ -6623,7 +6769,7 @@
   tlHeader.addEventListener('pointerdown', e => { stopPlay(); scrubbing = true; try { tlHeader.setPointerCapture(e.pointerId); } catch (err) { /* keep scrubbing without capture */ } scrubTo(e); });
   tlHeader.addEventListener('pointermove', e => { if (scrubbing) scrubTo(e); });
   ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(n => tlHeader.addEventListener(n, () => { scrubbing = false; }));
-  tlScroll.addEventListener('scroll', () => { tlLayers.scrollTop = tlScroll.scrollTop; placeOnion(); });
+  tlScroll.addEventListener('scroll', () => { tlLayers.scrollTop = tlScroll.scrollTop; tlView.y = tlScroll.scrollTop; placeOnion(); });
 
   // Onion-skin range on the frame numbers: drag the left handle for more or fewer frames before,
   // the right one for frames after (like dragging the ends of a bracket).
@@ -19689,6 +19835,6 @@ canvas{max-width:100vw;max-height:100vh;display:block}
     autosaveNow(); // going to the background: keep the work
     return false;
   };
-  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, copyKeyTo, setFolder, hideHome, loopMenu, stopPlay, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
+  window.FreeFrame = { updater, checkForUpdate, tryApplyUpdate, updateSafe, state, render, refresh, autosaveNow, renderMix, projectData: projectFileData, loadProject: loadProjectData, applyDoc, speechShapes, memoryUse, packIdle, undoMemory, setSimple, showHome, openReport, openPrivacy, onionFrame, drawFrameLayers, floodFill, showLayerProps, splitSound, setRuler, ruler, groupFrames, sessionSnapshot, sessionApply, autosaveNow, askClose, askRestore, runAt, resizeRun, copyKeyTo, setFolder, hideHome, loopMenu, stopPlay, tlCell: tlCellOf, tlCells: k => tlAllCells().filter(c => !k || c.classList.contains(k)), tlRows: () => (tlModel ? tlModel.rows : []), tlPixel: (x, y) => { const r = tlCanvas.getBoundingClientRect(), k = tlCanvas.width / r.width; return [...tlCanvas.getContext('2d').getImageData(Math.floor((x - r.left) * k), Math.floor((y - r.top) * k), 1, 1).data].slice(0, 3).join(); }, moveRunStart, isFrameGroup, splitGroup, ungroupFrames, setStripLayer, get stripLayer() { return stripLayer; }, setObjectDrawing, vecPicked: () => (vselShape() ? vPicked() : []), fileText, checkFile, openProject, galKeepCurrent, galMeta, galBinList, galBinRestore, galBinPurge, galVersions, galPut, galMetaNow, stashToBin, parkCurrent, ffaName, migrateProject, MIGRATIONS, sampleProject, sampleIds: () => SAMPLES.map(S => S.id), markDirty, histOpen, histStep, histForget, canHistBack, canHistFwd, histDrop, recData, setGridSize, gridXY, get lastSave() { return lastSave; }, get hist() { return hist; }, setHistHint: h => { histHint = h; }, commit, redo, clearUndo: () => { undoStack = []; redoStack = []; }, dbPut: (key, v) => dbRun('readwrite', st => st.put(v, key)), dbDelete: key => dbRun('readwrite', st => st.delete(key)),
       get galleryId() { return galleryId; }, setGalleryCurrent, setParking: on => { parkOn = !!on; }, get projectToken() { return projectToken; }, setTool, exportPlan, recentErrors, backupBlob, projectBlob, restoreBackup, galList, galRead, galDelete, sayBox, dbGet: key => dbRun('readonly', st => st.get(key)), dbPut: (key, val) => dbRun('readwrite', st => st.put(val, key)), tryExample, writeOnDevice, autoBackup, captureDownloads: null };
 })();
